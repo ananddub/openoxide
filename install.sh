@@ -14,7 +14,8 @@
 #   --docker   Same as the default. OPENOXIDE_INSTALL_MODE=docker|binary also selects the mode.
 # Options via environment: PORT (8000), OPENOXIDE_VERSION (latest), OPENOXIDE_DIR (/opt/openoxide for binary,
 #   ~/openoxide for docker outside a checkout), OPENOXIDE_IMAGE.
-set -euo pipefail
+set -Eeuo pipefail
+trap 'rc=$?; echo "error: install.sh failed (exit $rc) at line $LINENO: $BASH_COMMAND" >&2' ERR
 
 repo="ananddub/openoxide"
 raw="https://raw.githubusercontent.com/${repo}/master"
@@ -81,11 +82,11 @@ ensure_docker() {
         echo "Docker not found, installing it with get.docker.com..."
         curl -fsSL https://get.docker.com | as_root sh || die "Docker installation failed: https://docs.docker.com/engine/install/"
     fi
-    if ! docker info >/dev/null 2>&1; then
+    if ! docker info >/dev/null 2>&1 && ! as_root docker info >/dev/null 2>&1; then
         if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
-            as_root systemctl enable --now docker >/dev/null 2>&1 || true
+            as_root systemctl enable --now docker || true
         else
-            as_root service docker start >/dev/null 2>&1 || true
+            as_root service docker start || true
         fi
         for _ in $(seq 1 15); do as_root docker info >/dev/null 2>&1 && break; sleep 1; done
     fi
@@ -94,6 +95,11 @@ ensure_docker() {
     elif as_root docker info >/dev/null 2>&1; then docker_cmd=(sudo docker)
     else die "cannot reach the Docker daemon (is it running?)"; fi
     "${docker_cmd[@]}" compose version >/dev/null 2>&1 || die "the docker compose plugin is missing: https://docs.docker.com/compose/install/linux/"
+    # Non-root users: join the docker group for future shells (this run keeps using sudo docker).
+    if [ "$(id -u)" -ne 0 ] && [ "${docker_cmd[0]}" = sudo ] && getent group docker >/dev/null 2>&1 && ! id -nG | tr ' ' '\n' | grep -qx docker; then
+        as_root usermod -aG docker "${USER:-$(id -un)}" \
+            && echo "Added ${USER:-$(id -un)} to the docker group (takes effect on next login)." || true
+    fi
 }
 
 port_in_use() {
@@ -105,14 +111,14 @@ port_in_use() {
 # Idempotent: reuses the key, never duplicates the authorized_keys entry, only appends missing .env values.
 # Skip with OPENOXIDE_LOCAL_HOST=0.
 install_ssh_server() {
-    command -v sshd >/dev/null 2>&1 || [ -x /usr/sbin/sshd ] && return 0
+    { command -v sshd >/dev/null 2>&1 || [ -x /usr/sbin/sshd ]; } && return 0
     echo "Installing the OpenSSH server..."
     if command -v apt-get >/dev/null 2>&1; then
-        as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y openssh-server openssh-client >/dev/null 2>&1             || { as_root apt-get update -qq >/dev/null 2>&1 && as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y openssh-server openssh-client >/dev/null 2>&1; }
-    elif command -v dnf >/dev/null 2>&1; then as_root dnf install -y openssh-server openssh-clients >/dev/null 2>&1
-    elif command -v yum >/dev/null 2>&1; then as_root yum install -y openssh-server openssh-clients >/dev/null 2>&1
-    elif command -v apk >/dev/null 2>&1; then as_root apk add --no-cache openssh >/dev/null 2>&1
-    elif command -v pacman >/dev/null 2>&1; then as_root pacman -S --noconfirm openssh >/dev/null 2>&1
+        as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y openssh-server openssh-client || { as_root apt-get update -qq && as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y openssh-server openssh-client; }
+    elif command -v dnf >/dev/null 2>&1; then as_root dnf install -y openssh-server openssh-clients
+    elif command -v yum >/dev/null 2>&1; then as_root yum install -y openssh-server openssh-clients
+    elif command -v apk >/dev/null 2>&1; then as_root apk add --no-cache openssh
+    elif command -v pacman >/dev/null 2>&1; then as_root pacman -S --noconfirm openssh
     else return 1; fi
 }
 
@@ -139,15 +145,17 @@ provision_local_host() {
     elif ! as_root grep -q '^# openoxide-local' /etc/ssh/sshd_config 2>/dev/null; then
         as_root sed -i "1i # openoxide-local\n$wanted" /etc/ssh/sshd_config
     fi
-    as_root "$sshd" -t 2>/dev/null || { as_root rm -f "$dropin"; echo "warning: sshd config invalid; skipping local Host SSH setup." >&2; return 0; }
-    case "$(as_root "$sshd" -T 2>/dev/null | awk '$1 == "permitrootlogin" { print $2 }')" in
+    as_root "$sshd" -t || { as_root rm -f "$dropin"; echo "warning: sshd config invalid; skipping local Host SSH setup." >&2; return 0; }
+    # Read sshd -T fully before filtering: `| awk '...; exit'` makes sshd die of SIGPIPE, which pipefail turns into a silent exit.
+    local sshd_conf; sshd_conf="$(as_root "$sshd" -T || true)"
+    case "$(printf '%s\n' "$sshd_conf" | awk '$1 == "permitrootlogin" { print $2 }')" in
         no|forced-commands-only) echo "warning: another sshd config blocks root key login (grep -ri permitrootlogin /etc/ssh)." >&2; return 0 ;;
     esac
     if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
-        as_root systemctl enable --now ssh >/dev/null 2>&1 || as_root systemctl enable --now sshd >/dev/null 2>&1 || true
-        as_root systemctl reload ssh >/dev/null 2>&1 || as_root systemctl reload sshd >/dev/null 2>&1 || true
+        as_root systemctl enable --now ssh || as_root systemctl enable --now sshd || true
+        as_root systemctl reload ssh || as_root systemctl reload sshd || true
     else
-        as_root service ssh start >/dev/null 2>&1 || as_root service sshd start >/dev/null 2>&1 || true
+        as_root service ssh start || as_root service sshd start || true
     fi
 
     # Keypair owned by root, mounted read-only into the container.
@@ -173,9 +181,9 @@ provision_local_host() {
 
     # Containers reach sshd through the docker bridge; ufw drops that unless allowed.
     local ssh_port
-    ssh_port="$(as_root "$sshd" -T 2>/dev/null | awk '$1 == "port" { print $2; exit }')"; ssh_port="${ssh_port:-22}"
+    ssh_port="$(printf '%s\n' "$sshd_conf" | awk '$1 == "port" { print $2; exit }')"; ssh_port="${ssh_port:-22}"
     if command -v ufw >/dev/null 2>&1 && as_root ufw status 2>/dev/null | grep -q '^Status: active'; then
-        as_root ufw allow from 172.16.0.0/12 to any port "$ssh_port" proto tcp comment openoxide-local >/dev/null 2>&1 || true
+        as_root ufw allow from 172.16.0.0/12 to any port "$ssh_port" proto tcp comment openoxide-local || true
     fi
 
     set_env() { grep -q "^$1=" .env 2>/dev/null || printf '%s=%s\n' "$1" "$2" >> .env; }
@@ -193,7 +201,7 @@ verify_local_host() {
     local port; port="$(env_get .env OPENOXIDE_CURRENT_HOST_PORT)"
     if "${docker_cmd[@]}" compose -f compose.yml exec -T panel ssh -i /run/openoxide/local-ssh/id_ed25519 \
         -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 \
-        -p "${port:-22}" root@host.docker.internal true >/dev/null 2>&1; then
+        -p "${port:-22}" root@host.docker.internal true; then
         echo "Local Host reachable from the panel container."
     else
         echo "warning: the panel container could not SSH to the host (port ${port:-22}); check sshd and the firewall." >&2
@@ -230,7 +238,8 @@ ENV
         chmod 600 .env
         echo "Created $dir/.env (APP_URL=http://${host}:${port})."
     fi
-    provision_local_host "$dir"
+    # Optional extra: a failure here must never stop the panel from starting.
+    provision_local_host "$dir" || echo "warning: local Host SSH setup did not complete; add this machine manually under Servers." >&2
     [ -z "${OPENOXIDE_IMAGE:-}" ] || export OPENOXIDE_IMAGE
 
     local terminal="${TERMINAL_PORT:-$(env_get .env TERMINAL_PORT)}" tunnel="${TUNNEL_PORT:-$(env_get .env TUNNEL_PORT)}"
