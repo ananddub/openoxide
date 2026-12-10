@@ -5,6 +5,8 @@ services:
         image: ${OPENOXIDE_IMAGE:-dubeyanand/openoxide:latest}
         init: true
         restart: unless-stopped
+        extra_hosts:
+            - 'host.docker.internal:host-gateway'
         ports:
             - '${PORT:-8000}:8000'
             - '${TERMINAL_PORT:-8001}:8001'
@@ -34,8 +36,14 @@ services:
             OPENOXIDE_TUNNEL_LISTEN: 0.0.0.0:7443
             OPENOXIDE_TERMINAL_PUBLIC_PORT: ${TERMINAL_PORT:-8001}
             OPENOXIDE_TUNNEL_PUBLIC: ${OPENOXIDE_TUNNEL_PUBLIC:-}
+            OPENOXIDE_CURRENT_HOST: ${OPENOXIDE_CURRENT_HOST:-}
+            OPENOXIDE_CURRENT_HOST_PORT: ${OPENOXIDE_CURRENT_HOST_PORT:-22}
+            OPENOXIDE_CURRENT_HOST_USER: ${OPENOXIDE_CURRENT_HOST_USER:-root}
+            OPENOXIDE_CURRENT_HOST_OWNER_ID: ${OPENOXIDE_CURRENT_HOST_OWNER_ID:-}
+            OPENOXIDE_CURRENT_HOST_KEY: ${OPENOXIDE_CURRENT_HOST_KEY:-}
         volumes:
             - storage:/app/storage
+            - ${OPENOXIDE_LOCAL_SSH_DIR:-./local-ssh}:/run/openoxide/local-ssh:ro
         healthcheck:
             test: ['CMD', 'curl', '-fsS', 'http://127.0.0.1:8000/up']
             interval: 10s

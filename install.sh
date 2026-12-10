@@ -6,7 +6,9 @@
 # Modes:
 #   (default)  Docker. Installs Docker if missing (get.docker.com), makes sure the daemon is running, creates
 #              ~/openoxide, pulls the prebuilt dubeyanand/openoxide image (never builds from source)
-#              and starts it with `docker compose up -d --no-build --wait`.
+#              and starts it with `docker compose up -d --no-build --wait`. Also sets up the local "Host": installs
+#              sshd, creates an ed25519 key in <dir>/local-ssh, trusts it for root and wires OPENOXIDE_CURRENT_HOST*
+#              into .env (skip with OPENOXIDE_LOCAL_HOST=0).
 #   --binary   Download the release tarball, verify its sha256, install to /opt/openoxide and run it as the
 #              `openoxide` systemd service (needs systemd, curl, tar; root or sudo).
 #   --docker   Same as the default. OPENOXIDE_INSTALL_MODE=docker|binary also selects the mode.
@@ -22,7 +24,7 @@ for arg in "$@"; do
     case "$arg" in
         --docker) mode=docker ;;
         --binary) mode=binary ;;
-        -h|--help) sed -n '2,14p' "${BASH_SOURCE[0]:-$0}" 2>/dev/null || true; exit 0 ;;
+        -h|--help) sed -n '2,17p' "${BASH_SOURCE[0]:-$0}" 2>/dev/null || true; exit 0 ;;
         *) echo "unknown argument: $arg (use --binary or --docker)" >&2; exit 2 ;;
     esac
 done
@@ -99,6 +101,105 @@ port_in_use() {
     else return 1; fi
 }
 
+# Lets the panel container manage this machine as the local "Host" over SSH (host.docker.internal -> host sshd).
+# Idempotent: reuses the key, never duplicates the authorized_keys entry, only appends missing .env values.
+# Skip with OPENOXIDE_LOCAL_HOST=0.
+install_ssh_server() {
+    command -v sshd >/dev/null 2>&1 || [ -x /usr/sbin/sshd ] && return 0
+    echo "Installing the OpenSSH server..."
+    if command -v apt-get >/dev/null 2>&1; then
+        as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y openssh-server openssh-client >/dev/null 2>&1             || { as_root apt-get update -qq >/dev/null 2>&1 && as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y openssh-server openssh-client >/dev/null 2>&1; }
+    elif command -v dnf >/dev/null 2>&1; then as_root dnf install -y openssh-server openssh-clients >/dev/null 2>&1
+    elif command -v yum >/dev/null 2>&1; then as_root yum install -y openssh-server openssh-clients >/dev/null 2>&1
+    elif command -v apk >/dev/null 2>&1; then as_root apk add --no-cache openssh >/dev/null 2>&1
+    elif command -v pacman >/dev/null 2>&1; then as_root pacman -S --noconfirm openssh >/dev/null 2>&1
+    else return 1; fi
+}
+
+sshd_bin() { command -v sshd 2>/dev/null || { [ -x /usr/sbin/sshd ] && echo /usr/sbin/sshd; }; }
+
+provision_local_host() {
+    local dir="$1" keydir="$1/local-ssh"
+    [ "${OPENOXIDE_LOCAL_HOST:-1}" != 0 ] || return 0
+    [ "$(uname -s)" = Linux ] || { echo "Skipping local Host SSH setup (Linux only); add this machine under Servers."; return 0; }
+
+    install_ssh_server || { echo "warning: could not install openssh-server; add the local Host manually under Servers." >&2; return 0; }
+    command -v ssh-keygen >/dev/null 2>&1 || { echo "warning: ssh-keygen missing; skipping local Host SSH setup." >&2; return 0; }
+    local sshd; sshd="$(sshd_bin)" || true
+    [ -n "$sshd" ] || { echo "warning: sshd not found; skipping local Host SSH setup." >&2; return 0; }
+
+    # Key-only root login: the panel needs root to install its host agent.
+    as_root mkdir -p /run/sshd /etc/ssh
+    local dropin=/etc/ssh/sshd_config.d/99-openoxide-local.conf wanted='PermitRootLogin prohibit-password'
+    if [ -d /etc/ssh/sshd_config.d ] && grep -Eqi '^[[:space:]]*Include[[:space:]].*sshd_config\.d' /etc/ssh/sshd_config 2>/dev/null; then
+        if [ "$(as_root cat "$dropin" 2>/dev/null || true)" != "$wanted" ]; then
+            printf '%s\n' "$wanted" | as_root tee "$dropin" >/dev/null
+            as_root chmod 600 "$dropin"
+        fi
+    elif ! as_root grep -q '^# openoxide-local' /etc/ssh/sshd_config 2>/dev/null; then
+        as_root sed -i "1i # openoxide-local\n$wanted" /etc/ssh/sshd_config
+    fi
+    as_root "$sshd" -t 2>/dev/null || { as_root rm -f "$dropin"; echo "warning: sshd config invalid; skipping local Host SSH setup." >&2; return 0; }
+    case "$(as_root "$sshd" -T 2>/dev/null | awk '$1 == "permitrootlogin" { print $2 }')" in
+        no|forced-commands-only) echo "warning: another sshd config blocks root key login (grep -ri permitrootlogin /etc/ssh)." >&2; return 0 ;;
+    esac
+    if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+        as_root systemctl enable --now ssh >/dev/null 2>&1 || as_root systemctl enable --now sshd >/dev/null 2>&1 || true
+        as_root systemctl reload ssh >/dev/null 2>&1 || as_root systemctl reload sshd >/dev/null 2>&1 || true
+    else
+        as_root service ssh start >/dev/null 2>&1 || as_root service sshd start >/dev/null 2>&1 || true
+    fi
+
+    # Keypair owned by root, mounted read-only into the container.
+    as_root mkdir -p "$keydir"
+    as_root chmod 700 "$keydir"
+    as_root test -s "$keydir/id_ed25519" || {
+        as_root rm -f "$keydir/id_ed25519" "$keydir/id_ed25519.pub"
+        as_root ssh-keygen -q -t ed25519 -N '' -C openoxide-local -f "$keydir/id_ed25519"
+    }
+    as_root chmod 600 "$keydir/id_ed25519"
+
+    local root_home pub blob authorized
+    root_home="$(getent passwd root | cut -d: -f6)"; root_home="${root_home:-/root}"
+    authorized="$root_home/.ssh/authorized_keys"
+    pub="$(as_root ssh-keygen -y -f "$keydir/id_ed25519")"
+    blob="$(printf '%s' "$pub" | awk '{print $2}')"
+    as_root mkdir -p "$root_home/.ssh"
+    as_root chmod 700 "$root_home/.ssh"
+    as_root touch "$authorized"
+    as_root grep -qF "$blob" "$authorized" || printf '%s openoxide-local\n' "$pub" | as_root tee -a "$authorized" >/dev/null
+    as_root chmod 600 "$authorized"
+    ! command -v restorecon >/dev/null 2>&1 || as_root restorecon -R "$root_home/.ssh" >/dev/null 2>&1 || true
+
+    # Containers reach sshd through the docker bridge; ufw drops that unless allowed.
+    local ssh_port
+    ssh_port="$(as_root "$sshd" -T 2>/dev/null | awk '$1 == "port" { print $2; exit }')"; ssh_port="${ssh_port:-22}"
+    if command -v ufw >/dev/null 2>&1 && as_root ufw status 2>/dev/null | grep -q '^Status: active'; then
+        as_root ufw allow from 172.16.0.0/12 to any port "$ssh_port" proto tcp comment openoxide-local >/dev/null 2>&1 || true
+    fi
+
+    set_env() { grep -q "^$1=" .env 2>/dev/null || printf '%s=%s\n' "$1" "$2" >> .env; }
+    set_env OPENOXIDE_CURRENT_HOST host.docker.internal
+    set_env OPENOXIDE_CURRENT_HOST_PORT "$ssh_port"
+    set_env OPENOXIDE_CURRENT_HOST_USER root
+    set_env OPENOXIDE_CURRENT_HOST_OWNER_ID 1
+    set_env OPENOXIDE_CURRENT_HOST_KEY /run/openoxide/local-ssh/id_ed25519
+    set_env OPENOXIDE_LOCAL_SSH_DIR "$keydir"
+    echo "Local Host SSH ready (root key login on port $ssh_port)."
+}
+
+verify_local_host() {
+    [ "${OPENOXIDE_LOCAL_HOST:-1}" != 0 ] && [ -n "$(env_get .env OPENOXIDE_CURRENT_HOST)" ] || return 0
+    local port; port="$(env_get .env OPENOXIDE_CURRENT_HOST_PORT)"
+    if "${docker_cmd[@]}" compose -f compose.yml exec -T panel ssh -i /run/openoxide/local-ssh/id_ed25519 \
+        -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 \
+        -p "${port:-22}" root@host.docker.internal true >/dev/null 2>&1; then
+        echo "Local Host reachable from the panel container."
+    else
+        echo "warning: the panel container could not SSH to the host (port ${port:-22}); check sshd and the firewall." >&2
+    fi
+}
+
 install_docker() {
     docker_cmd=(docker)
     ensure_docker
@@ -129,6 +230,7 @@ ENV
         chmod 600 .env
         echo "Created $dir/.env (APP_URL=http://${host}:${port})."
     fi
+    provision_local_host "$dir"
     [ -z "${OPENOXIDE_IMAGE:-}" ] || export OPENOXIDE_IMAGE
 
     local terminal="${TERMINAL_PORT:-$(env_get .env TERMINAL_PORT)}" tunnel="${TUNNEL_PORT:-$(env_get .env TUNNEL_PORT)}"
@@ -145,6 +247,7 @@ ENV
             || die "could not pull $image: it may not be published or public yet (try --binary, or set OPENOXIDE_IMAGE)"
     fi
     "${d[@]}" compose -f compose.yml up -d --no-build --wait
+    verify_local_host
 
     local url
     url="$(env_get .env APP_URL)"
