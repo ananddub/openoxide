@@ -108,8 +108,8 @@ Without a flag, the installer picks binary on systemd hosts and Docker otherwise
 
 ```sh
 git clone https://github.com/ananddub/openoxide.git && cd openoxide
-./install.sh                   # Docker; pulls the image, or builds from source if none is published
-docker compose up -d --build   # or skip the script: panel on http://localhost:8000
+./install.sh                   # Docker; pulls the prebuilt image (never builds from source)
+docker compose up -d           # or skip the script: panel on http://localhost:8000
 ```
 
 ### Publishing a release (no CI/CD)

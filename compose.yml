@@ -3,7 +3,6 @@ name: openoxide
 services:
     panel:
         image: ${OPENOXIDE_IMAGE:-ghcr.io/ananddub/openoxide:latest}
-        build: .
         init: true
         restart: unless-stopped
         ports:

@@ -5,8 +5,8 @@
 #
 # Modes:
 #   (default)  Docker. Installs Docker if missing (get.docker.com), makes sure the daemon is running, creates the
-#              `openoxide` network and ~/openoxide, pulls ghcr.io/ananddub/openoxide (or builds from source inside a
-#              repo checkout) and starts it with `docker compose up -d --wait`.
+#              `openoxide` network and ~/openoxide, pulls the prebuilt ghcr.io/ananddub/openoxide image (never builds from source)
+#              and starts it with `docker compose up -d --no-build --wait`.
 #   --binary   Download the release tarball, verify its sha256, install to /opt/openoxide and run it as the
 #              `openoxide` systemd service (needs systemd, curl, tar; root or sudo).
 #   --docker   Same as the default. OPENOXIDE_INSTALL_MODE=docker|binary also selects the mode.
@@ -123,13 +123,8 @@ ENV
         fi
     done
 
-    if ! "${d[@]}" compose -f compose.yml pull panel; then
-        [ -n "$src_dir" ] || die "could not pull the image (is a release published?)"
-        echo "Image not available, building from source..."
-        "${d[@]}" compose -f compose.yml up -d --build --wait
-    else
-        "${d[@]}" compose -f compose.yml up -d --wait
-    fi
+    "${d[@]}" compose -f compose.yml pull panel || die "could not pull the image (is a release published?)"
+    "${d[@]}" compose -f compose.yml up -d --no-build --wait
 
     local url
     url="$(env_get .env APP_URL)"
