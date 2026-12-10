@@ -43,6 +43,8 @@ pub fn configure() -> ApplicationBuilder {
                 .health("/up");
         })
         .with_middleware(|middleware, _| {
+            // The panel is reached by IP, localhost or any domain, so it can't pin Host to APP_URL.
+            middleware.trust_hosts(["*"]);
             middleware.web(|web| {
                 web.append(inertia::middleware(HandleInertiaRequests));
             });
