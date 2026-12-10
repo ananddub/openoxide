@@ -1,0 +1,141 @@
+use super::{IntoCommand, shell_single_quote};
+use std::ops::{BitAnd, BitOr, Not};
+
+#[derive(Clone, Debug)]
+pub enum Condition {
+    DirExists(String),
+    FileExists(String),
+    CmdSucceeds(String),
+    EnvSet(String),
+    Not(Box<Condition>),
+    And(Box<Condition>, Box<Condition>),
+    Or(Box<Condition>, Box<Condition>),
+}
+
+impl Condition {
+    pub fn dir_exists(path: impl Into<String>) -> Self {
+        Condition::DirExists(path.into())
+    }
+    pub fn file_exists(path: impl Into<String>) -> Self {
+        Condition::FileExists(path.into())
+    }
+    pub fn cmd_succeeds(cmd: impl IntoCommand) -> Self {
+        Condition::CmdSucceeds(cmd.build_str())
+    }
+    pub fn env_set(key: impl Into<String>) -> Self {
+        Condition::EnvSet(key.into())
+    }
+
+    // ── Method-chaining API (existing) ────────────────────────
+    pub fn negated(self) -> Self {
+        Condition::Not(Box::new(self))
+    }
+    pub fn and(self, other: Condition) -> Self {
+        Condition::And(Box::new(self), Box::new(other))
+    }
+    pub fn or(self, other: Condition) -> Self {
+        Condition::Or(Box::new(self), Box::new(other))
+    }
+
+    fn to_bash_inner(&self, parent: Option<&str>) -> String {
+        match self {
+            Condition::DirExists(p) => format!("[ -d {} ]", shell_single_quote(p)),
+            Condition::FileExists(p) => format!("[ -f {} ]", shell_single_quote(p)),
+            Condition::CmdSucceeds(c) => c.clone(),
+            Condition::EnvSet(k) => format!("[ -n \"${{{}}}\" ]", k),
+            Condition::Not(c) => format!("! {}", c.to_bash_inner(Some("not"))),
+            Condition::And(a, b) => {
+                let s = format!("{} && {}", a.to_bash_inner(Some("and")), b.to_bash_inner(Some("and")),);
+                // Wrap And in parens when inside Not or Or (for clarity)
+                if matches!(parent, Some("not") | Some("or")) {
+                    format!("({})", s)
+                } else {
+                    s
+                }
+            }
+            Condition::Or(a, b) => {
+                let s = format!("{} || {}", a.to_bash_inner(Some("or")), b.to_bash_inner(Some("or")),);
+                // Wrap Or in parens when inside And or Not
+                if matches!(parent, Some("and") | Some("not")) {
+                    format!("({})", s)
+                } else {
+                    s
+                }
+            }
+        }
+    }
+
+    pub fn to_bash(&self) -> String {
+        self.to_bash_inner(None)
+    }
+}
+
+impl IntoCommand for Condition {
+    fn build_str(&self) -> String {
+        self.to_bash()
+    }
+}
+
+// ── Operator overloading — owned values ───────────────────────
+
+impl BitAnd for Condition {
+    type Output = Condition;
+    fn bitand(self, rhs: Condition) -> Condition {
+        self.and(rhs)
+    }
+}
+
+impl BitOr for Condition {
+    type Output = Condition;
+    fn bitor(self, rhs: Condition) -> Condition {
+        self.or(rhs)
+    }
+}
+
+impl Not for Condition {
+    type Output = Condition;
+    fn not(self) -> Condition {
+        self.negated()
+    }
+}
+
+// ── Operator overloading — reference values (clone() likhne se bachne ke liye) ──
+
+impl BitAnd for &Condition {
+    type Output = Condition;
+    fn bitand(self, rhs: &Condition) -> Condition {
+        self.clone().and(rhs.clone())
+    }
+}
+
+impl BitOr for &Condition {
+    type Output = Condition;
+    fn bitor(self, rhs: &Condition) -> Condition {
+        self.clone().or(rhs.clone())
+    }
+}
+
+impl Not for &Condition {
+    type Output = Condition;
+    fn not(self) -> Condition {
+        self.clone().negated()
+    }
+}
+
+impl std::ops::BitAndAssign<Condition> for Condition {
+    fn bitand_assign(&mut self, rhs: Condition) {
+        let old = std::mem::replace(self, Condition::EnvSet(String::new()));
+        *self = old.and(rhs);
+    }
+}
+
+impl std::ops::BitOrAssign<Condition> for Condition {
+    fn bitor_assign(&mut self, rhs: Condition) {
+        let old = std::mem::replace(self, Condition::EnvSet(String::new()));
+        *self = old.or(rhs);
+    }
+}
+
+#[cfg(test)]
+#[path = "condition_test.rs"]
+mod tests;

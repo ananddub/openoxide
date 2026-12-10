@@ -1,0 +1,264 @@
+use app::models::{Project, Server, Service, ServiceKind, SshKey, User};
+use app::services::templates::resolve_template_toml;
+use laravel::http::client;
+use laravel::model::create;
+use laravel::testing::prelude::*;
+
+#[laravel::test]
+async fn user_can_list_templates_and_fetch_files(app: Application) -> laravel::Result<()> {
+    let user = create!(User {
+        name: "Template User",
+        email: "templates-list@example.com",
+        password: "password123",
+    })
+    .await?;
+
+    let _http = client::fake()
+        .with(
+            "*/meta.json",
+            serde_json::json!([
+                {
+                    "id": "alist",
+                    "name": "AList",
+                    "version": "v3.55.0",
+                    "description": "File list program",
+                    "logo": "alist.svg",
+                    "links": { "website": "https://alistgo.com/" },
+                    "tags": ["file", "storage"]
+                }
+            ]),
+        )
+        .with(
+            "*/blueprints/alist/docker-compose.yml",
+            "services:\n  alist:\n    image: xhofe/alist:latest\n",
+        )
+        .with(
+            "*/blueprints/alist/template.toml",
+            "[variables]\npass = \"${password:16}\"\n[config.env]\nADMIN_PASS = \"${pass}\"\n",
+        )
+        .with(
+            "*/blueprints/alist/alist.svg",
+            client::response()
+                .header("content-type", "image/svg+xml")
+                .body(r#"<svg xmlns="http://www.w3.org/2000/svg"/>"#),
+        );
+
+    let list_res = app.get("/templates").acting_as(&user).await;
+    list_res.assert_ok();
+    let catalog: serde_json::Value = list_res.json();
+    let items = catalog.as_array().expect("catalog should be a JSON array");
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["id"], "alist");
+    assert_eq!(items[0]["name"], "AList");
+    assert_eq!(items[0]["logo"], "alist.svg");
+
+    let logo_url = "/templates/alist/logos/alist.svg";
+    app.get(logo_url).await.assert_redirect_to("/login");
+    let logo = app.get(logo_url).acting_as(&user).await;
+    logo.assert_ok()
+        .assert_header("content-type", "image/svg+xml")
+        .assert_header(
+            "content-security-policy",
+            "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:",
+        );
+    assert_eq!(logo.text(), r#"<svg xmlns="http://www.w3.org/2000/svg"/>"#);
+    app.get("/templates/alist/logos/template.toml")
+        .acting_as(&user)
+        .await
+        .assert_not_found();
+
+    let compose_res = app
+        .get("/templates/alist/files/docker-compose.yml")
+        .acting_as(&user)
+        .await;
+    compose_res.assert_ok();
+    let compose_json: serde_json::Value = compose_res.json();
+    assert!(compose_json["content"].as_str().unwrap().contains("xhofe/alist:latest"));
+
+    let bad_file = app.get("/templates/alist/files/secrets.txt").acting_as(&user).await;
+    bad_file.assert_not_found();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn user_can_create_service_from_template(app: Application) -> laravel::Result<()> {
+    let user = create!(User {
+        name: "Template Deployer",
+        email: "templates-deploy@example.com",
+        password: "password123",
+    })
+    .await?;
+
+    let other = create!(User {
+        name: "Other User",
+        email: "templates-other@example.com",
+        password: "password123",
+    })
+    .await?;
+
+    let key = create!(SshKey {
+        user_id: user.id,
+        name: "tpl-key",
+        public_key: "ssh-ed25519 AAAA",
+        private_key_encrypted: "PRIVATE",
+    })
+    .await?;
+
+    let server = create!(Server {
+        user_id: user.id,
+        ssh_key_id: Some(key.id),
+        name: "tpl-node",
+        host: "10.0.0.42",
+        port: 22,
+        username: "root",
+    })
+    .await?;
+
+    let project = create!(Project {
+        user_id: user.id,
+        name: "tpl-project",
+        slug: "tpl-project",
+        description: None::<String>,
+    })
+    .await?;
+
+    let _http = client::fake()
+        .with(
+            "*/blueprints/uptime-kuma/docker-compose.yml",
+            "services:\n  uptime-kuma:\n    image: louislam/uptime-kuma:1\n",
+        )
+        .with(
+            "*/blueprints/uptime-kuma/template.toml",
+            r#"
+[variables]
+app_domain = "${domain}"
+secret = "${password:24}"
+
+[[config.domains]]
+serviceName = "uptime-kuma"
+port = 3001
+host = "${app_domain}"
+
+[config.env]
+APP_SECRET = "${secret}"
+PUBLIC_HOST = "${app_domain}"
+"#,
+        );
+
+    app.post(format!("/projects/{}/services/template", project.id))
+        .acting_as(&other)
+        .json(serde_json::json!({
+            "template_id": "uptime-kuma",
+            "name": "kuma-forbidden"
+        }))
+        .await
+        .assert_forbidden();
+
+    app.post(format!("/projects/{}/services/template", project.id))
+        .acting_as(&user)
+        .json(serde_json::json!({
+            "server_id": server.id,
+            "template_id": "uptime-kuma",
+            "name": "uptime-kuma",
+            "description": "Status page",
+            "template_logo": "kuma.svg"
+        }))
+        .await
+        .assert_redirect_to(format!("/projects/{}", project.id));
+
+    let service = Service::query()
+        .filter(Service::project_id.eq(project.id))
+        .first()
+        .await?
+        .expect("service from template should exist");
+
+    assert_eq!(service.name, "uptime-kuma");
+    assert_eq!(service.kind, ServiceKind::Compose);
+    assert_eq!(service.compose_type.as_deref(), Some("DOCKER-COMPOSE"));
+    assert_eq!(service.template_id.as_deref(), Some("uptime-kuma"));
+    assert_eq!(service.template_logo.as_deref(), Some("kuma.svg"));
+    assert_eq!(service.port, 3001);
+    assert!(
+        service
+            .domain
+            .as_deref()
+            .is_some_and(|d| d.ends_with("10-0-0-42.sslip.io"))
+    );
+    assert!(
+        service
+            .compose_yaml
+            .as_deref()
+            .is_some_and(|y| y.contains("louislam/uptime-kuma:1"))
+    );
+    let env_text = service
+        .env_vars_encrypted
+        .as_ref()
+        .map(|e| e.to_string())
+        .unwrap_or_default();
+    assert!(env_text.contains("APP_SECRET="));
+    assert!(!env_text.contains("${secret}"));
+    assert!(env_text.contains("10-0-0-42.sslip.io"));
+
+    let page = app.get(format!("/projects/{}", project.id)).acting_as(&user).await;
+    page.assert_ok();
+    page.assert_inertia()
+        .component("ProjectShow")
+        .equals("services.0.template_id", "uptime-kuma")
+        .equals("services.0.template_logo", "kuma.svg");
+
+    Ok(())
+}
+
+#[test]
+fn template_toml_resolves_variables_domains_and_jwt() {
+    let toml = r#"
+[variables]
+jwt_secret = "${password:32}"
+anon_payload = """{ "role": "anon" }"""
+anon_key = "${jwt:jwt_secret:anon_payload}"
+main_domain = "${domain}"
+
+[config]
+env = [
+  "JWT_SECRET=${jwt_secret}",
+  "ANON_KEY=${anon_key}",
+  { SITE_URL = "https://${main_domain}" },
+]
+
+[[config.domains]]
+serviceName = "web"
+port = 8_080
+host = "${main_domain}"
+"#;
+
+    let resolved = resolve_template_toml(toml, Some("1.2.3.4")).expect("should resolve");
+    assert_eq!(resolved.domains.len(), 1);
+    assert_eq!(resolved.domains[0].port, 8080);
+    assert!(resolved.domains[0].host.ends_with("1-2-3-4.sslip.io"));
+    assert!(resolved.env.contains("JWT_SECRET="));
+    assert!(resolved.env.contains("SITE_URL=https://"));
+    let anon_line = resolved.env.lines().find(|l| l.starts_with("ANON_KEY=")).unwrap();
+    let jwt = anon_line.strip_prefix("ANON_KEY=").unwrap();
+    assert_eq!(jwt.split('.').count(), 3);
+}
+
+#[laravel::test]
+async fn the_catalog_is_cached_until_refreshed(app: Application) -> laravel::Result<()> {
+    let user = create!(User {
+        name: "Template User",
+        email: "templates-cache@example.com",
+        password: "password123",
+    })
+    .await?;
+    let http = client::fake().with("*/meta.json", serde_json::json!([{ "id": "alist" }]));
+
+    app.get("/templates").acting_as(&user).await.assert_ok();
+    app.get("/templates").acting_as(&user).await.assert_ok();
+    http.assert_sent_count(1);
+
+    app.get("/templates?refresh=true").acting_as(&user).await.assert_ok();
+    http.assert_sent_count(2);
+
+    Ok(())
+}

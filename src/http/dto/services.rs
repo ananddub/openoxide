@@ -1,0 +1,325 @@
+use laravel::validation::{Field, RuleError, Sometimes, ValidationRule};
+use serde::Serialize;
+
+use crate::models::{Schedule, Service, ServiceKind};
+use crate::services::routing::valid_host;
+
+fn default_port() -> i32 {
+    3000
+}
+
+fn default_path() -> String {
+    "/".to_string()
+}
+
+fn default_cert_type() -> String {
+    "letsencrypt".to_string()
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_protocol() -> String {
+    "TCP".to_string()
+}
+
+fn default_publish_mode() -> String {
+    "HOST".to_string()
+}
+
+fn default_mount_type() -> String {
+    "volume".to_string()
+}
+
+fn default_cron() -> String {
+    "0 2 * * *".to_string()
+}
+
+fn default_keep_latest() -> i32 {
+    7
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct StoreService {
+    pub environment_id: Option<u64>,
+    pub server_id: Option<u64>,
+    #[validate(required, max_length(120))]
+    pub name: String,
+    pub description: Option<String>,
+    pub kind: ServiceKind,
+    pub image: Option<String>,
+    pub repo_url: Option<String>,
+    pub branch: Option<String>,
+    pub dockerfile_path: Option<String>,
+    pub compose_yaml: Option<String>,
+    pub compose_type: Option<String>,
+    pub cpu_limit: Option<String>,
+    pub memory_limit: Option<String>,
+    pub db_kind: Option<String>,
+    pub db_name: Option<String>,
+    pub db_user: Option<String>,
+    pub db_password: Option<String>,
+    pub git_provider_id: Option<u64>,
+    pub registry_id: Option<u64>,
+    pub build_command: Option<String>,
+    pub start_command: Option<String>,
+    #[serde(default = "default_true")]
+    pub auto_deploy: bool,
+    #[serde(default = "default_port")]
+    pub port: i32,
+    pub domain: Option<String>,
+    pub env_vars: Option<String>,
+}
+
+#[laravel::query]
+pub struct DeleteServiceQuery {
+    pub remove_volumes: Option<bool>,
+}
+
+#[derive(Serialize)]
+pub struct ContainerLogsResponse {
+    pub logs: String,
+}
+
+#[derive(Serialize)]
+pub struct RotateWebhookResponse {
+    pub token: String,
+}
+
+#[derive(Serialize)]
+pub struct ServiceView {
+    #[serde(flatten)]
+    pub service: Service,
+    pub env_vars: Option<String>,
+    pub db_password: Option<String>,
+    pub has_db_password: bool,
+    pub has_webhook_token: bool,
+}
+
+impl From<Service> for ServiceView {
+    fn from(service: Service) -> Self {
+        let env_vars = service.env_vars_encrypted.as_ref().map(|e| e.to_string());
+        let db_password = service.db_password_encrypted.as_ref().map(|e| e.to_string());
+        let has_db_password = db_password.as_ref().is_some_and(|p| !p.is_empty());
+        let has_webhook_token = service.webhook_token_encrypted.is_some();
+        Self {
+            service,
+            env_vars,
+            db_password,
+            has_db_password,
+            has_webhook_token,
+        }
+    }
+}
+
+/// A field the request leaves out keeps its value; one sent empty clears it.
+#[laravel::input(fills = Service)]
+#[validate(authenticated)]
+pub struct UpdateService {
+    pub environment_id: Sometimes<Option<u64>>,
+    pub server_id: Sometimes<Option<u64>>,
+    #[validate(required, max_length(120))]
+    pub name: Sometimes<String>,
+    pub description: Sometimes<Option<String>>,
+    pub kind: Sometimes<ServiceKind>,
+    pub image: Sometimes<Option<String>>,
+    pub repo_url: Sometimes<Option<String>>,
+    /// Sent empty, it falls back to `main`.
+    #[fill(skip)]
+    pub branch: Sometimes<Option<String>>,
+    pub dockerfile_path: Sometimes<Option<String>>,
+    pub compose_yaml: Sometimes<Option<String>>,
+    pub compose_type: Sometimes<Option<String>>,
+    pub cpu_limit: Sometimes<Option<String>>,
+    pub memory_limit: Sometimes<Option<String>>,
+    pub db_kind: Sometimes<Option<String>>,
+    pub db_name: Sometimes<Option<String>>,
+    pub db_user: Sometimes<Option<String>>,
+    /// Empty keeps the stored password, which the form never shows.
+    #[fill(skip)]
+    pub db_password: Option<String>,
+    pub git_provider_id: Sometimes<Option<u64>>,
+    pub registry_id: Sometimes<Option<u64>>,
+    pub build_command: Sometimes<Option<String>>,
+    pub start_command: Sometimes<Option<String>>,
+    pub auto_deploy: Sometimes<bool>,
+    pub port: Sometimes<i32>,
+    pub domain: Sometimes<Option<String>>,
+    #[fill(column = "env_vars_encrypted")]
+    pub env_vars: Sometimes<Option<String>>,
+    pub source_type: Sometimes<Option<String>>,
+    pub build_type: Sometimes<Option<String>>,
+    pub build_path: Sometimes<Option<String>>,
+    pub docker_context_path: Sometimes<Option<String>>,
+    pub docker_build_stage: Sometimes<Option<String>>,
+    pub railpack_version: Sometimes<Option<String>>,
+    pub heroku_version: Sometimes<Option<String>>,
+    pub publish_directory: Sometimes<Option<String>>,
+    pub is_static_spa: Sometimes<bool>,
+    pub command_args: Sometimes<Option<String>>,
+    pub watch_paths: Sometimes<Option<String>>,
+    pub enable_submodules: Sometimes<bool>,
+    pub cpu_reservation: Sometimes<Option<String>>,
+    pub memory_reservation: Sometimes<Option<String>>,
+    pub replicas: Sometimes<i32>,
+    pub external_port: Sometimes<Option<i32>>,
+    #[fill(skip)]
+    pub clear_external_port: Option<bool>,
+    pub randomize_names: Sometimes<bool>,
+    pub randomize_suffix: Sometimes<Option<String>>,
+    pub custom_networks: Sometimes<Option<String>>,
+    pub detach_default_network: Sometimes<bool>,
+    pub healthcheck_path: Sometimes<Option<String>>,
+    pub healthcheck_interval: Sometimes<i32>,
+    pub healthcheck_timeout: Sometimes<i32>,
+    pub healthcheck_retries: Sometimes<i32>,
+    pub postgres_config: Sometimes<Option<String>>,
+    pub restart_policy: Sometimes<Option<String>>,
+    pub stop_grace_period: Sometimes<Option<i32>>,
+    pub log_driver: Sometimes<Option<String>>,
+    pub container_labels: Sometimes<Option<String>>,
+    pub healthcheck_command: Sometimes<Option<String>>,
+    pub pull_images: Sometimes<bool>,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct InstallTemplate {
+    pub environment_id: Option<u64>,
+    pub server_id: Option<u64>,
+    #[validate(required, max_length(120))]
+    pub template_id: String,
+    #[validate(required, max_length(120))]
+    pub name: String,
+    pub description: Option<String>,
+    pub compose_yaml: Option<String>,
+    pub template_toml: Option<String>,
+    pub template_logo: Option<String>,
+}
+
+/// The proxy leaves any other host out of its rules without saying so.
+pub struct Hostname;
+
+impl ValidationRule for Hostname {
+    async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
+        match field.value.and_then(|value| value.as_str()) {
+            Some(host) if valid_host(host) => Ok(()),
+            _ => Err(field.reject("Enter a hostname such as app.example.com, without a scheme, port or path.")),
+        }
+    }
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct SaveServiceDomain {
+    #[validate(required, max_length(255), Hostname)]
+    pub host: String,
+    #[serde(default = "default_path")]
+    pub path: String,
+    #[serde(default = "default_port")]
+    pub port: i32,
+    #[serde(default = "default_true")]
+    pub https: bool,
+    #[serde(default = "default_cert_type")]
+    pub certificate_type: String,
+    #[serde(default)]
+    pub strip_path: bool,
+    pub service_name: Option<String>,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct SaveServicePort {
+    pub published_port: i32,
+    pub target_port: i32,
+    #[serde(default = "default_protocol")]
+    pub protocol: String,
+    #[serde(default = "default_publish_mode")]
+    pub publish_mode: String,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct SaveServiceMount {
+    #[serde(default = "default_mount_type")]
+    pub mount_type: String,
+    #[validate(required, max_length(500))]
+    pub source: String,
+    #[validate(required, max_length(500))]
+    pub target: String,
+    pub content: Option<String>,
+    #[serde(default)]
+    pub read_only: bool,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct SaveServiceRedirect {
+    #[validate(required, max_length(500))]
+    pub regex: String,
+    #[validate(required, max_length(500))]
+    pub replacement: String,
+    #[serde(default = "default_true")]
+    pub permanent: bool,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct SaveServiceSecurity {
+    #[validate(required, max_length(120))]
+    pub username: String,
+    // bcrypt reads no further than 72 bytes.
+    #[validate(required, max_length(72))]
+    pub password: String,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct SaveServiceBackup {
+    pub destination_id: Option<u64>,
+    #[validate(required, max_length(120))]
+    pub name: String,
+    #[validate(required, max_length(255))]
+    pub volume_name: String,
+    pub prefix: Option<String>,
+    #[serde(default = "default_cron")]
+    pub cron_expression: String,
+    #[serde(default = "default_keep_latest")]
+    pub keep_latest: i32,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+#[laravel::input]
+pub struct SaveServiceSchedule {
+    #[validate(required, max_length(120))]
+    pub name: String,
+    #[validate(required, max_length(120))]
+    pub cron_expression: String,
+    #[validate(required, max_length(500))]
+    pub command: String,
+    #[validate(max_length(120))]
+    pub service_name: Option<String>,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+unique_name_per_user!(
+    SaveServiceSchedule,
+    Schedule,
+    "schedule",
+    "A schedule with this name already exists."
+);
+
+/// An application archive for a Drop service. Saved without an archive, it only changes the build
+/// path of the one already uploaded.
+#[laravel::input]
+#[validate(authenticated)]
+pub struct SaveServiceDrop {
+    #[validate(max_kilobytes(102400))]
+    pub archive: Option<laravel::http::UploadedFile>,
+    #[validate(max_length(255))]
+    pub drop_build_path: Option<String>,
+}

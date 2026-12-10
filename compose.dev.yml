@@ -1,0 +1,76 @@
+name: openoxide-dev
+
+services:
+    panel:
+        build:
+            context: .
+            dockerfile: docker/dev/Dockerfile
+        init: true
+        cpus: 8.0
+        mem_limit: 16g
+        extra_hosts:
+            - 'host.docker.internal:host-gateway'
+        ports:
+            - '127.0.0.1:${OPENOXIDE_DEV_WEB_PORT:-18000}:8000'
+            - '127.0.0.1:${OPENOXIDE_DEV_REVERB_PORT:-18080}:8080'
+            - '127.0.0.1:${OPENOXIDE_DEV_VITE_PORT:-15173}:5173'
+            - '127.0.0.1:${OPENOXIDE_DEV_TERMINAL_PORT:-18001}:8001'
+            - '${OPENOXIDE_DEV_TUNNEL_BIND:-127.0.0.1}:${OPENOXIDE_DEV_TUNNEL_PORT:-17443}:7443'
+        env_file:
+            # Written by scripts/provision-local-ssh.sh: the account that gets the host key.
+            - path: deploy/.local-ssh/panel.env
+              required: false
+        environment:
+            APP_NAME: OpenOxide
+            APP_ENV: local
+            APP_DEBUG: 'true'
+            APP_URL: 'http://127.0.0.1:${OPENOXIDE_DEV_WEB_PORT:-18000}'
+            SERVER_HOST: '0.0.0.0'
+            SERVER_PORT: '8000'
+            DB_CONNECTION: sqlite
+            DATABASE_URL: 'sqlite:///app/storage/database.sqlite'
+            SESSION_DRIVER: database
+            CACHE_STORE: database
+            QUEUE_CONNECTION: database
+            BROADCAST_CONNECTION: reverb
+            REVERB_APP_ID: openoxide-dev
+            REVERB_APP_KEY: openoxide-dev
+            REVERB_APP_SECRET: openoxide-dev-local
+            REVERB_HOST: '127.0.0.1'
+            REVERB_PORT: '8080'
+            REVERB_SCHEME: http
+            REVERB_SERVER_HOST: '0.0.0.0'
+            REVERB_SERVER_PORT: '8080'
+            VITE_REVERB_APP_KEY: openoxide-dev
+            VITE_REVERB_HOST: '127.0.0.1'
+            VITE_REVERB_PORT: '${OPENOXIDE_DEV_REVERB_PORT:-18080}'
+            VITE_REVERB_SCHEME: http
+            OPENOXIDE_DEV_VITE_PORT: '${OPENOXIDE_DEV_VITE_PORT:-15173}'
+            CARGO_BUILD_BUILD_DIR: /app/target/build
+            OPENOXIDE_CURRENT_HOST: host.docker.internal
+            OPENOXIDE_CURRENT_HOST_PORT: '${OPENOXIDE_CURRENT_HOST_PORT:-22}'
+            OPENOXIDE_CURRENT_HOST_USER: '${OPENOXIDE_CURRENT_HOST_USER:-root}'
+            OPENOXIDE_CURRENT_HOST_KEY: /app/deploy/.local-ssh/id_ed25519
+            OPENOXIDE_TERMINAL_PUBLIC_PORT: '${OPENOXIDE_DEV_TERMINAL_PORT:-18001}'
+            OPENOXIDE_TUNNEL_LISTEN: '0.0.0.0:7443'
+            OPENOXIDE_TUNNEL_PUBLIC: '${OPENOXIDE_DEV_TUNNEL_PUBLIC:-127.0.0.1:${OPENOXIDE_DEV_TUNNEL_PORT:-17443}}'
+        volumes:
+            - .:/app
+            - /dev/null:/app/.env:ro
+            - panel-target:/app/target
+            - panel-node-modules:/app/node_modules
+            - panel-public:/app/public
+            - panel-data:/app/storage
+        healthcheck:
+            test: ['CMD', 'curl', '-fsS', 'http://127.0.0.1:8000/up']
+            interval: 5s
+            timeout: 3s
+            retries: 12
+            start_period: 15m
+        stop_grace_period: 25s
+
+volumes:
+    panel-target:
+    panel-node-modules:
+    panel-public:
+    panel-data:

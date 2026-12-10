@@ -1,0 +1,373 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use laravel::db;
+use laravel::model::update;
+use laravel::queue::{Queueable, job};
+use os::OsCli;
+
+use crate::actions::deployments::lock_in;
+use crate::events::DeploymentFinished;
+use crate::jobs::deploy_log::DeployLog;
+use crate::models::{
+    Deployment, DeploymentStatus, Environment, Project, Registry, Server, Service, ServiceKind, ServiceMount,
+    ServicePort, ServiceStatus,
+};
+pub use crate::services::deploy::{
+    ComposePlan, ComposeSource, ContainerPlan, DeployPlan, Publish, Readiness, RegistryLogin, Released, compose_plan,
+    compose_service_names, container_name, merge_env, plan_deploy, readiness,
+};
+use crate::services::deploy::{
+    RepositoryAuth, apply_options, execute, generate_password, needs_password, registry_sign_in, released,
+    resolve_auth, restore_previous, secret_values, stack_env,
+};
+use crate::services::server_executor::{Route, ServerExecutor};
+use crate::services::{routing, vault};
+
+const CANCEL_POLL: Duration = Duration::from_secs(1);
+pub const NO_SERVER: &str = "Service has no server assigned. Pick a server before deploying.";
+
+#[derive(Queueable)]
+pub struct DeployService {
+    pub deployment_id: u64,
+}
+
+/// Resolves once the deployment is no longer running: cancelled, or force-deleted.
+async fn cancelled(deployment_id: u64) {
+    loop {
+        tokio::time::sleep(CANCEL_POLL).await;
+        match Deployment::find(deployment_id).await {
+            Ok(Some(deployment)) if deployment.status == DeploymentStatus::Running => {}
+            Ok(_) => return,
+            Err(error) => tracing::warn!(deployment_id, %error, "could not check for cancellation"),
+        }
+    }
+}
+
+struct Outcome {
+    released: Released,
+    logs: String,
+    error: Option<String>,
+}
+
+/// Deploys through the service's server (the live gRPC host, otherwise SSH); `None` once cancelled.
+/// There is deliberately no local fallback: a service without a server is never run on the panel.
+async fn deploy(
+    service: &Service,
+    env_text: &str,
+    deployment_id: u64,
+    rollback_of: Option<u64>,
+) -> laravel::Result<Option<Outcome>> {
+    let refused = |error: String| Outcome {
+        released: Released::default(),
+        logs: error.clone(),
+        error: Some(error),
+    };
+    let Some(server_id) = service.server_id else {
+        return Ok(Some(refused(NO_SERVER.to_string())));
+    };
+    let server = Server::query().find_or_fail(server_id).await?;
+    let ports = ServicePort::query()
+        .filter(ServicePort::service_id.eq(service.id))
+        .order_by(ServicePort::id.asc())
+        .get()
+        .await?;
+    let mounts = ServiceMount::query()
+        .filter(ServiceMount::service_id.eq(service.id))
+        .order_by(ServiceMount::id.asc())
+        .get()
+        .await?;
+    let owner = Project::query().find_or_fail(service.project_id).await?.user_id;
+    let rollback = match rollback_of {
+        Some(id) => match Deployment::find(id).await? {
+            Some(source) if source.service_id == service.id => Some(Released {
+                image_ref: source.image_ref,
+                compose_snapshot: source.compose_snapshot,
+                commit_sha: source.commit_sha,
+            }),
+            _ => {
+                return Ok(Some(refused(
+                    "The deployment to roll back to no longer exists.".to_string(),
+                )));
+            }
+        },
+        None => None,
+    };
+    let prepared = async {
+        let compose_file = service.kind == ServiceKind::Compose
+            && !service
+                .compose_type
+                .as_deref()
+                .is_some_and(|kind| kind.eq_ignore_ascii_case("stack"));
+        let (env_text, vault_secrets) = vault::resolve_references(owner, env_text, compose_file).await?;
+        let mut plan = plan_deploy(service, &env_text, deployment_id)?;
+        let registry = registry_login(service, owner).await?;
+        if let (Some(registry), DeployPlan::Image { container }) = (&registry, &mut plan) {
+            container.image = registry.qualify(&container.image);
+        }
+        apply_options(&mut plan, service, &ports, &mounts)?;
+        if let Some(release) = &rollback {
+            plan = plan.rolled_back(release)?;
+        }
+        let auth = resolve_auth(service, &plan).await?;
+        let server_executor = ServerExecutor::new(&server)?;
+        // The gRPC host only runs docker, git, mkdir, test, tee and a few archive commands, and refuses git
+        // credentials, so buildpack tools and private repositories need SSH.
+        // Stack variables are passed through `env`, which it does not run either.
+        let needs_ssh = auth.is_some()
+            || matches!(&plan, DeployPlan::App { build, .. } if build.tool.is_some())
+            || matches!(&plan, DeployPlan::Compose(compose) if compose.stack && !stack_env(&compose.env_file).is_empty());
+        let (executor, via) = if needs_ssh || server_executor.route() == Route::Ssh {
+            (server_executor.ssh_command_executor().await?, "SSH")
+        } else {
+            (server_executor.command_executor().await?, "gRPC host")
+        };
+        let mut secrets = secret_values(service, &env_text);
+        secrets.extend(vault_secrets.into_iter().filter(|secret| secret.len() >= 3));
+        secrets.extend(registry.iter().map(|registry| registry.password.clone()));
+        Ok::<_, String>((plan, auth, registry, server_executor, executor, via, secrets))
+    }
+    .await;
+    let (plan, auth, registry, server_executor, executor, via, mut secrets) = match prepared {
+        Ok(prepared) => prepared,
+        Err(error) => return Ok(Some(refused(error))),
+    };
+
+    secrets.extend(auth.iter().flat_map(RepositoryAuth::secrets));
+    let mut log = DeployLog::new(deployment_id, secrets);
+    log.step(format!("Deploying via {via}")).await;
+    let swapping = AtomicBool::new(false);
+    // Dropping the deploy future stops further steps and kills the local command or SSH client...
+    let result = tokio::select! {
+        result = async {
+            if let Some(registry) = &registry {
+                registry_sign_in(registry, &executor, &mut log).await?;
+            }
+            execute(&plan, &executor, auth.as_ref(), &swapping, &server_executor, &mut log).await?;
+            // The service is up either way, so a routing problem is reported without failing it.
+            match routing::sync(service, &server_executor).await {
+                Ok(notes) => {
+                    for note in notes {
+                        log.step(note).await;
+                    }
+                }
+                Err(error) => log.step(format!("Domain routing was not updated: {error}")).await,
+            }
+            let mut kept = released(&plan, &executor).await;
+            // The checkout is not touched by an image rollback, so its commit is carried over.
+            if let (DeployPlan::Release { .. }, Some(source)) = (&plan, &rollback) {
+                kept.commit_sha = source.commit_sha.clone();
+            }
+            Ok::<Released, String>(kept)
+        } => Some(result),
+        () = cancelled(deployment_id) => None,
+    };
+
+    if result.is_none()
+        && swapping.load(Ordering::SeqCst)
+        && let DeployPlan::App { container, .. }
+        | DeployPlan::Image { container }
+        | DeployPlan::Release { container }
+        | DeployPlan::Database { container, .. } = &plan
+        && let Err(error) = restore_previous(&OsCli::new(&executor).docker(), &container.name).await
+    {
+        tracing::warn!(deployment_id, %error, "could not restore the previous container");
+    }
+
+    Ok(result.map(|result| {
+        let (released, error) = match result {
+            Ok(released) => (released, None),
+            Err(error) => (Released::default(), Some(log.redact(&error))),
+        };
+        match &error {
+            Some(error) => log.output(&format!("\n{error}")),
+            None => log.replace_heading("==> Deploying via", "==> Deployed via"),
+        }
+        Outcome {
+            released,
+            logs: log.contents(),
+            error,
+        }
+    }))
+}
+
+/// The credentials of the registry chosen for the service, which only its owner may use.
+async fn registry_login(service: &Service, owner: u64) -> Result<Option<RegistryLogin>, String> {
+    let Some(id) = service.registry_id else {
+        return Ok(None);
+    };
+    let registry = Registry::query()
+        .filter(Registry::id.eq(id) & Registry::user_id.eq(owner))
+        .first()
+        .await
+        .map_err(|error| format!("Could not load the registry: {error}"))?
+        .ok_or("The service's registry no longer exists.")?;
+
+    Ok(Some(RegistryLogin::new(
+        &registry.registry_url,
+        &registry.username,
+        registry.password.as_str(),
+    )))
+}
+
+#[job(timeout = 30.minutes())]
+impl DeployService {
+    pub async fn handle(self) -> laravel::Result<()> {
+        let deployment_id = self.deployment_id;
+        let Some(queued) = Deployment::find(deployment_id).await? else {
+            return Ok(());
+        };
+        let mut service = Service::query().find_or_fail(queued.service_id).await?;
+        let env_text = deployment_env(&service).await?;
+
+        let claimed = db::transaction_with_attempts(3, async |_| {
+            let Some(mut deployment) = lock_in(deployment_id, &[DeploymentStatus::Queued]).await? else {
+                return Ok(false);
+            };
+            update!(deployment {
+                status: DeploymentStatus::Running,
+                started_at: Some(laravel::now()),
+            })
+            .await?;
+            let mut service = Service::query().find_or_fail(deployment.service_id).await?;
+            update!(service {
+                status: ServiceStatus::Building,
+            })
+            .await?;
+
+            Ok(true)
+        })
+        .await?;
+        if !claimed {
+            return Ok(());
+        }
+        service.status = ServiceStatus::Building;
+        if needs_password(&service, &env_text) {
+            let password = generate_password();
+            update!(service {
+                db_password_encrypted: Some(password.as_str()),
+            })
+            .await?;
+        }
+
+        let outcome = deploy(&service, &env_text, deployment_id, queued.rollback_of_id).await?;
+        let Some(Outcome { released, logs, error }) = outcome else {
+            return Ok(());
+        };
+
+        let (status, final_status, summary) = match error {
+            None => (
+                DeploymentStatus::Succeeded,
+                "succeeded",
+                format!("Service {} deployed and running.", service.name),
+            ),
+            Some(error) => (DeploymentStatus::Failed, "failed", error),
+        };
+        if !finish(deployment_id, status, &logs).await? {
+            return Ok(());
+        }
+        if status == DeploymentStatus::Succeeded {
+            keep_release(deployment_id, service.kind, released).await?;
+        }
+        announce(&service, deployment_id, final_status, summary).await;
+
+        Ok(())
+    }
+
+    // A job that dies mid-way would otherwise leave an active deployment that blocks every later one...
+    async fn failed(self, error: &laravel::Error) -> laravel::Result<()> {
+        let progress = Deployment::find(self.deployment_id)
+            .await?
+            .and_then(|deployment| deployment.logs);
+        let logs = match progress {
+            Some(progress) => format!("{progress}\n{error}"),
+            None => error.to_string(),
+        };
+        if finish(self.deployment_id, DeploymentStatus::Failed, &logs).await?
+            && let Some(deployment) = Deployment::find(self.deployment_id).await?
+            && let Some(service) = Service::find(deployment.service_id).await?
+        {
+            announce(&service, self.deployment_id, "failed", error.to_string()).await;
+        }
+
+        Ok(())
+    }
+}
+
+async fn announce(service: &Service, deployment_id: u64, status: &str, summary: String) {
+    if let Ok(Some(project)) = Project::find(service.project_id).await {
+        let _ = DeploymentFinished {
+            user_id: project.user_id,
+            service_id: service.id,
+            service_name: service.name.clone(),
+            deployment_id,
+            status: status.to_string(),
+            summary,
+        }
+        .dispatch()
+        .await;
+    }
+}
+
+async fn keep_release(deployment_id: u64, kind: ServiceKind, released: Released) -> laravel::Result<()> {
+    let rollbackable = released.can_roll_back(kind);
+    update!(Deployment::query().filter(Deployment::id.eq(deployment_id)) {
+        image_ref: released.image_ref,
+        compose_snapshot: released.compose_snapshot,
+        commit_sha: released.commit_sha,
+        rollbackable: rollbackable,
+        updated_at: laravel::now(),
+    })
+    .await?;
+
+    Ok(())
+}
+
+/// Records the outcome unless the deployment was cancelled or removed in the meantime.
+async fn finish(deployment_id: u64, status: DeploymentStatus, logs: &str) -> laravel::Result<bool> {
+    db::transaction_with_attempts(3, async |_| {
+        let Some(mut deployment) = lock_in(deployment_id, &DeploymentStatus::ACTIVE).await? else {
+            return Ok(false);
+        };
+        update!(deployment {
+            status: status,
+            logs: Some(logs.to_string()),
+            finished_at: Some(laravel::now()),
+        })
+        .await?;
+
+        let mut service = Service::query().find_or_fail(deployment.service_id).await?;
+        if status == DeploymentStatus::Succeeded {
+            update!(service {
+                status: ServiceStatus::Running,
+                last_deployed_at: Some(laravel::now()),
+            })
+            .await?;
+        } else {
+            update!(service {
+                status: ServiceStatus::Failed,
+            })
+            .await?;
+        }
+
+        Ok(true)
+    })
+    .await
+}
+
+pub(crate) async fn deployment_env(service: &Service) -> laravel::Result<String> {
+    let environment = Environment::query()
+        .filter(Environment::project_id.eq(service.project_id))
+        .filter(match service.environment_id {
+            Some(id) => Environment::id.eq(id),
+            None => Environment::name.eq("production"),
+        })
+        .first()
+        .await?;
+    let shared = environment.and_then(|env| env.env_vars_encrypted);
+
+    Ok(merge_env(
+        shared.as_ref().map(|vars| vars.as_str()),
+        service.env_vars_encrypted.as_ref().map(|vars| vars.as_str()),
+    ))
+}

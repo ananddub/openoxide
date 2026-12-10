@@ -1,0 +1,19 @@
+// Reference contract for a future component-model ABI. Phase 0 decided on the core-module ABI
+// (wasm32-unknown-unknown) documented in crates/host_runner/src/abi.rs; the capability set is identical.
+package openoxide:host@1.0.0;
+
+interface capabilities {
+  record exec-output { exit: s32, stdout: list<u8>, stderr: list<u8> }
+  variant exec-error { denied(string), timeout, spawn(string), limit }
+  exec: func(program: string, args: list<string>, stdin: option<list<u8>>, timeout-ms: u32) -> result<exec-output, exec-error>;
+  read-proc: func(file: string) -> result<string, string>;
+  disk-usage: func(path: string) -> result<tuple<u64,u64>, string>;
+  emit-event: func(name: string, json: string);
+  log: func(level: u8, msg: string);
+}
+
+world module {
+  import capabilities;
+  export handle: func(op: string, args-json: string) -> result<string, string>;
+  export describe: func() -> string;
+}

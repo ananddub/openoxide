@@ -1,0 +1,54 @@
+use laravel::foundation::ApplicationBuilder;
+use laravel::prelude::*;
+use laravel::{Application, inertia, model};
+
+use crate::http::dto::errors::ApiError;
+use crate::http::middleware::HandleInertiaRequests;
+use crate::models::User;
+use crate::routes;
+use crate::services::agent::{self, AgentRegistry};
+use crate::services::dns::Dns;
+
+laravel::db::migrations!(fn migrations = "database/migrations");
+
+pub fn configure() -> ApplicationBuilder {
+    Application::configure()
+        .with_migrations(migrations())
+        .with_schema(laravel::db::schema!("database/schema"))
+        .with_services(|app| {
+            app.instance(AgentRegistry::default());
+            app.instance(Dns::default());
+        })
+        .with_ticks(|ticks, _| {
+            ticks
+                .every(30.seconds(), agent::record_panel_start)
+                .name("agent-panel-started")
+                .immediately()
+                .when(|host| host.is_server());
+            ticks
+                .every(15.seconds(), agent::grpc::maintain)
+                .name("agent-grpc-links")
+                .immediately()
+                .when(|host| host.is_server());
+        })
+        .with_errors(|errors, _| ApiError::register(errors))
+        .with_auth(|auth, _| {
+            auth.session::<model::Users<User>>();
+        })
+        .with_routing(|routing, _| {
+            routing
+                .web(routes::web::routes)
+                .api(routes::api::routes)
+                .channels(routes::channels::routes)
+                .health("/up");
+        })
+        .with_middleware(|middleware, _| {
+            middleware.web(|web| {
+                web.append(inertia::middleware(HandleInertiaRequests));
+            });
+        })
+}
+
+pub fn create() -> Application {
+    configure().create()
+}

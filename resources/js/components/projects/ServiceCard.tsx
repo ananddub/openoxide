@@ -1,0 +1,560 @@
+import { Dialog as DialogPrimitive } from '@base-ui/react/dialog';
+import { Link, router } from '@inertiajs/react';
+import {
+    AlertTriangle,
+    Box,
+    Eye,
+    GitBranch,
+    Globe,
+    Loader2,
+    Plug,
+    RefreshCw,
+    Rocket,
+    Square,
+    Terminal,
+    Trash2,
+} from 'lucide-react';
+import { type ComponentType, type FormEvent, type MouseEvent, useEffect, useMemo, useState } from 'react';
+import { requestId } from '../../lib/requestId';
+import { cn } from '../../lib/utils';
+import { DockerIcon } from '../icons/BrandLogos';
+import { parseComposeServiceNames, pastedCompose } from '../shared/compose';
+import type { LiveContainer } from '../shared/liveContainers';
+import { ServiceIcon } from '../shared/ServiceIcon';
+import {
+    formatBytes,
+    formatContainerMemory,
+    formatCpu,
+    memoryCap,
+    type ServiceStats,
+    type ServiceStatsFields,
+} from '../shared/serviceStats';
+import { UsageRing } from '../shared/UsageRing';
+import { Button } from '../ui/button';
+
+export type ServiceCardKind = 'app' | 'compose' | 'database';
+
+export interface ServiceCardItem {
+    id: number;
+    project_id: number;
+    environment_id: number | null;
+    server_id: number | null;
+    name: string;
+    kind: ServiceCardKind;
+    status: string;
+    has_active_deployment: boolean;
+    cpu_limit: string | null;
+    memory_limit: string | null;
+    compose_type: string | null;
+    template_id?: string | null;
+    template_logo?: string | null;
+    db_kind: string | null;
+    repo_url: string | null;
+    branch: string;
+    image: string | null;
+    compose_yaml: string | null;
+    domain: string | null;
+    port: number | null;
+    created_at?: string;
+}
+
+export type ServiceCardData = ServiceCardItem & ServiceStatsFields;
+
+export interface ServiceCardServer {
+    id: number;
+    name: string;
+}
+
+function getStatusFlags(status: string) {
+    const s = (status || '').toLowerCase();
+    const has = (...terms: string[]) => terms.some((t) => s.includes(t));
+    const isStopping = has('stopping', 'cancelling');
+    const isStartingOrDeploying = !isStopping && has('restarting', 'starting', 'deploying', 'building', 'loading');
+    const isRunning = !isStopping && !isStartingOrDeploying && has('running', 'active', 'healthy', 'up');
+    const isStopped = !isStopping && !isStartingOrDeploying && !isRunning;
+    return { statusKey: s, isStopping, isStartingOrDeploying, isRunning, isStopped };
+}
+
+function getStatusDotColor(flags: ReturnType<typeof getStatusFlags>): string {
+    if (flags.isStopping) return 'bg-orange-500 animate-pulse';
+    if (flags.isRunning) return 'bg-emerald-500';
+    if (
+        flags.statusKey.includes('error') ||
+        flags.statusKey.includes('fail') ||
+        flags.statusKey.includes('unhealthy') ||
+        flags.statusKey.includes('crash')
+    ) {
+        return 'bg-rose-500';
+    }
+    if (flags.isStartingOrDeploying) return 'bg-amber-500 animate-pulse';
+    return 'bg-muted-foreground/40';
+}
+
+function ServiceUsage({ stats, memoryLimit }: { stats: ServiceStats | null; memoryLimit: string | null }) {
+    const cap = stats ? memoryCap(stats, memoryLimit) : null;
+    const memPercent = stats && cap ? (stats.mem_used / cap) * 100 : 0;
+    return (
+        <div className="flex shrink-0 items-start gap-2">
+            <span className="flex flex-col items-center gap-0.5">
+                <UsageRing
+                    percent={stats?.cpu_percent ?? 0}
+                    ready={!!stats}
+                    title={stats ? `Live CPU ${stats.cpu_percent.toFixed(1)}%` : 'CPU — no stats'}
+                />
+                <span className="font-mono text-[8px] tracking-wider text-muted-foreground uppercase">CPU</span>
+            </span>
+            <span className="flex flex-col items-center gap-0.5">
+                <UsageRing
+                    percent={memPercent}
+                    ready={!!stats}
+                    title={
+                        stats
+                            ? `Memory ${formatBytes(stats.mem_used)}${cap ? ` of ${formatBytes(cap)}` : ' (no limit)'}`
+                            : 'Memory — no stats'
+                    }
+                />
+                <span className="font-mono text-[8px] tracking-wider text-muted-foreground uppercase">MEM</span>
+            </span>
+        </div>
+    );
+}
+
+/** A Compose service as the card shows it; `live` is absent until Docker reports a container for it. */
+interface StackItem {
+    key: string;
+    name: string;
+    image?: string;
+    live?: LiveContainer;
+}
+
+function stackItems(declared: { name: string; image?: string }[], containers: LiveContainer[] | null): StackItem[] {
+    if (!containers?.length) return declared.map(({ name, image }) => ({ key: name, name, image }));
+
+    // Declared order keeps the icons in place when live data replaces them.
+    const position = (name: string) => declared.findIndex((service) => service.name === name);
+    return containers
+        .map((live) => {
+            const name = live.service ?? live.name;
+            return { key: live.name, name, image: declared[position(name)]?.image, live };
+        })
+        .sort((a, b) => position(a.name) - position(b.name));
+}
+
+function stackSummary({ name, live }: StackItem): string {
+    if (!live) return name;
+    const { state, cpu_percent, mem_used, mem_limit } = live;
+    const usage =
+        mem_used === null
+            ? ''
+            : ` · CPU ${formatCpu(cpu_percent ?? 0)} · MEM ${formatContainerMemory(mem_used, mem_limit)}`;
+    return `${name}: ${state}${usage}`;
+}
+
+const STACK_LIMIT = 4;
+const STACK_CIRCLE = 'relative flex size-6 shrink-0 items-center justify-center rounded-full bg-muted ring-2 ring-card';
+
+function ContainerStack({
+    service,
+    items,
+    reported,
+}: {
+    service: ServiceCardItem;
+    items: StackItem[];
+    reported: boolean;
+}) {
+    const shown = items.length > STACK_LIMIT ? items.slice(0, STACK_LIMIT - 1) : items;
+    const hidden = items.slice(shown.length);
+    const running = items.filter((item) => item.live?.state === 'running').length;
+
+    return (
+        <Link
+            href={`/services/${service.id}`}
+            tabIndex={-1}
+            aria-label={items.map(stackSummary).join(', ')}
+            className="pointer-events-auto flex min-w-0 items-center gap-2"
+        >
+            <span className="flex shrink-0 -space-x-1.5">
+                {shown.map((item) => (
+                    <span key={item.key} title={stackSummary(item)} className={STACK_CIRCLE}>
+                        {items.length === 1 ? (
+                            // A lone container's brand mark would only repeat the header's.
+                            <DockerIcon className="size-3.5" />
+                        ) : (
+                            <ServiceIcon
+                                service={
+                                    item.name === service.template_id
+                                        ? service
+                                        : { kind: 'compose', name: item.name, image: item.image }
+                                }
+                                className="size-3.5"
+                            />
+                        )}
+                    </span>
+                ))}
+                {hidden.length > 0 && (
+                    <span
+                        title={hidden.map(stackSummary).join('\n')}
+                        className={cn(STACK_CIRCLE, 'font-mono text-[9px] font-semibold text-muted-foreground')}
+                    >
+                        +{hidden.length}
+                    </span>
+                )}
+            </span>
+            <span className="truncate text-[11px] text-muted-foreground">
+                {reported && running < items.length
+                    ? `${running} of ${items.length} running`
+                    : `${items.length} ${items.length === 1 ? 'container' : 'containers'}`}
+            </span>
+        </Link>
+    );
+}
+
+function serviceSource(service: ServiceCardItem): {
+    Icon: ComponentType<{ className?: string }>;
+    text: string;
+    mono?: boolean;
+} {
+    const { kind, domain, repo_url, branch, image, port } = service;
+    if (domain) return { Icon: Globe, text: domain };
+    if (kind === 'app' && repo_url) {
+        const repo = repo_url.replace(/^(\w+:\/\/[^/]+\/|[^/]+@[^:]+:)/, '').replace(/\.git$/, '');
+        return { Icon: GitBranch, text: `${repo} · ${branch}` };
+    }
+    if (image) return { Icon: DockerIcon, text: image, mono: true };
+    if (kind === 'compose') return { Icon: Box, text: 'No containers' };
+    if (port) return { Icon: Plug, text: `Port ${port}` };
+    return { Icon: Box, text: 'No source configured' };
+}
+
+function ServiceSource({ service }: { service: ServiceCardItem }) {
+    const { Icon, text, mono } = serviceSource(service);
+    return (
+        <span className="flex min-w-0 items-center gap-2 text-[11px] text-muted-foreground">
+            <span className={STACK_CIRCLE}>
+                <Icon className={Icon === DockerIcon ? 'size-3.5' : 'size-3'} />
+            </span>
+            <span title={text} className={cn('pointer-events-auto truncate', mono && 'font-mono')}>
+                {text}
+            </span>
+        </span>
+    );
+}
+
+function DeleteServiceDialog({
+    isOpen,
+    onClose,
+    serviceName,
+    serviceType,
+    onConfirm,
+}: {
+    isOpen: boolean;
+    onClose: () => void;
+    serviceName: string;
+    serviceType: string;
+    onConfirm: () => void;
+}) {
+    const [confirmText, setConfirmText] = useState('');
+    const [isSubmitting, setIsSubmitting] = useState(false);
+
+    const handleOpenChange = (open: boolean) => {
+        if (!open) {
+            setConfirmText('');
+            onClose();
+        }
+    };
+
+    const isMatch = confirmText.trim() === serviceName.trim() || confirmText.trim().toLowerCase() === 'delete';
+
+    const handleSubmit = (e: FormEvent) => {
+        e.preventDefault();
+        if (!isMatch || isSubmitting) return;
+        setIsSubmitting(true);
+        onConfirm();
+        setConfirmText('');
+        setIsSubmitting(false);
+        onClose();
+    };
+
+    return (
+        <DialogPrimitive.Root open={isOpen} onOpenChange={handleOpenChange}>
+            <DialogPrimitive.Portal>
+                <DialogPrimitive.Backdrop className="fixed inset-0 z-50 bg-black/50 transition-opacity duration-200 supports-backdrop-filter:backdrop-blur-[2px]" />
+                <DialogPrimitive.Popup className="fixed top-1/2 left-1/2 z-50 flex w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 flex-col gap-5 rounded-xl border border-border bg-card p-6 text-foreground shadow-lg">
+                    <div className="space-y-2">
+                        <div className="flex size-10 items-center justify-center rounded-full bg-destructive/10 text-destructive">
+                            <AlertTriangle className="size-5" />
+                        </div>
+                        <DialogPrimitive.Title className="flex items-center gap-2 text-lg font-bold tracking-tight text-destructive">
+                            Delete {serviceType || 'Service'}
+                        </DialogPrimitive.Title>
+                        <DialogPrimitive.Description className="text-xs leading-relaxed text-muted-foreground">
+                            Are you sure you want to delete <strong className="text-foreground">{serviceName}</strong>?
+                            This action cannot be undone. All associated deployments, containers, and configurations
+                            will be permanently removed. Database files and data volumes are kept on the server.
+                        </DialogPrimitive.Description>
+                    </div>
+
+                    <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+                        <div className="flex flex-col gap-2">
+                            <label className="text-[11px] font-bold tracking-wider text-muted-foreground uppercase">
+                                Type{' '}
+                                <span className="font-mono font-bold text-foreground select-all">{serviceName}</span> or{' '}
+                                <span className="font-mono font-bold text-destructive">delete</span> to confirm:
+                            </label>
+                            <input
+                                placeholder={serviceName}
+                                value={confirmText}
+                                onChange={(e) => setConfirmText(e.target.value)}
+                                className="flex h-9 w-full rounded-lg border border-border bg-card px-3 font-mono text-xs text-foreground placeholder:text-muted-foreground/60 focus:border-foreground/30 focus:outline-none"
+                                autoFocus
+                            />
+                        </div>
+
+                        <div className="flex items-center justify-end gap-2 border-t border-border pt-3">
+                            <Button type="button" variant="ghost" onClick={onClose} className="h-9 px-4 text-xs">
+                                Cancel
+                            </Button>
+                            <Button
+                                type="submit"
+                                variant="destructive"
+                                disabled={!isMatch || isSubmitting}
+                                className="h-9 gap-1.5 px-5 text-xs font-semibold shadow-md"
+                            >
+                                {isSubmitting ? (
+                                    <Loader2 className="size-3.5 animate-spin" />
+                                ) : (
+                                    <Trash2 className="size-3.5" />
+                                )}
+                                {isSubmitting ? 'Deleting...' : `Delete ${serviceType || 'Service'}`}
+                            </Button>
+                        </div>
+                    </form>
+                </DialogPrimitive.Popup>
+            </DialogPrimitive.Portal>
+        </DialogPrimitive.Root>
+    );
+}
+
+export function ServiceCard({
+    service,
+    servers,
+    stats,
+    containers,
+    onOpenLogs,
+}: {
+    service: ServiceCardItem;
+    servers: ServiceCardServer[];
+    stats: ServiceStats | null;
+    containers: LiveContainer[] | null;
+    onOpenLogs: (service: ServiceCardItem) => void;
+}) {
+    const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
+    const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
+    const [deployRequestPending, setDeployRequestPending] = useState(false);
+    const isDeploying = deployRequestPending || service.has_active_deployment;
+
+    useEffect(() => {
+        if (!contextMenu) return;
+        const handleClose = () => setContextMenu(null);
+        window.addEventListener('click', handleClose);
+        window.addEventListener('scroll', handleClose, true);
+        return () => {
+            window.removeEventListener('click', handleClose);
+            window.removeEventListener('scroll', handleClose, true);
+        };
+    }, [contextMenu]);
+
+    const declared = useMemo(
+        () => (service.kind === 'compose' ? parseComposeServiceNames(pastedCompose(service)) : []),
+        [service],
+    );
+    const stack = service.kind === 'compose' ? stackItems(declared, containers) : [];
+
+    const flags = getStatusFlags(service.status);
+    const dotColor = getStatusDotColor(flags);
+
+    const srvServer = servers.find((s) => s.id === service.server_id);
+    const isUnassigned = service.server_id === null;
+    const serverName = isUnassigned ? 'Pick a server' : srvServer?.name || `Server ${service.server_id}`;
+
+    const subtitle = {
+        app: 'Application',
+        compose: service.template_id && service.template_id !== service.name ? service.template_id : 'Compose stack',
+        database: service.db_kind || 'Database',
+    }[service.kind];
+
+    const openContextMenu = (e: MouseEvent) => {
+        e.preventDefault();
+        e.stopPropagation();
+        setContextMenu({ x: e.clientX, y: e.clientY });
+    };
+
+    const actions = [
+        {
+            id: 'view',
+            label: 'View details',
+            Icon: Eye,
+            onClick: () => {
+                setContextMenu(null);
+                router.visit(`/services/${service.id}`);
+            },
+            disabled: false,
+        },
+        {
+            id: 'restart',
+            label: 'Restart',
+            Icon: RefreshCw,
+            onClick: () => {
+                setContextMenu(null);
+                router.post(`/services/${service.id}/restart`);
+            },
+            disabled: flags.isStopped || flags.isStopping || flags.isStartingOrDeploying,
+        },
+        {
+            id: 'stop',
+            label: 'Stop',
+            Icon: Square,
+            onClick: () => {
+                setContextMenu(null);
+                router.post(`/services/${service.id}/stop`);
+            },
+            disabled: flags.isStopped || flags.isStopping,
+        },
+        {
+            id: 'deploy',
+            label: isDeploying ? 'Deploying...' : 'Deploy',
+            Icon: isDeploying ? Loader2 : Rocket,
+            onClick: () => {
+                setDeployRequestPending(true);
+                router.post(
+                    `/services/${service.id}/deploy`,
+                    { request_id: requestId() },
+                    {
+                        preserveScroll: true,
+                        onFinish: () => setDeployRequestPending(false),
+                    },
+                );
+            },
+            disabled: isDeploying || flags.isStopping,
+        },
+        {
+            id: 'logs',
+            label: 'View Logs',
+            Icon: Terminal,
+            onClick: () => {
+                setContextMenu(null);
+                onOpenLogs(service);
+            },
+            disabled: false,
+        },
+    ];
+
+    const serviceTypeLabel =
+        service.kind === 'database' ? service.db_kind || 'Database' : service.kind === 'compose' ? 'Compose' : 'App';
+
+    return (
+        <>
+            <div
+                onContextMenu={openContextMenu}
+                className="group relative flex w-full cursor-pointer overflow-hidden rounded-xl border bg-card p-4 text-left transition-colors duration-200 hover:border-primary/30"
+            >
+                <Link
+                    href={`/services/${service.id}`}
+                    className="absolute inset-0 z-0 rounded-xl"
+                    aria-label={`Open ${service.name}`}
+                />
+
+                <div className="flex min-w-0 flex-1 flex-col gap-3">
+                    <div className="pointer-events-none relative z-10 flex items-center justify-between gap-2">
+                        <div className="flex min-w-0 flex-1 items-center gap-3">
+                            <div className="flex size-9 shrink-0 items-center justify-center text-foreground">
+                                <ServiceIcon service={service} className="size-7" />
+                            </div>
+                            <div className="min-w-0 flex-1">
+                                <p
+                                    title={service.name}
+                                    className="truncate text-xs leading-snug font-bold text-foreground transition-colors group-hover:text-primary"
+                                >
+                                    {service.name}
+                                </p>
+                                <p className="truncate font-mono text-[10px] tracking-wider text-muted-foreground uppercase">
+                                    {subtitle}
+                                </p>
+                            </div>
+                        </div>
+                        {!flags.isStopped && <ServiceUsage stats={stats} memoryLimit={service.memory_limit} />}
+                    </div>
+
+                    <div className="pointer-events-none relative z-10 flex items-center justify-between gap-2 border-t border-border pt-2.5">
+                        {stack.length > 0 ? (
+                            <ContainerStack service={service} items={stack} reported={containers !== null} />
+                        ) : (
+                            <ServiceSource service={service} />
+                        )}
+                        <span className="ml-auto flex max-w-[55%] shrink-0 items-center gap-1.5 text-[10px] tracking-wider text-muted-foreground uppercase">
+                            <span
+                                role="img"
+                                title={flags.statusKey || 'idle'}
+                                aria-label={flags.statusKey || 'idle'}
+                                className={cn('pointer-events-auto size-1.5 shrink-0 rounded-full', dotColor)}
+                            />
+                            <span className={cn('truncate', isUnassigned && 'text-amber-700 dark:text-amber-400')}>
+                                {serverName}
+                            </span>
+                        </span>
+                    </div>
+                </div>
+            </div>
+
+            {contextMenu && (
+                <div
+                    style={{ top: `${contextMenu.y}px`, left: `${contextMenu.x}px` }}
+                    className="fixed z-50 w-44 animate-in rounded-lg bg-popover/95 p-1 text-foreground shadow-md backdrop-blur-md duration-100 fade-in"
+                    onClick={(e) => e.stopPropagation()}
+                >
+                    {actions.map(({ id, label, Icon, onClick, disabled }) => (
+                        <button
+                            key={id}
+                            type="button"
+                            disabled={disabled}
+                            aria-busy={id === 'deploy' && isDeploying}
+                            onClick={onClick}
+                            className={cn(
+                                'flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-medium text-foreground transition-colors hover:bg-muted',
+                                disabled && 'cursor-not-allowed opacity-40 hover:bg-transparent',
+                            )}
+                        >
+                            <Icon
+                                className={cn(
+                                    'size-3.5 text-foreground',
+                                    id === 'deploy' && isDeploying && 'animate-spin',
+                                )}
+                            />
+                            {label}
+                        </button>
+                    ))}
+                    <div className="my-1 h-px bg-border/60" />
+                    <button
+                        type="button"
+                        onClick={() => {
+                            setContextMenu(null);
+                            setIsDeleteDialogOpen(true);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-medium text-destructive transition-colors hover:bg-destructive/10"
+                    >
+                        <Trash2 className="size-3.5 text-destructive" />
+                        Delete
+                    </button>
+                </div>
+            )}
+
+            <DeleteServiceDialog
+                isOpen={isDeleteDialogOpen}
+                onClose={() => setIsDeleteDialogOpen(false)}
+                serviceName={service.name}
+                serviceType={serviceTypeLabel}
+                onConfirm={() => router.delete(`/services/${service.id}`, { preserveScroll: true })}
+            />
+        </>
+    );
+}

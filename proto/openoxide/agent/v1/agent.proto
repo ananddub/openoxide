@@ -1,0 +1,296 @@
+syntax = "proto3";
+
+package openoxide.agent.v1;
+
+// Host-side contract. The thin static host (`openoxide-host`) serves this; every
+// behaviour beyond the sandbox primitives (Shell PTY, allow-listed exec, upload)
+// is implemented by hot-swappable `.wasm` modules the panel pushes with PushModule.
+service AgentService {
+  rpc GetAgentInfo(AgentInfoRequest) returns (AgentInfoResponse);
+  rpc GetServerMetrics(GetMetricsRequest) returns (ServerMetricsResponse);
+  rpc GetContainerStates(GetMetricsRequest) returns (ContainerStatesResponse);
+  rpc WatchContainerStates(WatchRequest) returns (stream ContainerStatesResponse);
+
+  // Persistent host or Docker shell session over a host-owned PTY.
+  rpc Shell(stream ShellMessage) returns (stream ShellMessage);
+  // One-shot, allow-listed (docker/git/mkdir/test/tee) command execution.
+  rpc ExecTask(ExecTaskRequest) returns (stream ExecTaskOutput);
+  // `docker stats --format {{json .}}`-shaped frames, one per container.
+  rpc StreamContainerStats(StreamStatsRequest) returns (stream StatsFrame);
+  // First message carries the header, the rest raw chunks.
+  rpc UploadFile(stream FileUploadMessage) returns (FileUploadResult);
+
+  // Invoke an operation on a loaded wasm module (sandboxed: RAM + CPU capped).
+  rpc RunModule(RunModuleRequest) returns (RunModuleResponse);
+  // Stage -> verify sha256 -> compile -> atomic swap, with `.prev` kept for rollback.
+  rpc PushModule(stream ModuleChunk) returns (ModuleAck);
+  rpc RollbackModule(RollbackModuleRequest) returns (ModuleAck);
+  // Reconcile desired module set against what the host has loaded.
+  rpc ModuleSync(ModuleSyncRequest) returns (ModuleSyncResponse);
+  // Long-lived liveness stream; survives module hot-swaps.
+  rpc Heartbeat(stream HeartbeatRequest) returns (stream HeartbeatResponse);
+
+  // Generic dispatch: runs `action` on any loaded module and streams its output.
+  // New modules are reachable without changing or redeploying the host.
+  rpc Invoke(InvokeRequest) returns (stream InvokeChunk);
+}
+
+message AgentInfoRequest {
+  int64 server_id = 1;
+}
+
+message AgentInfoResponse {
+  string protocol_version = 1;
+  string agent_version = 2;
+  repeated string capabilities = 3;
+  uint64 max_upload_bytes = 4;
+  repeated string upload_roots = 5;
+  string arch = 6;
+  string instance_id = 7;
+  repeated ModuleInfo modules = 8;
+  uint64 module_mem_limit_bytes = 9;
+}
+
+message ModuleInfo {
+  string name = 1;
+  string sha256 = 2;
+  string version = 3;
+  uint64 size = 4;
+}
+
+message FileUploadMessage {
+  oneof message {
+    FileUploadHeader header = 1;
+    bytes data = 2;
+  }
+}
+
+message FileUploadHeader {
+  int64 server_id = 1;
+  string destination = 2;
+  uint64 total_size = 3;
+  string checksum_sha256 = 4;
+}
+
+message FileUploadResult {
+  uint64 bytes_written = 1;
+  string destination = 2;
+}
+
+message ExecTaskRequest {
+  int64 server_id = 1;
+  string container = 2;
+  string command = 3;
+  string working_directory = 4;
+  uint32 timeout_seconds = 5;
+  bytes stdin = 6;
+  // When set, the host runs each id at most once.
+  string command_id = 7;
+}
+
+message ExecTaskOutput {
+  ExecTaskOutputKind kind = 1;
+  bytes data = 2;
+  int32 exit_code = 3;
+  string error = 4;
+}
+
+enum ExecTaskOutputKind {
+  EXEC_TASK_OUTPUT_UNSPECIFIED = 0;
+  EXEC_TASK_OUTPUT_STDOUT = 1;
+  EXEC_TASK_OUTPUT_STDERR = 2;
+  EXEC_TASK_OUTPUT_EXIT = 3;
+  EXEC_TASK_OUTPUT_ERROR = 4;
+}
+
+message WatchRequest {
+  int64 server_id = 1;
+}
+
+message GetMetricsRequest {
+  int64 server_id = 1;
+  int32 limit = 2;
+}
+
+message ServerMetricPoint {
+  int64 timestamp = 1;
+  double cpu = 2;
+  double mem_used_gb = 3;
+  double mem_total_gb = 4;
+  double disk_used_gb = 5;
+  double disk_total_gb = 6;
+  double network_in = 7;
+  double network_out = 8;
+  uint64 uptime = 9;
+}
+
+message HostInfo {
+  string cpu_model = 1;
+  int32 cpu_cores = 2;
+  string os = 5;
+  string kernel = 7;
+  string arch = 8;
+}
+
+message ServerMetricsResponse {
+  HostInfo host = 1;
+  repeated ServerMetricPoint metrics = 2;
+}
+
+message ContainerStatePoint {
+  string container_id = 1;
+  string name = 2;
+  string state = 3;
+  string status = 4;
+}
+
+message ContainerStatesResponse {
+  repeated ContainerStatePoint containers = 1;
+}
+
+message ShellMessage {
+  oneof payload {
+    ShellOpen open = 1;
+    ShellInput input = 2;
+    ShellResize resize = 3;
+    ShellClose close = 4;
+    ShellOutput stdout = 5;
+    ShellOutput stderr = 6;
+    ShellExit exit = 7;
+    ShellError error = 8;
+  }
+}
+
+message ShellOpen {
+  int64 server_id = 1;
+  string container = 2;
+  string shell = 3;
+  uint32 cols = 4;
+  uint32 rows = 5;
+  bool host = 6;
+}
+
+message ShellInput { bytes data = 1; }
+message ShellResize { uint32 cols = 1; uint32 rows = 2; }
+message ShellClose {}
+message ShellOutput { bytes data = 1; }
+message ShellExit { int32 exit_code = 1; }
+message ShellError { string message = 1; }
+
+message StreamStatsRequest {
+  int64 server_id = 1;
+  repeated string container_ids = 2;
+  bool stream = 3;
+}
+
+message StatsFrame {
+  string json_line = 1;
+}
+
+// ---- wasm module management -------------------------------------------------
+
+enum TrapKind {
+  TRAP_NONE = 0;
+  TRAP_OOM = 1;
+  TRAP_TIMEOUT = 2;
+  TRAP_PANIC = 3;
+}
+
+message RunModuleRequest {
+  string module = 1;
+  string op = 2;
+  string args_json = 3;
+  uint32 timeout_ms = 4;
+  // Clamped by the host ceiling; 0 = per-module default.
+  uint64 mem_limit_bytes = 5;
+}
+
+message RunModuleResponse {
+  bool ok = 1;
+  string output = 2;
+  string error = 3;
+  TrapKind trap = 4;
+  uint64 duration_ms = 5;
+  string module_sha256 = 6;
+}
+
+// First chunk carries name/version/sha256/total_size; later chunks only data.
+message ModuleChunk {
+  string name = 1;
+  string version = 2;
+  string sha256 = 3;
+  uint64 total_size = 4;
+  bytes data = 5;
+  bool activate = 6;
+}
+
+enum ModuleStatus {
+  MODULE_STATUS_UNSPECIFIED = 0;
+  MODULE_STATUS_LOADED = 1;
+  MODULE_STATUS_VERIFY_FAILED = 2;
+  MODULE_STATUS_ROLLED_BACK = 3;
+  MODULE_STATUS_REJECTED = 4;
+}
+
+message ModuleAck {
+  string name = 1;
+  string version = 2;
+  string sha256 = 3;
+  ModuleStatus status = 4;
+  string detail = 5;
+}
+
+message RollbackModuleRequest { string name = 1; }
+
+message ModuleSyncRequest { repeated ModuleInfo desired = 1; }
+
+message ModuleSyncResponse {
+  // Modules the host is missing or has with a different sha256; the panel pushes these.
+  repeated ModuleInfo needed = 1;
+  repeated ModuleInfo loaded = 2;
+}
+
+message HeartbeatRequest {
+  uint64 seq = 1;
+}
+
+message HeartbeatResponse {
+  uint64 seq = 1;
+  int64 timestamp = 2;
+  string instance_id = 3;
+  repeated ModuleInfo modules = 4;
+}
+
+// ---- generic module dispatch -------------------------------------------------
+
+message InvokeRequest {
+  string module = 1;
+  string action = 2;
+  bytes payload = 3;
+  // 0 = host default; clamped by the host ceiling.
+  uint32 timeout_ms = 4;
+  uint64 mem_limit_bytes = 5;
+}
+
+enum InvokeChunkKind {
+  INVOKE_CHUNK_UNSPECIFIED = 0;
+  // Opaque bytes the guest passed to `emit_chunk`.
+  INVOKE_CHUNK_DATA = 1;
+  INVOKE_CHUNK_STDOUT = 2;
+  INVOKE_CHUNK_STDERR = 3;
+  // `emit_event(name, json)`: name in `name`, JSON in `data`.
+  INVOKE_CHUNK_EVENT = 4;
+  // Terminal frame: the guest's `respond` output.
+  INVOKE_CHUNK_RESULT = 5;
+  // Terminal frame: error text in `data`, cause in `trap`.
+  INVOKE_CHUNK_ERROR = 6;
+}
+
+message InvokeChunk {
+  InvokeChunkKind kind = 1;
+  bytes data = 2;
+  string name = 3;
+  TrapKind trap = 4;
+  uint64 duration_ms = 5;
+  string module_sha256 = 6;
+}

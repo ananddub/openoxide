@@ -1,0 +1,97 @@
+import { Head } from '@inertiajs/react';
+import { Plus } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { Button } from '../components/ui/button';
+import { SearchSelect } from '../components/ui/search-select';
+import { ClearFilters, FilterMenu, SectionHeader, Toolbar, ToolbarSearch } from '../components/ListKit';
+import { ScriptSchedules, type ScheduleTarget, type ScriptSchedule } from '../components/shared/ScriptSchedules';
+
+const STATE_OPTIONS = [
+    { value: 'all', label: 'Any state' },
+    { value: 'active', label: 'Active' },
+    { value: 'paused', label: 'Paused' },
+];
+
+const RUN_OPTIONS = [
+    { value: 'all', label: 'Any last run' },
+    { value: 'succeeded', label: 'Succeeded' },
+    { value: 'failed', label: 'Failed' },
+    { value: 'never', label: 'Never run' },
+];
+
+export default function Schedules({ schedules, servers }: { schedules: ScriptSchedule[]; servers: ScheduleTarget[] }) {
+    const remotes = servers.filter((s) => !s.is_local);
+    const [target, setTarget] = useState('all');
+    const [state, setState] = useState('all');
+    const [run, setRun] = useState('all');
+    const [search, setSearch] = useState('');
+
+    const targetOptions = [
+        { value: 'all', label: 'All targets' },
+        { value: 'host', label: 'Host' },
+        ...remotes.map((s) => ({ value: `server:${s.id}`, label: s.name })),
+    ];
+
+    const visible = useMemo(() => {
+        const query = search.trim().toLowerCase();
+        return schedules.filter((s) => {
+            if (target === 'host' && s.scope !== 'panel') return false;
+            if (target.startsWith('server:') && !(s.scope === 'server' && `server:${s.server_id}` === target))
+                return false;
+            if (state !== 'all' && (state === 'active') !== s.enabled) return false;
+            if (run === 'never' ? s.last_status !== null : run !== 'all' && s.last_status !== run) return false;
+            return !query || s.name.toLowerCase().includes(query);
+        });
+    }, [schedules, target, state, run, search]);
+
+    const filtered = target !== 'all' || state !== 'all' || run !== 'all' || search !== '';
+    const selectedServerId = target.startsWith('server:') ? Number(target.slice('server:'.length)) : null;
+
+    const clearFilters = () => {
+        setTarget('all');
+        setState('all');
+        setRun('all');
+        setSearch('');
+    };
+
+    return (
+        <>
+            <Head title="Schedules" />
+            <ScriptSchedules
+                schedules={visible}
+                createUrl="/schedules"
+                servers={servers}
+                defaultServerId={selectedServerId}
+                header={(openCreate) => (
+                    <>
+                        <SectionHeader
+                            title="Schedules"
+                            description="Cron scripts that run on the panel host or on a remote server."
+                            action={
+                                <Button onClick={openCreate} className="h-9 gap-1.5">
+                                    <Plus className="size-3.5" />
+                                    New Schedule
+                                </Button>
+                            }
+                        />
+                        <Toolbar>
+                            <ToolbarSearch value={search} onChange={setSearch} placeholder="Search Schedules" />
+                            <SearchSelect
+                                variant="toolbar"
+                                aria-label="Filter by target"
+                                searchPlaceholder="Search targets…"
+                                active={target !== 'all'}
+                                value={target}
+                                options={targetOptions}
+                                onValueChange={setTarget}
+                            />
+                            <FilterMenu title="State" value={state} options={STATE_OPTIONS} onChange={setState} />
+                            <FilterMenu title="Last run" value={run} options={RUN_OPTIONS} onChange={setRun} />
+                            {filtered && <ClearFilters onClick={clearFilters} />}
+                        </Toolbar>
+                    </>
+                )}
+            />
+        </>
+    );
+}

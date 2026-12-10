@@ -1,0 +1,44 @@
+@import './openoxide.css';
+
+@source '../js';
+@source not '../../src';
+@source not '../../storage';
+@source not '../../target';
+
+input:-webkit-autofill,
+input:-webkit-autofill:hover,
+input:-webkit-autofill:focus,
+textarea:-webkit-autofill,
+select:-webkit-autofill {
+    -webkit-text-fill-color: var(--foreground);
+    -webkit-box-shadow: 0 0 0 1000px var(--card) inset;
+    transition: background-color 9999s ease-out 0s;
+    caret-color: var(--foreground);
+}
+
+/* Tables run edge to edge; toolbars and other page content keep the padding. */
+main,
+main [data-slot='page-inset'],
+main > div:has([data-slot='data-table'], [data-slot='list-card']) {
+    max-width: none;
+}
+
+main [data-slot='page-inset'] {
+    padding-inline: 0;
+}
+
+main :is([data-slot='data-table'], [data-slot='list-card']),
+main [data-slot='list-region']:has([data-slot='data-table'], [data-slot='list-card'], [data-slot='table-empty']) {
+    margin-inline: -1rem;
+    width: auto;
+}
+
+main [data-slot='list-region'] :is([data-slot='data-table'], [data-slot='list-card']),
+main [data-slot='data-table'] [data-slot='data-table'] {
+    margin-inline: 0;
+}
+
+main [data-slot='list-card'] {
+    border-inline-width: 0;
+    border-radius: 0;
+}

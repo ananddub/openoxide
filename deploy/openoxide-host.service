@@ -1,0 +1,16 @@
+[Unit]
+Description=OpenOxide host
+Wants=network-online.target
+After=network-online.target docker.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/openoxide/agent.env
+Environment=HOME=/root
+ExecStart=/usr/local/bin/openoxide-host
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

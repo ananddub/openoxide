@@ -1,0 +1,312 @@
+export type ServiceKind = 'app' | 'compose' | 'database';
+
+export type ServiceTabId =
+    | 'General'
+    | 'Architecture'
+    | 'Domains'
+    | 'Deployments'
+    | 'Volume Backups'
+    | 'Backups'
+    | 'Logs'
+    | 'Analytics'
+    | 'Schedules'
+    | 'Advanced';
+
+export const APP_TABS: readonly ServiceTabId[] = [
+    'General',
+    'Architecture',
+    'Domains',
+    'Deployments',
+    'Volume Backups',
+    'Logs',
+    'Analytics',
+    'Schedules',
+    'Advanced',
+];
+
+export const COMPOSE_TABS: readonly ServiceTabId[] = [
+    'General',
+    'Architecture',
+    'Domains',
+    'Deployments',
+    'Schedules',
+    'Backups',
+    'Logs',
+    'Analytics',
+    'Advanced',
+];
+
+export const DATABASE_BASE_TABS: readonly ServiceTabId[] = [
+    'General',
+    'Architecture',
+    'Deployments',
+    'Logs',
+    'Advanced',
+];
+
+export function tabsForService(service: ServiceDetail): readonly ServiceTabId[] {
+    if (service.kind === 'compose') return COMPOSE_TABS;
+    if (service.kind === 'database') {
+        const isRedis = (service.db_kind || '').toLowerCase() === 'redis';
+        return isRedis
+            ? DATABASE_BASE_TABS
+            : [...DATABASE_BASE_TABS.slice(0, 3), 'Backups', ...DATABASE_BASE_TABS.slice(3)];
+    }
+    return APP_TABS;
+}
+
+export interface ProjectItem {
+    id: number;
+    name: string;
+    slug: string;
+    description: string | null;
+}
+
+export interface EnvironmentItem {
+    id: number;
+    project_id: number;
+    name: string;
+    description: string | null;
+}
+
+export interface ServerItem {
+    id: number;
+    name: string;
+    host: string;
+    port: number;
+    username: string;
+    status: string;
+}
+
+export interface GitProviderItem {
+    id: number;
+    name: string;
+    provider_type: string;
+}
+
+export interface RegistryItem {
+    id: number;
+    name: string;
+    registry_url: string;
+}
+
+export interface DestinationItem {
+    id: number;
+    name: string;
+    provider: string;
+    bucket: string;
+}
+
+export interface ServiceDetail {
+    id: number;
+    analytics_enabled: boolean;
+    project_id: number;
+    environment_id: number | null;
+    server_id: number | null;
+    git_provider_id: number | null;
+    registry_id: number | null;
+    name: string;
+    description: string | null;
+    kind: ServiceKind;
+    status: string;
+    image: string | null;
+    repo_url: string | null;
+    branch: string;
+    dockerfile_path: string | null;
+    compose_yaml: string | null;
+    compose_type: string | null;
+    restart_policy: string | null;
+    stop_grace_period: number | null;
+    log_driver: string | null;
+    container_labels: string | null;
+    healthcheck_command: string | null;
+    pull_images: boolean;
+    template_id?: string | null;
+    template_logo?: string | null;
+    cpu_limit: string | null;
+    memory_limit: string | null;
+    stats_cpu_percent?: number | null;
+    stats_mem_used?: number | null;
+    stats_mem_limit?: number | null;
+    stats_at?: string | null;
+    cpu_reservation: string | null;
+    memory_reservation: string | null;
+    replicas: number;
+    db_kind: string | null;
+    db_name: string | null;
+    db_user: string | null;
+    db_password: string | null;
+    has_db_password: boolean;
+    external_port: number | null;
+    build_command: string | null;
+    start_command: string | null;
+    command_args: string | null;
+    watch_paths: string | null;
+    enable_submodules: boolean;
+    auto_deploy: boolean;
+    port: number;
+    domain: string | null;
+    env_vars: string | null;
+    source_type: string | null;
+    build_type: string | null;
+    build_path: string | null;
+    drop_archive_name: string | null;
+    drop_archive_size: number | null;
+    drop_build_path: string | null;
+    docker_context_path: string | null;
+    docker_build_stage: string | null;
+    railpack_version: string | null;
+    heroku_version: string | null;
+    publish_directory: string | null;
+    is_static_spa: boolean;
+    randomize_names: boolean;
+    randomize_suffix: string | null;
+    custom_networks: string | null;
+    detach_default_network: boolean;
+    healthcheck_path: string | null;
+    healthcheck_interval: number;
+    healthcheck_timeout: number;
+    healthcheck_retries: number;
+    postgres_config: string | null;
+    has_webhook_token: boolean;
+    container_id: string | null;
+    last_deployed_at: string | null;
+    created_at: string;
+    updated_at: string;
+}
+
+export interface ServiceDomainItem {
+    id: number;
+    service_id: number;
+    host: string;
+    path: string;
+    port: number;
+    https: boolean;
+    certificate_type: string;
+    strip_path: boolean;
+    service_name: string | null;
+}
+
+export interface ServicePortItem {
+    id: number;
+    service_id: number;
+    published_port: number;
+    target_port: number;
+    protocol: string;
+    publish_mode: string;
+}
+
+export interface ServiceMountItem {
+    id: number;
+    service_id: number;
+    mount_type: string;
+    source: string;
+    target: string;
+    content: string | null;
+    read_only: boolean;
+}
+
+export interface ServiceRedirectItem {
+    id: number;
+    service_id: number;
+    regex: string;
+    replacement: string;
+    permanent: boolean;
+}
+
+export interface ServiceSecurityItem {
+    id: number;
+    service_id: number;
+    username: string;
+}
+
+export interface ServiceBackupItem {
+    id: number;
+    service_id: number;
+    destination_id: number | null;
+    name: string;
+    volume_name: string;
+    prefix: string | null;
+    cron_expression: string;
+    keep_latest: number;
+    enabled: boolean;
+    last_status: 'queued' | 'running' | 'succeeded' | 'failed' | null;
+    last_run_at: string | null;
+    last_output: string | null;
+    last_object_key: string | null;
+}
+
+export interface DeploymentItem {
+    id: number;
+    service_id: number;
+    commit_sha: string | null;
+    status: string;
+    rollbackable: boolean;
+    rollback_of_id: number | null;
+    logs: string | null;
+    started_at: string | null;
+    finished_at: string | null;
+    created_at: string;
+}
+
+export interface ScheduleItem {
+    id: number;
+    service_id: number | null;
+    name: string;
+    cron_expression: string;
+    command: string;
+    service_name: string | null;
+    enabled: boolean;
+    last_status: string | null;
+    last_output: string | null;
+    last_run_at: string | null;
+}
+
+export const INPUT_CLS =
+    'flex h-9 w-full rounded-md border border-input bg-card px-3 text-sm text-foreground shadow-[0_1px_1px_rgba(0,0,0,0.02)] transition-colors duration-150 outline-none placeholder:text-muted-foreground focus:border-foreground/40 focus:ring-2 focus:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-50';
+export const TEXTAREA_CLS =
+    'flex w-full rounded-md border border-input bg-card px-3 py-2 text-sm text-foreground shadow-[0_1px_1px_rgba(0,0,0,0.02)] transition-colors duration-150 outline-none placeholder:text-muted-foreground focus:border-foreground/40 focus:ring-2 focus:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-50';
+
+export function dbInternalPort(dbKind: string | null | undefined): number {
+    switch ((dbKind || 'postgres').toLowerCase()) {
+        case 'mysql':
+        case 'mariadb':
+            return 3306;
+        case 'mongodb':
+            return 27017;
+        case 'redis':
+            return 6379;
+        case 'libsql':
+            return 8080;
+        default:
+            return 5432;
+    }
+}
+
+export function baseUpdatePayload(service: ServiceDetail) {
+    return {
+        environment_id: service.environment_id,
+        server_id: service.server_id,
+        name: service.name,
+        description: service.description,
+        kind: service.kind,
+        image: service.image,
+        repo_url: service.repo_url,
+        branch: service.branch || 'main',
+        dockerfile_path: service.dockerfile_path,
+        compose_yaml: service.compose_yaml,
+        compose_type: service.compose_type,
+        cpu_limit: service.cpu_limit,
+        memory_limit: service.memory_limit,
+        db_kind: service.db_kind,
+        db_name: service.db_name,
+        db_user: service.db_user,
+        git_provider_id: service.git_provider_id,
+        registry_id: service.registry_id,
+        build_command: service.build_command,
+        start_command: service.start_command,
+        auto_deploy: service.auto_deploy,
+        port: service.port ?? 3000,
+        domain: service.domain,
+    };
+}

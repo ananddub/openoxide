@@ -1,0 +1,365 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use os::OsCli;
+use os::docker::DockerCli;
+use os::docker::core::{Mount, Port};
+use os::docker::handles::RestartPolicy;
+use os::docker::query::filter::ContainerFilter;
+use os::exec::ExecError;
+use os::git::types::GitAuth;
+
+use super::plan::ContainerPlan;
+use crate::jobs::deploy_log::DeployLog;
+
+const READY_POLL: Duration = Duration::from_secs(2);
+const READY_ATTEMPTS: u32 = 90;
+/// Consecutive good polls before a container without a `HEALTHCHECK` counts as up.
+const STABLE_POLLS: u32 = 3;
+pub(super) const STARTUP_LOG_LINES: usize = 30;
+const FAILURE_LOG_LINES: usize = 100;
+const INSPECT_FORMAT: &str = "{{.State.Status}}|{{.RestartCount}}|{{if .State.Health}}{{.State.Health.Status}}{{end}}";
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Readiness {
+    Healthy,
+    /// Up, but with no health check to confirm it.
+    Running,
+    Starting,
+    Failed(String),
+}
+
+/// Reads one `docker inspect` line in [`INSPECT_FORMAT`].
+pub fn readiness(inspect: &str) -> Readiness {
+    let mut fields = inspect.trim().split('|');
+    let status = fields.next().unwrap_or_default();
+    let restarts: u32 = fields.next().and_then(|n| n.parse().ok()).unwrap_or(0);
+    let health = fields.next().unwrap_or_default();
+
+    if matches!(status, "exited" | "dead" | "restarting") || restarts > 0 || health == "unhealthy" {
+        return Readiness::Failed(format!("status {status}, {restarts} restarts, health {health:?}"));
+    }
+    match (status, health) {
+        ("running", "healthy") => Readiness::Healthy,
+        ("running", "") => Readiness::Running,
+        _ => Readiness::Starting,
+    }
+}
+
+pub(super) async fn sync_repository(
+    cli: &OsCli<'_>,
+    dir: &str,
+    repo_url: &str,
+    branch: &str,
+    submodules: bool,
+    auth: Option<&GitAuth>,
+) -> Result<String, String> {
+    let git = cli.git();
+    let has_clone = match cli.dir_api().dir(format!("{dir}/.git")).exists().run().await {
+        Ok(_) => true,
+        Err(ExecError::CommandFailed { code: Some(1), .. }) => false,
+        Err(error) => return Err(format!("Could not inspect {dir}: {error}")),
+    };
+
+    if !has_clone {
+        let mut clone = git.clone(repo_url).branch(branch).destination(dir);
+        if let Some(auth) = auth {
+            clone = clone.auth(auth.clone());
+        }
+        let out = clone.run().await.map_err(|e| format!("git clone failed: {e}"))?;
+        let cloned = out.stdout + &out.stderr;
+        return Ok(cloned + &update_submodules(&git, dir, submodules, auth).await?);
+    }
+
+    // Fetching by URL follows a changed remote, and a forced checkout follows a force-push.
+    let repository = Clone::clone(&git).with_repository(dir);
+    let mut fetch = repository.fetch().end_of_options().remote(repo_url).refspec(branch);
+    if let Some(auth) = auth {
+        fetch = fetch.auth(auth.clone());
+    }
+    let fetch = fetch.run().await.map_err(|e| format!("git fetch failed: {e}"))?;
+    let out = repository
+        .checkout()
+        .force()
+        .create_or_reset(branch)
+        .start_point("FETCH_HEAD")
+        .run()
+        .await
+        .map_err(|e| format!("git checkout failed: {e}"))?;
+
+    let submodule_output = update_submodules(&git, dir, submodules, auth).await?;
+    Ok([fetch.stdout, fetch.stderr, out.stdout, out.stderr, submodule_output].concat())
+}
+
+/// A checkout leaves submodule directories empty (or at an old commit) until they are updated.
+async fn update_submodules(
+    git: &os::git::GitCli,
+    dir: &str,
+    enabled: bool,
+    auth: Option<&GitAuth>,
+) -> Result<String, String> {
+    if !enabled {
+        return Ok(String::new());
+    }
+    let repository = Clone::clone(git).with_repository(dir);
+    let mut update = repository.submodule().update().init().recursive();
+    if let Some(auth) = auth {
+        update = update.auth(auth.clone());
+    }
+    let out = update
+        .run()
+        .await
+        .map_err(|e| format!("git submodule update failed: {e}"))?;
+    Ok(out.stdout + &out.stderr)
+}
+
+async fn container_exists(docker: &DockerCli, name: &str) -> Result<bool, String> {
+    let out = docker
+        .containers()
+        .ps()
+        .all()
+        .filter(ContainerFilter::name(format!("^/{name}$")))
+        .format("{{.Names}}")
+        .run()
+        .await
+        .map_err(|e| format!("docker ps failed: {e}"))?;
+    Ok(out.stdout.lines().any(|line| line.trim() == name))
+}
+
+fn previous_name(name: &str) -> String {
+    format!("{name}-previous")
+}
+
+/// Puts back the container an unfinished rollout set aside, if there is one.
+pub(crate) async fn restore_previous(docker: &DockerCli, name: &str) -> Result<(), String> {
+    let previous = previous_name(name);
+    if !container_exists(docker, &previous).await? {
+        return Ok(());
+    }
+    // There may be no candidate to remove.
+    let _ = docker.container(name).remove().force().run().await;
+    docker
+        .containers()
+        .rename(&previous, name)
+        .run()
+        .await
+        .map_err(|e| format!("restoring the previous container failed: {e}"))?;
+    docker
+        .container(name)
+        .start()
+        .run()
+        .await
+        .map_err(|e| format!("restarting the previous container failed: {e}"))?;
+    Ok(())
+}
+
+async fn wait_until_ready(docker: &DockerCli, name: &str, log: &mut DeployLog) -> Result<(), String> {
+    let mut stable = 0;
+    let mut reported = None;
+    for attempt in 0..READY_ATTEMPTS {
+        let out = docker
+            .containers()
+            .inspect_cmd(name)
+            .format(INSPECT_FORMAT)
+            .run()
+            .await
+            .map_err(|e| format!("docker inspect failed: {e}"))?;
+        let state = readiness(&out.stdout);
+        let progress = match &state {
+            Readiness::Healthy => "Health check passed",
+            Readiness::Running => "Container is running, no health check; confirming it stays up",
+            Readiness::Starting => "Container is starting, waiting for its health check",
+            Readiness::Failed(_) => "Container stopped or became unhealthy",
+        };
+        if reported != Some(progress) {
+            log.step(format!("{progress} ({}s)", u64::from(attempt) * READY_POLL.as_secs()))
+                .await;
+            reported = Some(progress);
+        }
+        match state {
+            Readiness::Healthy => return Ok(()),
+            Readiness::Running => stable += 1,
+            Readiness::Starting => stable = 0,
+            Readiness::Failed(reason) => return Err(format!("Container failed to start: {reason}")),
+        }
+        if stable >= STABLE_POLLS {
+            return Ok(());
+        }
+        tokio::time::sleep(READY_POLL).await;
+    }
+    Err("Container did not become ready in time.".to_string())
+}
+
+/// The container is removed after a failed rollout, so its output has to be read first.
+async fn append_container_logs(docker: &DockerCli, name: &str, lines: usize, log: &mut DeployLog) {
+    match docker.container(name).logs().tail(lines).output().await {
+        Ok(output) => {
+            log.step(format!("Container logs (last {lines} lines)")).await;
+            log.output(&output);
+        }
+        Err(error) => log.step(format!("Could not read container logs: {error}")).await,
+    }
+}
+
+async fn start_candidate(docker: &DockerCli, plan: &ContainerPlan, log: &mut DeployLog) -> Result<(), String> {
+    let mut publish = Port::tcp(plan.publish.host, plan.publish.container);
+    if let Some(ip) = plan.publish.host_ip {
+        publish = publish.host_ip(ip);
+    }
+    let containers = docker.containers();
+    let mut create = containers
+        .create(&plan.image)
+        .name(&plan.name)
+        .detach()
+        .restart(plan.options.restart.clone().unwrap_or(RestartPolicy::UnlessStopped))
+        .label("openoxide.service_id", plan.service_id.to_string())
+        .envs(plan.env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+        .publish(publish);
+    if let Some(network) = plan.network {
+        create = create.network(network);
+    }
+    if let Some((source, target)) = &plan.mount {
+        create = create.mount(Mount::bind(source, target));
+    }
+    if let Some(memory) = plan.memory {
+        create = create.memory(memory);
+    }
+    if let Some(cpus) = plan.cpus {
+        create = create.cpus(cpus);
+    }
+    let options = &plan.options;
+    for port in &options.ports {
+        create = create.publish(port.clone());
+    }
+    for mount in &options.mounts {
+        create = create.mount(mount.clone());
+    }
+    for (name, value) in &options.labels {
+        create = create.label(name, value);
+    }
+    if let Some(seconds) = options.stop_timeout {
+        create = create.stop_timeout(seconds);
+    }
+    if let Some(driver) = &options.log_driver {
+        create = create.log_driver(driver);
+    }
+    if let Some(check) = &options.healthcheck {
+        create = create
+            .health_cmd(&check.command)
+            .health_interval(check.interval)
+            .health_timeout(check.timeout)
+            .health_retries(check.retries);
+    }
+    if let Some(memory) = options.memory_reservation {
+        create = create.memory_reservation(memory);
+    }
+    if let Some(entrypoint) = plan.entrypoint {
+        create = create.entrypoint([entrypoint]);
+    }
+    if !plan.command.is_empty() {
+        create = create.command(plan.command.clone());
+    }
+    log.step(format!(
+        "Starting container {} from {} with {} environment variables",
+        plan.name,
+        plan.image,
+        plan.env.len()
+    ))
+    .await;
+    let out = create
+        .run()
+        .await
+        .map_err(|error| run_error(&error.to_string(), plan.publish.host))?;
+    log.output(&out.stderr);
+    let id: String = out.stdout.trim().chars().take(12).collect();
+    if !id.is_empty() {
+        log.output(&format!("Container ID: {id}"));
+    }
+
+    for network in &plan.options.networks {
+        docker
+            .networks()
+            .connect(network, &plan.name)
+            .run()
+            .await
+            .map_err(|e| format!("joining network {network} failed: {e}"))?;
+    }
+
+    let ready = wait_until_ready(docker, &plan.name, log).await;
+    let lines = if ready.is_ok() {
+        STARTUP_LOG_LINES
+    } else {
+        FAILURE_LOG_LINES
+    };
+    append_container_logs(docker, &plan.name, lines, log).await;
+    ready
+}
+
+fn run_error(error: &str, port: u16) -> String {
+    let taken = error.contains("port is already allocated") || error.contains("address already in use");
+    match taken {
+        true => format!(
+            "A host port is already in use on this server. Change the service's port (currently {port}) or its \
+             external port, then deploy again.\ndocker run failed: {error}"
+        ),
+        false => format!("docker run failed: {error}"),
+    }
+}
+
+/// Swaps the running container for the planned one, keeping the old one until the new one is ready.
+/// `swapping` is set while the old container is set aside, so a cancellation knows to restore it.
+pub(super) async fn roll_out(
+    docker: &DockerCli,
+    plan: &ContainerPlan,
+    swapping: &AtomicBool,
+    log: &mut DeployLog,
+) -> Result<(), String> {
+    let name = &plan.name;
+    let previous = previous_name(name);
+    restore_previous(docker, name).await?;
+    let replacing = container_exists(docker, name).await?;
+
+    swapping.store(true, Ordering::SeqCst);
+    let result = async {
+        if replacing {
+            log.step(format!(
+                "Stopping the current container {name} (kept until the new one is up)"
+            ))
+            .await;
+            docker
+                .containers()
+                .rename(name, &previous)
+                .run()
+                .await
+                .map_err(|e| format!("docker rename failed: {e}"))?;
+            docker
+                .container(&previous)
+                .stop()
+                .run()
+                .await
+                .map_err(|e| format!("docker stop failed: {e}"))?;
+        }
+        start_candidate(docker, plan, log).await
+    }
+    .await;
+
+    match &result {
+        Ok(_) if replacing => {
+            // A leftover is cleared by the next rollout.
+            let _ = docker.container(&previous).remove().force().run().await;
+        }
+        Ok(_) => {}
+        Err(error) if replacing => {
+            log.step("Restoring the previous container").await;
+            restore_previous(docker, name)
+                .await
+                .map_err(|restore| format!("{error}\n{restore}"))?;
+        }
+        Err(_) => {
+            let _ = docker.container(name).remove().force().run().await;
+        }
+    }
+    swapping.store(false, Ordering::SeqCst);
+
+    result
+}

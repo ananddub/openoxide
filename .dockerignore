@@ -1,0 +1,16 @@
+.git
+.agents
+.env
+.env.*
+**/.env
+**/.env.*
+.vagrant
+node_modules
+**/node_modules
+target
+**/target
+storage
+bootstrap/ssr
+database/*.sqlite*
+public/build
+public/hot

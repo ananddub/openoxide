@@ -1,0 +1,107 @@
+[workspace]
+members = [
+    ".",
+    "crates/builder",
+    "crates/dns",
+    "crates/platform",
+    "crates/os",
+    "crates/sh_macros",
+    "crates/agent_grpc",
+    "crates/host_runner",
+    "crates/wasm_monitor",
+]
+# Guests are built for wasm explicitly; plain `cargo build/test` skips them.
+default-members = [
+    ".",
+    "crates/builder",
+    "crates/dns",
+    "crates/platform",
+    "crates/os",
+    "crates/sh_macros",
+    "crates/agent_grpc",
+    "crates/host_runner",
+]
+resolver = "3"
+
+[package]
+name = "openoxide-laravel"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+default-run = "openoxide-laravel"
+
+# Keep `app` as the library name when renaming the package.
+[lib]
+name = "app"
+
+[dependencies]
+shlex = "2"
+jsonwebtoken = { version = "10", default-features = false, features = ["rust_crypto", "use_pem"] }
+lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls-tls"] }
+flate2 = "1"
+laravel-rust = { version = "0.2", features = ["database-sqlite", "redis", "sqs", "s3", "reverb"] }
+os = { package = "oxos", path = "crates/os" }
+builder = { path = "crates/builder" }
+platform = { path = "crates/platform" }
+dns = { path = "crates/dns" }
+sh_macros = { path = "crates/sh_macros" }
+agent_grpc = { path = "crates/agent_grpc" }
+axum = { version = "0.8", features = ["ws"] }
+dashmap = "6"
+sha2 = "0.10"
+hmac = "0.12"
+mimalloc = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml_ng = "0.10"
+csv = "1"
+cronexpr = "1"
+async-trait = "0.1"
+tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "rt", "sync", "time"] }
+tokio-tungstenite = "0.28"
+tokio-stream = "0.1"
+toml = "0.8"
+tokio-util = "0.7"
+urlencoding = "2"
+uuid = { version = "1", features = ["v4"] }
+base64 = "0.22"
+getrandom = "0.3"
+futures-util = "0.3"
+tracing = "0.1"
+maxminddb = "0.33"
+rcgen = "0.14.12"
+x509-parser = "0.18.1"
+
+# Line tables keep panic and backtrace locations while making builds faster and binaries smaller.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+# Small static host binary: `cargo build -p host_runner --profile agent --target <musl>` (scripts/build-host.sh).
+[profile.agent]
+inherits = "release"
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[dev-dependencies]
+testcontainers = "0.28.0"
+host_runner = { path = "crates/host_runner" }
+wat = "1"
+wiremock = "0.6"
+tempfile = "3"
+tonic = "0.14"
+
+# Guest modules: `cargo build -p wasm_monitor --target wasm32-unknown-unknown --profile wasm`.
+[profile.wasm]
+inherits = "release"
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

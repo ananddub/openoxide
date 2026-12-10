@@ -1,0 +1,72 @@
+use laravel::validation::Sometimes;
+
+use crate::models::Destination;
+
+#[laravel::input]
+pub struct StoreDestination {
+    #[validate(required, max_length(120))]
+    pub name: String,
+    #[validate(max_length(40))]
+    pub provider: Option<String>,
+    #[validate(required, max_length(120))]
+    pub bucket: String,
+    #[validate(max_length(64))]
+    pub region: Option<String>,
+    #[validate(max_length(255))]
+    pub endpoint: Option<String>,
+    #[validate(required, max_length(255))]
+    pub access_key: String,
+    #[validate(required, max_length(500))]
+    pub secret_access_key: String,
+}
+
+/// A field the request leaves out keeps its value.
+#[laravel::input]
+pub struct UpdateDestination {
+    #[validate(required, max_length(120))]
+    pub name: Sometimes<String>,
+    #[validate(max_length(40))]
+    pub provider: Sometimes<Option<String>>,
+    #[validate(required, max_length(120))]
+    pub bucket: Sometimes<String>,
+    #[validate(max_length(64))]
+    pub region: Sometimes<Option<String>>,
+    #[validate(max_length(255))]
+    pub endpoint: Sometimes<Option<String>>,
+    #[validate(required, max_length(255))]
+    pub access_key: Sometimes<String>,
+    /// Empty keeps the stored secret, which the form never shows.
+    #[validate(max_length(500))]
+    pub secret_access_key: Option<String>,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct TestDestinationInput {
+    #[validate(max_length(40))]
+    pub provider: Option<String>,
+    #[validate(required, max_length(120))]
+    pub bucket: String,
+    #[validate(max_length(64))]
+    pub region: Option<String>,
+    #[validate(max_length(255))]
+    pub endpoint: Option<String>,
+    #[validate(required, max_length(255))]
+    pub access_key: String,
+    #[validate(required, max_length(500))]
+    pub secret_access_key: String,
+}
+
+unique_name_per_user!(
+    StoreDestination,
+    Destination,
+    "destination",
+    "A destination with this name already exists."
+);
+
+unique_name_per_user!(
+    UpdateDestination,
+    Destination,
+    "destination",
+    "A destination with this name already exists."
+);

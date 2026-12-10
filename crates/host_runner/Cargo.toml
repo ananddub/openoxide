@@ -1,0 +1,46 @@
+[package]
+name = "host_runner"
+version = "0.1.1"
+edition = "2024"
+publish = false
+
+[lib]
+name = "host_runner"
+
+[[bin]]
+name = "openoxide-host"
+path = "src/main.rs"
+
+[dependencies]
+agent_grpc = { path = "../agent_grpc" }
+wasmi = { version = "2.0.5", default-features = false, features = ["std", "validate", "auto-dispatch", "stable"] }
+wasm_monitor = { path = "../wasm_monitor" }
+tonic = "0.14"
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring"], optional = true }
+webpki-roots = { version = "1", optional = true }
+tokio = { version = "1", features = ["rt", "macros", "net", "time", "sync", "fs", "io-util", "signal"] }
+tokio-stream = { version = "0.1", features = ["net"] }
+sha2 = "0.10"
+hex = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+libc = "0.2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
+
+[features]
+default = ["tls"]
+# TLS for the direct listener (tonic) and for dialing the panel tunnel (rustls + ring).
+tls = ["tonic/tls-ring", "dep:tokio-rustls", "dep:webpki-roots"]
+
+[dev-dependencies]
+platform = { path = "../platform" }
+dhat = "0.3"
+hdrhistogram = { version = "7", default-features = false }
+hyper-util = { version = "0.1", features = ["tokio"] }
+proptest = "1"
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "test-util"] }
+tokio-stream = "0.1"
+tower = { version = "0.5", features = ["util"] }
+wat = "1"

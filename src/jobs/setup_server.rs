@@ -1,0 +1,221 @@
+use std::time::Duration;
+
+use laravel::model::update;
+use laravel::queue::{Queueable, job};
+use os::exec::ExecStreamEvent;
+use tokio::sync::mpsc;
+
+use crate::actions::server_leases;
+use crate::events::AuditRecorded;
+use crate::models::{ProxyStatus, Server, ServerSetup, ServerSetupStatus, ServerStatus, SshKey, User};
+use crate::services::{agent, proxy, ssh};
+
+const AGENT_CONNECT_WAIT: Duration = Duration::from_secs(25);
+/// Leaves room for the SSH setup before it within the job's timeout.
+const TRAEFIK_WAIT: Duration = Duration::from_secs(150);
+/// Past the job's timeout an unfinished setup was lost with its job.
+const STALE_SETUP_SECONDS: u64 = 900;
+
+pub async fn expire_stale_setups() -> laravel::Result<()> {
+    update!(ServerSetup::query().filter(
+        ServerSetup::status.is_in([ServerSetupStatus::Queued, ServerSetupStatus::Running])
+            & ServerSetup::updated_at.lt(agent::seconds_ago(STALE_SETUP_SECONDS))
+    ) {
+        status: ServerSetupStatus::Failed,
+        message: Some("Setup did not finish in time."),
+        finished_at: Some(laravel::now()),
+        updated_at: laravel::now(),
+    })
+    .await?;
+
+    Ok(())
+}
+
+#[derive(Queueable)]
+pub struct SetupServer {
+    pub setup_id: u64,
+}
+
+#[job(timeout = 8.minutes())]
+impl SetupServer {
+    pub async fn handle(self) -> laravel::Result<()> {
+        let claimed = update!(ServerSetup::query().filter(
+            ServerSetup::id.eq(self.setup_id) & ServerSetup::status.eq(ServerSetupStatus::Queued)
+        ) {
+            status: ServerSetupStatus::Running,
+            updated_at: laravel::now(),
+        })
+        .await?;
+        if claimed == 0 {
+            return Ok(());
+        }
+
+        let mut setup = ServerSetup::query().find_or_fail(self.setup_id).await?;
+        let server_id = setup.server_id;
+        match server_leases::holding(server_id, 510, self.set_up(&mut setup)).await? {
+            Some(result) => result,
+            None => {
+                let message = "Another operation is running on this server. Retry when it finishes.";
+                finish(&mut setup, ServerSetupStatus::Failed, message).await
+            }
+        }
+    }
+
+    async fn failed(self, error: &laravel::Error) -> laravel::Result<()> {
+        let mut setup = ServerSetup::query().find_or_fail(self.setup_id).await?;
+        if setup.status.is_finished() {
+            return Ok(());
+        }
+
+        finish(&mut setup, ServerSetupStatus::Failed, &format!("Setup failed: {error}")).await
+    }
+}
+
+impl SetupServer {
+    async fn set_up(&self, setup: &mut ServerSetup) -> laravel::Result<()> {
+        let mut server = Server::query().find_or_fail(setup.server_id).await?;
+        let user = User::query().find_or_fail(setup.user_id).await?;
+        let Some(key_id) = server.ssh_key_id else {
+            return finish(setup, ServerSetupStatus::Failed, "Server has no SSH key assigned.").await;
+        };
+        let key = SshKey::query().find_or_fail(key_id).await?;
+
+        let (tx, mut rx) = mpsc::channel::<ExecStreamEvent>(128);
+        let mut output = String::new();
+        let record = async {
+            while let Some(event) = rx.recv().await {
+                append(&mut output, event);
+                while let Ok(event) = rx.try_recv() {
+                    append(&mut output, event);
+                }
+                update!(setup {
+                    output: Some(output.as_str()),
+                })
+                .await?;
+            }
+            Ok::<(), laravel::Error>(())
+        };
+        let (outcome, recorded) = tokio::join!(ssh::setup_server_stream(&server, &key, Some(tx)), record);
+        recorded?;
+
+        let probe = match outcome {
+            Ok(probe) => probe,
+            Err(error) => {
+                update!(server {
+                    status: ServerStatus::Offline,
+                    last_checked_at: Some(laravel::now()),
+                })
+                .await?;
+                return finish(setup, ServerSetupStatus::Failed, &error).await;
+            }
+        };
+
+        let docker = probe
+            .docker_version
+            .clone()
+            .unwrap_or_else(|| "Docker ready".to_string());
+        update!(server {
+            status: ServerStatus::Online,
+            host_fingerprint: probe.host_fingerprint,
+            os_info: Some(probe.os_info),
+            docker_version: probe.docker_version,
+            last_checked_at: Some(laravel::now()),
+        })
+        .await?;
+
+        let agent_note = if probe.agent_version.is_none() {
+            "agent skipped"
+        } else {
+            output.push_str("==> Waiting for the agent to connect...\n");
+            update!(setup {
+                output: Some(output.as_str()),
+            })
+            .await?;
+            if agent::wait_until_connected(server.id, AGENT_CONNECT_WAIT).await {
+                "agent connected"
+            } else {
+                "agent not connected yet"
+            }
+        };
+
+        // The agent may have connected since `server` was loaded, which changes the transport.
+        let mut server = Server::query().find_or_fail(server.id).await?;
+        let proxy_note = if ensure_traefik(&mut server, setup, &mut output).await? {
+            "Traefik running"
+        } else {
+            "Traefik not running"
+        };
+
+        AuditRecorded::emit(
+            &user,
+            "server.setup",
+            "infrastructure",
+            "server",
+            Some(&server.name),
+            Some(&docker),
+        )
+        .await;
+
+        let message = format!("Server setup complete ({docker}, {agent_note}, {proxy_note}).");
+        finish(setup, ServerSetupStatus::Succeeded, &message).await
+    }
+}
+
+/// A proxy failure (such as ports 80/443 being taken) is only a warning: the server stays usable.
+pub async fn ensure_traefik(
+    server: &mut Server,
+    setup: &mut ServerSetup,
+    output: &mut String,
+) -> laravel::Result<bool> {
+    output.push_str("==> Setting up Traefik...\n");
+    update!(setup {
+        output: Some(output.as_str()),
+    })
+    .await?;
+
+    let outcome = tokio::time::timeout(TRAEFIK_WAIT, proxy::ensure(server))
+        .await
+        .unwrap_or_else(|_| Err("Timed out.".to_string()));
+    let (status, line) = match &outcome {
+        Ok(true) => (ProxyStatus::Running, "==> Traefik started.".to_string()),
+        Ok(false) => (
+            ProxyStatus::Running,
+            "==> Traefik is already running; left unchanged.".to_string(),
+        ),
+        Err(error) => (
+            ProxyStatus::Error,
+            format!(
+                "==> Warning: Traefik setup failed: {error}\n==> Check that ports 80 and 443 are free, then apply the proxy from Infra."
+            ),
+        ),
+    };
+    output.push_str(&line);
+    output.push('\n');
+    update!(setup {
+        output: Some(output.as_str()),
+    })
+    .await?;
+    update!(server {
+        proxy_status: status,
+        proxy_last_checked_at: Some(laravel::now()),
+    })
+    .await?;
+
+    Ok(outcome.is_ok())
+}
+
+fn append(output: &mut String, event: ExecStreamEvent) {
+    let (ExecStreamEvent::Stdout(bytes) | ExecStreamEvent::Stderr(bytes)) = event;
+    output.push_str(&String::from_utf8_lossy(&bytes));
+}
+
+async fn finish(setup: &mut ServerSetup, status: ServerSetupStatus, message: &str) -> laravel::Result<()> {
+    update!(setup {
+        status: status,
+        message: Some(message),
+        finished_at: Some(laravel::now()),
+    })
+    .await?;
+
+    Ok(())
+}

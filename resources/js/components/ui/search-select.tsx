@@ -1,0 +1,130 @@
+import { Combobox } from '@base-ui/react/combobox';
+import type { ReactNode } from 'react';
+import { CheckIcon, ChevronDownIcon, SearchIcon } from 'lucide-react';
+import { cn } from '../../lib/utils';
+
+export type SearchSelectOption = { value: string; label: string; detail?: string; icon?: ReactNode };
+
+/** Rows mounted at once; the rest are reached by typing, so long lists stay fast. */
+const LIMIT = 100;
+
+function matches(option: SearchSelectOption, query: string) {
+    return `${option.label} ${option.detail ?? ''}`.toLowerCase().includes(query.trim().toLowerCase());
+}
+
+export function SearchSelect({
+    options,
+    value,
+    onValueChange,
+    placeholder = 'Select…',
+    searchPlaceholder = 'Search…',
+    id,
+    className,
+    disabled,
+    variant = 'field',
+    active = false,
+    'aria-label': ariaLabel,
+}: {
+    options: SearchSelectOption[];
+    value: string;
+    onValueChange: (value: string) => void;
+    placeholder?: string;
+    searchPlaceholder?: string;
+    id?: string;
+    className?: string;
+    disabled?: boolean;
+    /** `toolbar` matches ToolbarButton: compact pill for list toolbars. */
+    variant?: 'field' | 'toolbar';
+    active?: boolean;
+    'aria-label'?: string;
+}) {
+    const selected = options.find((o) => o.value === value) ?? null;
+    const toolbar = variant === 'toolbar';
+
+    return (
+        <Combobox.Root
+            items={options}
+            value={selected}
+            onValueChange={(option) => option && onValueChange(option.value)}
+            filter={matches}
+            limit={LIMIT}
+            autoHighlight
+            disabled={disabled}
+        >
+            <Combobox.Trigger
+                id={id}
+                disabled={disabled}
+                aria-label={ariaLabel}
+                className={cn(
+                    toolbar
+                        ? 'flex h-8 shrink-0 cursor-pointer items-center gap-[7px] rounded-lg border-[0.5px] border-border bg-card pr-3 pl-2.5 text-[13px] font-medium tracking-[-0.01em] whitespace-nowrap transition-colors duration-150 outline-none select-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring data-popup-open:text-foreground disabled:cursor-not-allowed disabled:opacity-50'
+                        : 'flex h-9 w-full cursor-pointer items-center justify-between gap-2 rounded-md border border-input bg-card px-3 text-xs text-foreground shadow-[0_1px_1px_rgba(0,0,0,0.02)] transition-colors duration-150 outline-none select-none disabled:cursor-not-allowed disabled:opacity-50 focus-visible:border-foreground/40 focus-visible:ring-2 focus-visible:ring-ring/30',
+                    toolbar && (active ? 'text-foreground' : 'text-muted-foreground'),
+                    className,
+                )}
+            >
+                {toolbar ? (
+                    <>
+                        <span className="max-w-48 truncate">{selected?.label ?? placeholder}</span>
+                        <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                    </>
+                ) : (
+                    <>
+                        <span className="flex min-w-0 items-center gap-2">
+                            {selected?.icon}
+                            <span className={cn('truncate', !selected && 'text-muted-foreground')}>
+                                {selected?.label ?? placeholder}
+                            </span>
+                        </span>
+                        <ChevronDownIcon className="size-4 shrink-0 text-muted-foreground opacity-70" />
+                    </>
+                )}
+            </Combobox.Trigger>
+            <Combobox.Portal>
+                <Combobox.Positioner align="start" sideOffset={4} className="isolate z-50 outline-none">
+                    <Combobox.Popup className="flex max-h-[min(20rem,var(--available-height))] w-(--anchor-width) min-w-56 flex-col overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground shadow-[0_1px_1px_rgba(0,0,0,0.02),0_8px_16px_-4px_rgba(0,0,0,0.06),0_24px_32px_-8px_rgba(0,0,0,0.08)] outline-none">
+                        <div className="flex items-center gap-2 border-b px-3">
+                            <SearchIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                            <Combobox.Input
+                                placeholder={searchPlaceholder}
+                                className="h-9 w-full bg-transparent text-xs outline-none placeholder:text-muted-foreground"
+                            />
+                        </div>
+                        <Combobox.Empty>
+                            <p className="px-3 py-4 text-center text-xs text-muted-foreground">
+                                {options.length ? 'No matches.' : 'Nothing to select yet.'}
+                            </p>
+                        </Combobox.Empty>
+                        <Combobox.List className="min-h-0 overflow-y-auto p-1 data-empty:p-0">
+                            {(option: SearchSelectOption) => (
+                                <Combobox.Item
+                                    key={option.value}
+                                    value={option}
+                                    className="relative flex cursor-pointer items-center rounded-lg py-1.5 pr-8 pl-2.5 text-xs outline-none select-none data-highlighted:bg-accent/70 data-highlighted:text-accent-foreground"
+                                >
+                                    {option.icon && <span className="mr-2 flex shrink-0">{option.icon}</span>}
+                                    <span className="flex min-w-0 flex-col">
+                                        <span className="truncate">{option.label}</span>
+                                        {option.detail && (
+                                            <span className="truncate text-[11px] text-muted-foreground">
+                                                {option.detail}
+                                            </span>
+                                        )}
+                                    </span>
+                                    <Combobox.ItemIndicator className="absolute right-2">
+                                        <CheckIcon className="size-3.5" />
+                                    </Combobox.ItemIndicator>
+                                </Combobox.Item>
+                            )}
+                        </Combobox.List>
+                        {options.length > LIMIT && (
+                            <p className="border-t px-3 py-1.5 text-[11px] text-muted-foreground">
+                                Shows up to {LIMIT} at a time. Type to search all {options.length}.
+                            </p>
+                        )}
+                    </Combobox.Popup>
+                </Combobox.Positioner>
+            </Combobox.Portal>
+        </Combobox.Root>
+    );
+}

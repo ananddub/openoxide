@@ -1,0 +1,49 @@
+use laravel::auth::{Authenticate, RedirectIfAuthenticated};
+use laravel::http::middleware::PreventRequestForgery;
+use laravel::prelude::*;
+
+use crate::http::handlers::{auth, webhooks, welcome};
+use crate::routes::webhook_limit;
+
+pub fn routes(route: &mut Router) {
+    route.get("/", welcome::show);
+    route.redirect("/dashboard", "/projects");
+    route.redirect("/overview", "/projects");
+    // Authenticated by the payload's signature or token rather than a session.
+    route
+        .post("/webhooks/github", webhooks::github)
+        .middleware(webhook_limit())
+        .without_middleware::<PreventRequestForgery>();
+    route
+        .post("/webhooks/gitlab", webhooks::gitlab)
+        .middleware(webhook_limit())
+        .without_middleware::<PreventRequestForgery>();
+    route
+        .post("/webhooks/gitea", webhooks::gitea)
+        .middleware(webhook_limit())
+        .without_middleware::<PreventRequestForgery>();
+    route
+        .post("/webhooks/bitbucket", webhooks::bitbucket)
+        .middleware(webhook_limit())
+        .without_middleware::<PreventRequestForgery>();
+
+    route.middleware(RedirectIfAuthenticated).group(|route| {
+        route.get("/login", auth::show_login);
+        route.post("/login", auth::login);
+        route.get("/register", auth::show_register);
+        route.post("/register", auth::register);
+    });
+
+    route.middleware(Authenticate).group(|route| {
+        route.post("/logout", auth::logout);
+
+        super::projects::routes(route);
+        super::infrastructure::routes(route);
+        super::integrations::routes(route);
+        super::settings::routes(route);
+    });
+
+    route
+        .fallback(async || laravel::abort(404))
+        .without_middleware::<PreventRequestForgery>();
+}

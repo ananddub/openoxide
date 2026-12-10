@@ -1,0 +1,165 @@
+import { router } from '@inertiajs/react';
+import { FileCode2, Server } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { ServerTerminalModal } from '../ServerTerminalModal';
+import { terminalTarget } from '../shared/compose';
+import { Button } from '../ui/button';
+import { SearchSelect } from '../ui/search-select';
+import { ArchitecturePreviewCard } from './ArchitecturePreviewCard';
+import { DatabaseConnectionCard, WebhookCard } from './ConnectionCards';
+import { HeaderActions } from './HeaderActions';
+import { type ConfigSheet, ServiceConfigSheets } from './ServiceConfigSheets';
+import { TerminalCard } from './TerminalCard';
+import {
+    type DeploymentItem,
+    type GitProviderItem,
+    type RegistryItem,
+    type ScheduleItem,
+    type ServerItem,
+    type ServiceBackupItem,
+    type ServiceDetail,
+    type ServiceDomainItem,
+} from './types';
+
+interface GeneralTabProps {
+    service: ServiceDetail;
+    servers: ServerItem[];
+    gitProviders: GitProviderItem[];
+    registries: RegistryItem[];
+    domains: ServiceDomainItem[];
+    schedules: ScheduleItem[];
+    backups: ServiceBackupItem[];
+    deployments: DeploymentItem[];
+    isDeploying: boolean;
+    onDeploy: () => void;
+    onOpenArchitecture: () => void;
+}
+
+export function GeneralTab({
+    service,
+    servers,
+    gitProviders,
+    registries,
+    domains,
+    schedules,
+    backups,
+    deployments,
+    isDeploying,
+    onDeploy,
+    onOpenArchitecture,
+}: GeneralTabProps) {
+    const [showTerminal, setShowTerminal] = useState(false);
+    const [terminalModalOpen, setTerminalModalOpen] = useState(false);
+    const [sheet, setSheet] = useState<ConfigSheet | null>(null);
+
+    const server = useMemo(() => servers.find((s) => s.id === service.server_id) ?? null, [servers, service.server_id]);
+
+    const openTerminal = () => {
+        if (server) {
+            setTerminalModalOpen(true);
+        } else {
+            setShowTerminal((v) => !v);
+        }
+    };
+
+    return (
+        <div className="flex flex-col gap-6 pb-2">
+            {service.server_id === null && (
+                <div className="flex flex-wrap items-center gap-3 rounded-lg border border-dashed p-4">
+                    <Server className="size-5 shrink-0 text-muted-foreground" />
+                    <div className="min-w-0 flex-1">
+                        <p className="text-sm font-medium text-foreground">Pick a server</p>
+                        <p className="text-xs text-muted-foreground">
+                            {servers.length
+                                ? 'This service needs a server to deploy.'
+                                : 'Add a server on the Servers page, then pick it here.'}
+                        </p>
+                    </div>
+                    {servers.length > 0 && (
+                        <SearchSelect
+                            aria-label="Server"
+                            className="w-52"
+                            searchPlaceholder="Search servers…"
+                            placeholder="Select a server"
+                            value=""
+                            onValueChange={(id) =>
+                                router.patch(
+                                    `/services/${service.id}`,
+                                    { server_id: Number(id) },
+                                    { preserveScroll: true },
+                                )
+                            }
+                            options={servers.map((s) => ({
+                                value: String(s.id),
+                                label: s.name,
+                                detail: s.host,
+                                icon: <Server className="size-4 shrink-0 text-muted-foreground" />,
+                            }))}
+                        />
+                    )}
+                </div>
+            )}
+
+            {service.kind === 'compose' && !service.compose_yaml?.trim() && !service.repo_url && (
+                <div className="flex flex-wrap items-center gap-3 rounded-lg border border-dashed p-4">
+                    <FileCode2 className="size-5 shrink-0 text-muted-foreground" />
+                    <div className="min-w-0 flex-1">
+                        <p className="text-sm font-medium text-foreground">Add your compose file</p>
+                        <p className="text-xs text-muted-foreground">
+                            This stack needs a docker-compose.yml to deploy.
+                        </p>
+                    </div>
+                    <Button type="button" size="sm" onClick={() => setSheet('source')}>
+                        Add docker-compose.yml
+                    </Button>
+                </div>
+            )}
+
+            {/* Production Architecture summary card */}
+            <ArchitecturePreviewCard
+                service={service}
+                domains={domains}
+                schedules={schedules}
+                backups={backups}
+                deployments={deployments}
+                onOpenArchitecture={onOpenArchitecture}
+                actions={
+                    <HeaderActions
+                        service={service}
+                        isDeploying={isDeploying}
+                        onDeploy={onDeploy}
+                        onOpenTerminal={openTerminal}
+                        onOpenEnv={() => setSheet('env')}
+                        onOpenSource={service.kind !== 'database' ? () => setSheet('source') : undefined}
+                        onOpenBuild={service.kind === 'app' ? () => setSheet('build') : undefined}
+                        onOpenCredentials={service.kind === 'database' ? () => setSheet('source') : undefined}
+                    />
+                }
+            />
+
+            {service.kind === 'database' && <DatabaseConnectionCard service={service} servers={servers} />}
+            {service.kind !== 'database' &&
+                service.repo_url &&
+                service.source_type !== 'DOCKER' &&
+                service.source_type !== 'RAW' && <WebhookCard key={service.id} service={service} />}
+
+            {/* Container Terminal opened from header icon */}
+            {showTerminal && <TerminalCard service={service} server={server} onClose={() => setShowTerminal(false)} />}
+            <ServerTerminalModal
+                server={terminalModalOpen ? server : null}
+                container={terminalTarget(service)}
+                onClose={() => setTerminalModalOpen(false)}
+            />
+
+            {/* Configuration sheets opened from header icons */}
+            <ServiceConfigSheets
+                service={service}
+                servers={servers}
+                gitProviders={gitProviders}
+                registries={registries}
+                sheet={sheet}
+                onClose={() => setSheet(null)}
+            />
+        </div>
+    );
+}

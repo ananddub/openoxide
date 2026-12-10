@@ -1,0 +1,198 @@
+use app::jobs::setup_server::ensure_traefik;
+use app::models::{
+    AgentCommand, AgentCommandStatus, AgentStatus, ProxyStatus, Server, ServerSetup, ServerSetupStatus, User,
+};
+use app::services::agent::types::render_legacy_traefik_config;
+use app::services::analytics::collector;
+use laravel::model::{create, update};
+use laravel::testing::prelude::*;
+
+async fn live_server() -> laravel::Result<(Server, ServerSetup)> {
+    let user = create!(User {
+        name: "Owner",
+        email: "traefik-owner@example.com",
+        password: "password123",
+    })
+    .await?;
+    let mut server = create!(Server {
+        user_id: user.id,
+        name: "proxy-node",
+        host: "10.0.0.20",
+    })
+    .await?;
+    update!(server {
+        agent_status: AgentStatus::Connected,
+        agent_connected_at: Some(laravel::now()),
+        last_heartbeat_at: Some(laravel::now()),
+        agent_version: Some("0.1.0"),
+    })
+    .await?;
+    let setup = create!(ServerSetup {
+        server_id: server.id,
+        user_id: user.id,
+        status: ServerSetupStatus::Running,
+    })
+    .await?;
+
+    Ok((server, setup))
+}
+
+/// Stands in for the host: answers every queued command with `reply(payload)`.
+async fn host(server_id: u64, reply: impl Fn(&str) -> (i32, &'static str)) {
+    loop {
+        let pending = AgentCommand::query()
+            .filter(AgentCommand::server_id.eq(server_id))
+            .filter(AgentCommand::status.eq(AgentCommandStatus::Pending))
+            .first()
+            .await
+            .unwrap();
+        if let Some(mut command) = pending {
+            let (code, output) = reply(&command.payload);
+            update!(command {
+                status: AgentCommandStatus::Succeeded,
+                exit_code: Some(code),
+                output: Some(output),
+                finished_at: Some(laravel::now()),
+            })
+            .await
+            .unwrap();
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+}
+
+async fn run_step(
+    server: &mut Server,
+    setup: &mut ServerSetup,
+    reply: impl Fn(&str) -> (i32, &'static str),
+) -> laravel::Result<(bool, String, Vec<String>)> {
+    let server_id = server.id;
+    let mut output = String::new();
+    let running = tokio::select! {
+        running = ensure_traefik(server, setup, &mut output) => running?,
+        () = host(server_id, reply) => unreachable!(),
+    };
+    let commands = AgentCommand::query()
+        .filter(AgentCommand::server_id.eq(server_id))
+        .get()
+        .await?
+        .into_iter()
+        .map(|command| command.payload)
+        .collect();
+
+    Ok((running, output, commands))
+}
+
+fn started_container(commands: &[String]) -> bool {
+    commands.iter().any(|c| c.contains(r#""--detach""#))
+}
+
+#[laravel::test]
+async fn setup_leaves_a_running_traefik_untouched(_app: Application) -> laravel::Result<()> {
+    let (mut server, mut setup) = live_server().await?;
+
+    let (running, output, commands) = run_step(&mut server, &mut setup, |payload| {
+        if payload.contains(".State.Status") {
+            (0, "running\ttraefik:v3\t2026-01-01T00:00:00Z")
+        } else {
+            (0, "")
+        }
+    })
+    .await?;
+
+    assert!(running);
+    assert!(output.contains("already running"));
+    assert!(!started_container(&commands));
+    assert!(!commands.iter().any(|c| c.contains(r#""rm""#) || c.contains(r#""tee""#)));
+    assert_eq!(server.proxy_status, ProxyStatus::Running);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_running_traefik_with_the_old_generated_config_is_upgraded(_app: Application) -> laravel::Result<()> {
+    let (mut server, mut setup) = live_server().await?;
+    let legacy: &'static str = render_legacy_traefik_config(
+        server.proxy_acme_email.as_deref(),
+        server.proxy_https_enabled,
+        server.proxy_http_redirect,
+    )
+    .leak();
+
+    let (running, _, commands) = run_step(&mut server, &mut setup, |payload| {
+        if payload.contains(".State.Status") {
+            (0, "running\ttraefik:v3\t2026-01-01T00:00:00Z")
+        } else if payload.contains(r#""cat""#) {
+            (0, legacy)
+        } else {
+            (0, "")
+        }
+    })
+    .await?;
+
+    assert!(running);
+    assert!(
+        commands
+            .iter()
+            .any(|c| c.contains(r#""tee""#) && c.contains("traefik.yml"))
+    );
+    assert!(started_container(&commands));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_sync_without_an_access_log_says_so(_app: Application) -> laravel::Result<()> {
+    let (server, _) = live_server().await?;
+
+    let outcome = tokio::select! {
+        outcome = collector::sync(&server) => outcome,
+        () = host(server.id, |_| (1, "")) => unreachable!(),
+    };
+
+    assert!(outcome.unwrap_err().contains("apply the proxy configuration"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn setup_installs_a_missing_traefik(_app: Application) -> laravel::Result<()> {
+    let (mut server, mut setup) = live_server().await?;
+
+    let (running, output, commands) = run_step(&mut server, &mut setup, |payload| {
+        let missing = payload.contains("inspect") || payload.contains(r#""test""#);
+        (i32::from(missing), "")
+    })
+    .await?;
+
+    assert!(running);
+    assert!(output.starts_with("==> Setting up Traefik...\n"));
+    assert!(commands.iter().any(|c| c.contains(r#""network","create","openoxide""#)));
+    assert!(started_container(&commands));
+    assert_eq!(setup.output.as_deref(), Some(output.as_str()));
+    assert_eq!(server.proxy_status, ProxyStatus::Running);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_traefik_failure_is_only_a_warning(_app: Application) -> laravel::Result<()> {
+    let (mut server, mut setup) = live_server().await?;
+
+    let (running, output, _) = run_step(&mut server, &mut setup, |payload| {
+        if payload.contains(r#""--detach""#) {
+            (125, "port is already allocated")
+        } else {
+            let missing = payload.contains("inspect") || payload.contains(r#""test""#);
+            (i32::from(missing && !payload.contains("network")), "")
+        }
+    })
+    .await?;
+
+    assert!(!running);
+    assert!(output.contains("Warning") && output.contains("port is already allocated"));
+    assert_eq!(setup.status, ServerSetupStatus::Running);
+    assert_eq!(server.proxy_status, ProxyStatus::Error);
+
+    Ok(())
+}

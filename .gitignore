@@ -1,0 +1,58 @@
+# Rust
+/target
+
+# Node and Vite
+/node_modules
+/.vite
+
+# Vite build output and dev server hot file
+/public/build
+/public/hot
+
+# Vite SSR bundle
+/bootstrap/ssr
+
+# Local environment
+.env
+/.cargo/config.local.toml
+
+# Built agent binaries
+/storage/app/agent
+
+# Dedicated SSH credential generated on the panel host
+/deploy/.local-ssh/
+
+# Env variants (keep the example)
+.env.*
+!.env.example
+
+# SQLite databases
+*.sqlite
+*.sqlite3
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
+*.db
+
+# Runtime storage
+/storage/app/agent-ca/
+/storage/app/private/
+/storage/logs/*
+/storage/*.sqlite
+!/storage/logs/.gitkeep
+
+# Keys and certificates
+*.pem
+!/tests/support/*.pem
+*.key
+id_ed25519*
+id_rsa*
+
+# Backups / temp
+*.bak
+*.log
+*.tmp
+.DS_Store
+/.direnv/
+/.idea/
+.vagrant/

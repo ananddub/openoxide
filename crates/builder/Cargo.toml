@@ -1,0 +1,22 @@
+[package]
+name = "builder"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Builds and deploys applications and Compose projects: Dockerfile, AI Dockerfile, Nixpacks, Railpack, buildpacks, static, Swarm and Traefik"
+
+[dependencies]
+os = { package = "oxos", path = "../os" }
+platform = { path = "../platform" }
+async-trait = "0.1"
+bcrypt = "0.19.3"
+dashmap = "6"
+minijinja = "2.21.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml = "0.9"
+thiserror = "2"
+tokio = { version = "1", features = ["full"] }
+tokio-util = "0.7.11"
+tracing = "0.1"
+url = "2.5"

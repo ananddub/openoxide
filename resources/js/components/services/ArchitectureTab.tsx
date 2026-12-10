@@ -1,0 +1,188 @@
+import { useState } from 'react';
+import { SectionHeader } from '../ListKit';
+import { ServerTerminalModal } from '../ServerTerminalModal';
+import { terminalTarget } from '../shared/compose';
+import { ArchitectureCanvas, type CanvasNode } from './ArchitectureCanvas';
+import { BackupSheet } from './BackupSheet';
+import { DomainSheet } from './DomainSheet';
+import { ScheduleSheet } from './ScheduleSheet';
+import { type ConfigSheet, ServiceConfigSheets } from './ServiceConfigSheets';
+import { type NodeAction, ServiceNodeSheet } from './ServiceNodeSheet';
+import type {
+    DestinationItem,
+    GitProviderItem,
+    RegistryItem,
+    ScheduleItem,
+    ServerItem,
+    ServiceBackupItem,
+    ServiceDetail,
+    ServiceDomainItem,
+    ServiceMountItem,
+} from './types';
+
+interface ArchitectureTabProps {
+    service: ServiceDetail;
+    domains: ServiceDomainItem[];
+    schedules: ScheduleItem[];
+    backups: ServiceBackupItem[];
+    servers: ServerItem[];
+    gitProviders: GitProviderItem[];
+    registries: RegistryItem[];
+    destinations: DestinationItem[];
+    mounts: ServiceMountItem[];
+    onOpenLogs: () => void;
+}
+
+type Panel =
+    | { type: 'service'; node: Extract<CanvasNode, { type: 'service' }> }
+    | { type: 'domain'; domain: ServiceDomainItem | null; composeService?: string }
+    | { type: 'cron'; schedule: ScheduleItem | null; composeService?: string }
+    | { type: 'backup'; backup: ServiceBackupItem | null }
+    | { type: 'config'; sheet: ConfigSheet }
+    | { type: 'terminal'; composeService?: string };
+
+export function ArchitectureTab({
+    service,
+    domains,
+    schedules,
+    backups,
+    servers,
+    gitProviders,
+    registries,
+    destinations,
+    mounts,
+    onOpenLogs,
+}: ArchitectureTabProps) {
+    const [panel, setPanel] = useState<Panel | null>(null);
+    // The last panel of each kind stays rendered while its sheet animates closed.
+    const [shown, setShown] = useState<{ [K in Panel['type']]?: Extract<Panel, { type: K }> }>({});
+    const show = (next: Panel) => {
+        setShown((current) => ({ ...current, [next.type]: next }));
+        setPanel(next);
+    };
+    const close = () => setPanel(null);
+    const onOpenChange = (open: boolean) => {
+        if (!open) close();
+    };
+
+    const server = servers.find((s) => s.id === service.server_id) ?? null;
+    const addDomain = (composeService?: string) => show({ type: 'domain', domain: null, composeService });
+    const addSchedule = (composeService?: string) => show({ type: 'cron', schedule: null, composeService });
+    const addBackup = () => show({ type: 'backup', backup: null });
+    const openTerminal = (composeService?: string) => show({ type: 'terminal', composeService });
+
+    const selectNode = (node: CanvasNode) => {
+        if (node.type === 'service') return show({ type: 'service', node });
+        if (node.type === 'domain') {
+            const domain = domains.find((d) => d.id === node.id);
+            if (domain) show({ type: 'domain', domain });
+        } else if (node.type === 'cron') {
+            const schedule = schedules.find((s) => s.id === node.id);
+            if (schedule) show({ type: 'cron', schedule });
+        } else {
+            const backup = backups.find((b) => b.id === node.id);
+            if (backup) show({ type: 'backup', backup });
+        }
+    };
+
+    const nodeActions = (composeService: string | null): NodeAction[] => {
+        const target = composeService ?? undefined;
+        const actions: NodeAction[] = [];
+        if (server) actions.push({ icon: 'terminal', label: 'Open Terminal', onClick: () => openTerminal(target) });
+        actions.push({
+            icon: 'logs',
+            label: service.kind === 'compose' ? 'Stack Logs' : 'View Logs',
+            onClick: onOpenLogs,
+        });
+        const config = (icon: 'env' | 'source' | 'build', label: string) =>
+            actions.push({ icon, label, onClick: () => show({ type: 'config', sheet: icon }) });
+        config('env', 'Environment');
+        config(
+            'source',
+            service.kind === 'database' ? 'Credentials' : service.kind === 'compose' ? 'Compose File' : 'Source',
+        );
+        if (service.kind === 'app') config('build', 'Build');
+        if (service.kind !== 'database') {
+            actions.push({ icon: 'domain', label: 'Add Domain', onClick: () => addDomain(target) });
+            actions.push({ icon: 'schedule', label: 'Add Schedule', onClick: () => addSchedule(target) });
+        }
+        actions.push({ icon: 'backup', label: 'Add Backup', onClick: addBackup });
+        return actions;
+    };
+
+    const description =
+        service.kind === 'compose'
+            ? "Live map of this stack's services, domains, volume backups and cron jobs. Click any node to view or edit it."
+            : service.kind === 'database'
+              ? (service.db_kind || '').toLowerCase() === 'redis'
+                  ? 'Live map of the Redis service and its maintenance schedules.'
+                  : 'Live map of this database, its volume backups and maintenance schedules. Click any node to view or edit it.'
+              : "Live map of this application's service, domains, volume backups and cron jobs. Click any node to view or edit it.";
+
+    return (
+        <div className="flex w-full animate-in flex-col gap-5 duration-200 fade-in">
+            <SectionHeader title="Architecture" description={description} />
+
+            <ArchitectureCanvas
+                service={service}
+                domains={domains}
+                schedules={schedules}
+                backups={backups}
+                onSelectNode={selectNode}
+                onAddDomain={addDomain}
+                onAddSchedule={addSchedule}
+                onAddBackup={addBackup}
+                onOpenLogs={onOpenLogs}
+                onOpenTerminal={server ? openTerminal : undefined}
+            />
+
+            {shown.service && (
+                <ServiceNodeSheet
+                    name={shown.service.node.name}
+                    image={shown.service.node.image}
+                    composeService={shown.service.node.composeService}
+                    stackStatus={service.status}
+                    actions={nodeActions(shown.service.node.composeService)}
+                    open={panel?.type === 'service'}
+                    onOpenChange={onOpenChange}
+                />
+            )}
+            <DomainSheet
+                service={service}
+                servers={servers}
+                domain={shown.domain?.domain ?? null}
+                defaultServiceName={shown.domain?.composeService}
+                open={panel?.type === 'domain'}
+                onOpenChange={onOpenChange}
+            />
+            <ScheduleSheet
+                service={service}
+                schedule={shown.cron?.schedule ?? null}
+                defaultServiceName={shown.cron?.composeService}
+                open={panel?.type === 'cron'}
+                onOpenChange={onOpenChange}
+            />
+            <BackupSheet
+                service={service}
+                mounts={mounts}
+                destinations={destinations}
+                backup={shown.backup?.backup ?? null}
+                open={panel?.type === 'backup'}
+                onOpenChange={onOpenChange}
+            />
+            <ServiceConfigSheets
+                service={service}
+                servers={servers}
+                gitProviders={gitProviders}
+                registries={registries}
+                sheet={panel?.type === 'config' ? panel.sheet : null}
+                onClose={close}
+            />
+            <ServerTerminalModal
+                server={panel?.type === 'terminal' ? server : null}
+                container={terminalTarget(service, shown.terminal?.composeService)}
+                onClose={close}
+            />
+        </div>
+    );
+}
