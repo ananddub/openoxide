@@ -8,6 +8,9 @@ import { BrandIcon } from '../shared/BrandIcon';
 import { Checkbox } from '../ui/checkbox';
 import { SearchSelect } from '../ui/search-select';
 import { FRAMEWORK_PRESETS, frameworkPreset } from './frameworkPresets';
+
+// Preset picker is hidden for now; flip to true to re-enable.
+const SHOW_FRAMEWORK_PRESETS = false;
 import { SettingsSheet, SheetField, SheetGroup, SheetNote } from './SettingsSheet';
 import { baseUpdatePayload, INPUT_CLS, type ServerItem, type ServiceDetail } from './types';
 import { copyText } from '../../lib/clipboard';
@@ -122,36 +125,38 @@ export function BuildSettingsSheet({
                 </Button>
             }
         >
-            <SheetGroup
-                title="Framework / Stack"
-                description="Pick a preset to fill in the builder, commands and port. Every field stays editable."
-            >
-                <SearchSelect
-                    aria-label="Framework or stack"
-                    placeholder="Choose a framework…"
-                    searchPlaceholder="Search frameworks…"
-                    value={framework}
-                    onValueChange={applyPreset}
-                    options={FRAMEWORK_PRESETS.map((preset) => ({
-                        value: preset.id,
-                        label: preset.label,
-                        detail: preset.detail,
-                        icon: <BrandIcon brand={preset.brand} />,
-                    }))}
-                />
-                {detected && framework !== detected.id && (
-                    <SheetNote icon={<Info className="size-4" />}>
-                        Detected {detected.label} in your archive.{' '}
-                        <button
-                            type="button"
-                            onClick={() => applyPreset(detected.id)}
-                            className="cursor-pointer font-medium text-primary hover:underline"
-                        >
-                            Apply preset
-                        </button>
-                    </SheetNote>
-                )}
-            </SheetGroup>
+            {SHOW_FRAMEWORK_PRESETS && (
+                <SheetGroup
+                    title="Framework / Stack"
+                    description="Pick a preset to fill in the builder, commands and port. Every field stays editable."
+                >
+                    <SearchSelect
+                        aria-label="Framework or stack"
+                        placeholder="Choose a framework…"
+                        searchPlaceholder="Search frameworks…"
+                        value={framework}
+                        onValueChange={applyPreset}
+                        options={FRAMEWORK_PRESETS.map((preset) => ({
+                            value: preset.id,
+                            label: preset.label,
+                            detail: preset.detail,
+                            icon: <BrandIcon brand={preset.brand} />,
+                        }))}
+                    />
+                    {detected && framework !== detected.id && (
+                        <SheetNote icon={<Info className="size-4" />}>
+                            Detected {detected.label} in your archive.{' '}
+                            <button
+                                type="button"
+                                onClick={() => applyPreset(detected.id)}
+                                className="cursor-pointer font-medium text-primary hover:underline"
+                            >
+                                Apply preset
+                            </button>
+                        </SheetNote>
+                    )}
+                </SheetGroup>
+            )}
 
             <SheetGroup title="Build type" description="Pick the builder that turns your repository into an image.">
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
