@@ -94,7 +94,7 @@ ensure_docker() {
     if docker info >/dev/null 2>&1; then docker_cmd=(docker)
     elif as_root docker info >/dev/null 2>&1; then docker_cmd=(sudo docker)
     else die "cannot reach the Docker daemon (is it running?)"; fi
-    "${docker_cmd[@]}" compose version >/dev/null 2>&1 || die "the docker compose plugin is missing: https://docs.docker.com/compose/install/linux/"
+    "${docker_cmd[@]}" compose version || die "the docker compose plugin is missing: https://docs.docker.com/compose/install/linux/"
     # Non-root users: join the docker group for future shells (this run keeps using sudo docker).
     if [ "$(id -u)" -ne 0 ] && [ "${docker_cmd[0]}" = sudo ] && getent group docker >/dev/null 2>&1 && ! id -nG | tr ' ' '\n' | grep -qx docker; then
         as_root usermod -aG docker "${USER:-$(id -un)}" \
@@ -114,7 +114,7 @@ install_ssh_server() {
     { command -v sshd >/dev/null 2>&1 || [ -x /usr/sbin/sshd ]; } && return 0
     echo "Installing the OpenSSH server..."
     if command -v apt-get >/dev/null 2>&1; then
-        as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y openssh-server openssh-client || { as_root apt-get update -qq && as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y openssh-server openssh-client; }
+        as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y openssh-server openssh-client || { as_root apt-get update && as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y openssh-server openssh-client; }
     elif command -v dnf >/dev/null 2>&1; then as_root dnf install -y openssh-server openssh-clients
     elif command -v yum >/dev/null 2>&1; then as_root yum install -y openssh-server openssh-clients
     elif command -v apk >/dev/null 2>&1; then as_root apk add --no-cache openssh
@@ -163,7 +163,7 @@ provision_local_host() {
     as_root chmod 700 "$keydir"
     as_root test -s "$keydir/id_ed25519" || {
         as_root rm -f "$keydir/id_ed25519" "$keydir/id_ed25519.pub"
-        as_root ssh-keygen -q -t ed25519 -N '' -C openoxide-local -f "$keydir/id_ed25519"
+        as_root ssh-keygen -t ed25519 -N '' -C openoxide-local -f "$keydir/id_ed25519"
     }
     as_root chmod 600 "$keydir/id_ed25519"
 
@@ -177,12 +177,12 @@ provision_local_host() {
     as_root touch "$authorized"
     as_root grep -qF "$blob" "$authorized" || printf '%s openoxide-local\n' "$pub" | as_root tee -a "$authorized" >/dev/null
     as_root chmod 600 "$authorized"
-    ! command -v restorecon >/dev/null 2>&1 || as_root restorecon -R "$root_home/.ssh" >/dev/null 2>&1 || true
+    ! command -v restorecon >/dev/null 2>&1 || as_root restorecon -R "$root_home/.ssh" || true
 
     # Containers reach sshd through the docker bridge; ufw drops that unless allowed.
     local ssh_port
     ssh_port="$(printf '%s\n' "$sshd_conf" | awk '$1 == "port" { print $2; exit }')"; ssh_port="${ssh_port:-22}"
-    if command -v ufw >/dev/null 2>&1 && as_root ufw status 2>/dev/null | grep -q '^Status: active'; then
+    if command -v ufw >/dev/null 2>&1 && as_root ufw status | grep -q '^Status: active'; then
         as_root ufw allow from 172.16.0.0/12 to any port "$ssh_port" proto tcp comment openoxide-local || true
     fi
 
@@ -303,7 +303,7 @@ install_binary() {
     local pkg="$tmp/$name"
     [ -x "$pkg/openoxide-laravel" ] || die "release tarball has no openoxide-laravel binary"
 
-    $sudo systemctl stop openoxide 2>/dev/null || true
+    $sudo systemctl stop openoxide || true
     $sudo mkdir -p "$dir"
     # Replace code and assets; keep .env and storage/ (database, certificate authority, keys).
     for item in openoxide-laravel public resources database VERSION .env.example; do
