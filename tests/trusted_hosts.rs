@@ -5,6 +5,7 @@ use laravel::testing::prelude::*;
 #[tokio::test]
 async fn production_serves_any_host_header() {
     let app = configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
         .with_config(|config, _| {
             config.app.env = Environment::Production;
             config.app.url = "http://example.org:18000".into();

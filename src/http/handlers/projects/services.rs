@@ -30,6 +30,7 @@ use crate::services::deploy::{
     LOG_DRIVERS, RESTART_POLICIES, compose_error, memory_limit, parse_labels, parse_networks, restart_stack,
     stack_containers, stack_logs,
 };
+use crate::services::public_ip;
 use crate::services::server_executor::ServerExecutor;
 use crate::services::templates::{self, TemplateDefaults};
 use crate::services::terminal;
@@ -280,6 +281,15 @@ pub async fn show(Authenticated(user): Authenticated<User>, service: Service) ->
     )?;
 
     let service_view = ServiceView::from(service);
+    let servers = servers
+        .into_iter()
+        .map(|server| {
+            let public_ip = public_ip::server_public_ip(&server);
+            let mut value = serde_json::to_value(&server).unwrap_or_default();
+            value["public_ip"] = serde_json::json!(public_ip);
+            value
+        })
+        .collect::<Vec<_>>();
 
     Ok(inertia::render(
         "ServiceShow",
@@ -394,8 +404,9 @@ pub async fn install_template(
     let server = authorized_server(&user, form.server_id).await?;
     let server_id = server.as_ref().map(|server| server.id);
     let server_ip = server
-        .map(|server| server.host)
-        .filter(|host| !matches!(host.as_str(), "" | "0.0.0.0" | "localhost" | "127.0.0.1"));
+        .as_ref()
+        .and_then(public_ip::server_public_ip)
+        .map(|ip| ip.to_string());
     ensure_references_owned(&user, project.id, form.environment_id, None, None).await?;
 
     let (compose_yaml, template_toml) = match form.compose_yaml {

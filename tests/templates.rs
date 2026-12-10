@@ -109,7 +109,7 @@ async fn user_can_create_service_from_template(app: Application) -> laravel::Res
         user_id: user.id,
         ssh_key_id: Some(key.id),
         name: "tpl-node",
-        host: "10.0.0.42",
+        host: "8.8.4.4",
         port: 22,
         username: "root",
     })
@@ -183,7 +183,7 @@ PUBLIC_HOST = "${app_domain}"
         service
             .domain
             .as_deref()
-            .is_some_and(|d| d.ends_with("10-0-0-42.sslip.io"))
+            .is_some_and(|d| d.ends_with("8-8-4-4.sslip.io"))
     );
     assert!(
         service
@@ -198,7 +198,7 @@ PUBLIC_HOST = "${app_domain}"
         .unwrap_or_default();
     assert!(env_text.contains("APP_SECRET="));
     assert!(!env_text.contains("${secret}"));
-    assert!(env_text.contains("10-0-0-42.sslip.io"));
+    assert!(env_text.contains("8-8-4-4.sslip.io"));
 
     let page = app.get(format!("/projects/{}", project.id)).acting_as(&user).await;
     page.assert_ok();

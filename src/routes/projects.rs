@@ -46,6 +46,10 @@ pub fn routes(route: &mut Router) {
     route.delete("/services/{service}/deployments", projects::services::clear_deployments);
 
     route.post("/services/{service}/domains", projects::service_resources::store_domain);
+    route.post(
+        "/services/{service}/domains/validate",
+        projects::service_domain_validations::store,
+    );
     route.patch(
         "/service-domains/{service_domain}",
         projects::service_resources::update_domain,

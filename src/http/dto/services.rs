@@ -215,6 +215,14 @@ impl ValidationRule for Hostname {
 
 #[laravel::input]
 #[validate(authenticated)]
+pub struct ValidateServiceDomain {
+    #[validate(required, max_length(255), Hostname)]
+    pub host: String,
+    pub server_id: Option<u64>,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
 pub struct SaveServiceDomain {
     #[validate(required, max_length(255), Hostname)]
     pub host: String,

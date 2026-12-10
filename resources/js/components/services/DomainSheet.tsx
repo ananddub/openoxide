@@ -1,6 +1,7 @@
 import { router } from '@inertiajs/react';
-import { Trash2, Wand2 } from 'lucide-react';
+import { CheckCircle2, Loader2, ShieldCheck, Trash2, TriangleAlert, Wand2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { csrfToken } from '../../lib/csrfToken';
 import { toast } from '../../lib/toast';
 import { cn } from '../../lib/utils';
 import { parseComposeServiceNames, pastedCompose } from '../shared/compose';
@@ -13,11 +14,37 @@ import { INPUT_CLS, type ServerItem, type ServiceDetail, type ServiceDomainItem 
 
 const CUSTOM = '__custom__';
 
-/** sslip.io resolves a name to the IP written inside it, so only a public IPv4 host works. */
-function publicIpv4(host: string | undefined): string | null {
+/** sslip.io resolves a name to the IP written inside it, so only a public IPv4 works. */
+function publicIpv4(host: string | null | undefined): string | null {
     const parts = host?.trim().split('.') ?? [];
-    const valid = parts.length === 4 && parts.every((p) => /^\d{1,3}$/.test(p) && Number(p) <= 255);
-    return valid && parts[0] !== '127' && parts[0] !== '0' ? parts.join('.') : null;
+    if (parts.length !== 4 || !parts.every((p) => /^\d{1,3}$/.test(p) && Number(p) <= 255)) return null;
+    const [a, b] = parts.map(Number);
+    const reserved =
+        a === 0 ||
+        a === 10 ||
+        a === 127 ||
+        a >= 224 ||
+        (a === 169 && b === 254) ||
+        (a === 172 && b >= 16 && b <= 31) ||
+        (a === 192 && b === 168);
+    return reserved ? null : parts.map(Number).join('.');
+}
+
+/** The IP a domain must point at: the server's own public host, else the panel's for the local host. */
+function serverPublicIp(server: ServerItem | undefined): string | null {
+    if (!server) return null;
+    return (
+        publicIpv4(server.host) ??
+        publicIpv4(server.public_ip) ??
+        (server.is_local ? publicIpv4(window.location.hostname) : null)
+    );
+}
+
+interface DomainValidation {
+    valid: boolean;
+    resolved_ips: string[];
+    expected_ip: string | null;
+    message: string;
 }
 
 export function deleteDomain(id: number, onSuccess?: () => void) {
@@ -71,6 +98,8 @@ function DomainForm({ service, servers, domain, defaultServiceName, onClose }: D
     const [stripPath, setStripPath] = useState(domain?.strip_path ?? false);
     const [serviceName, setServiceName] = useState(initialService);
     const [saving, setSaving] = useState(false);
+    const [validating, setValidating] = useState(false);
+    const [validation, setValidation] = useState<DomainValidation | null>(null);
     const [customService, setCustomService] = useState(
         () => !!domain?.service_name && !composeServices.some((s) => s.name === domain.service_name),
     );
@@ -80,7 +109,7 @@ function DomainForm({ service, servers, domain, defaultServiceName, onClose }: D
     const ports = composeService?.containerPorts ?? [];
     const pickService = !customService && composeServices.length > 0;
     const pickPort = !customPort && ports.includes(Number(port));
-    const serverIp = publicIpv4(servers.find((s) => s.id === service.server_id)?.host);
+    const serverIp = serverPublicIp(servers.find((s) => s.id === service.server_id));
 
     const selectService = (name: string) => {
         if (name === CUSTOM) {
@@ -96,6 +125,35 @@ function DomainForm({ service, servers, domain, defaultServiceName, onClose }: D
     const generateHost = () => {
         const prefix = Math.random().toString(16).slice(2, 8);
         setHost(`${prefix}-${serverIp!.replaceAll('.', '-')}.sslip.io`);
+    };
+
+    const validateHost = async () => {
+        setValidating(true);
+        setValidation(null);
+        try {
+            const response = await fetch(`/services/${service.id}/domains/validate`, {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Accept: 'application/json',
+                    'X-Requested-With': 'XMLHttpRequest',
+                    'X-XSRF-TOKEN': csrfToken(),
+                },
+                body: JSON.stringify({ host: host.trim(), server_id: service.server_id }),
+            });
+            if (!response.ok) {
+                const body = await response.json().catch(() => null);
+                const error = body?.errors?.host?.[0] ?? body?.message ?? 'Could not validate the domain.';
+                setValidation({ valid: false, resolved_ips: [], expected_ip: null, message: String(error) });
+                return;
+            }
+            setValidation((await response.json()) as DomainValidation);
+        } catch {
+            toast.error('Could not validate the domain');
+        } finally {
+            setValidating(false);
+        }
     };
 
     const saveDomain = () => {
@@ -132,13 +190,50 @@ function DomainForm({ service, servers, domain, defaultServiceName, onClose }: D
             <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-6 py-6">
                 <div className="flex flex-col gap-1.5">
                     <span className="text-xs font-medium text-foreground">Host</span>
-                    <input
-                        aria-label="Host"
-                        value={host}
-                        onChange={(e) => setHost(e.target.value)}
-                        placeholder="app.example.com"
-                        className={cn(INPUT_CLS, 'font-mono')}
-                    />
+                    <div className="flex gap-2">
+                        <input
+                            aria-label="Host"
+                            value={host}
+                            onChange={(e) => {
+                                setHost(e.target.value);
+                                setValidation(null);
+                            }}
+                            placeholder="app.example.com"
+                            className={cn(INPUT_CLS, 'flex-1 font-mono')}
+                        />
+                        <Button
+                            type="button"
+                            variant="outline"
+                            onClick={validateHost}
+                            disabled={!host.trim() || validating}
+                            className="h-9 gap-1.5 text-xs"
+                        >
+                            {validating ? (
+                                <Loader2 className="size-3.5 animate-spin" />
+                            ) : (
+                                <ShieldCheck className="size-3.5" />
+                            )}
+                            Validate
+                        </Button>
+                    </div>
+                    {validation && (
+                        <div
+                            role="status"
+                            className={cn(
+                                'flex items-start gap-2 rounded-md border px-3 py-2 text-xs',
+                                validation.valid
+                                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                                    : 'border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400',
+                            )}
+                        >
+                            {validation.valid ? (
+                                <CheckCircle2 className="mt-0.5 size-3.5 shrink-0" />
+                            ) : (
+                                <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
+                            )}
+                            <span>{validation.message}</span>
+                        </div>
+                    )}
                     <Button
                         type="button"
                         variant="outline"
@@ -151,7 +246,7 @@ function DomainForm({ service, servers, domain, defaultServiceName, onClose }: D
                     </Button>
                     {!serverIp && (
                         <span className="text-[11px] text-muted-foreground">
-                            Needs a server whose host is a public IPv4 address.
+                            Needs a server with a public IPv4 address (set OPENOXIDE_PUBLIC_IP for the local host).
                         </span>
                     )}
                 </div>

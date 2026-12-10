@@ -13,6 +13,7 @@ pub mod backup_restores;
 pub mod environment_variables;
 pub mod environments;
 pub mod service_analytics;
+pub mod service_domain_validations;
 pub mod service_drops;
 pub mod service_resources;
 pub mod services;

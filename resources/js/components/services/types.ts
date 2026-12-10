@@ -76,6 +76,9 @@ export interface ServerItem {
     port: number;
     username: string;
     status: string;
+    is_local?: boolean | null;
+    /** Public IPv4 domains must point at; for the local host it is the panel's. */
+    public_ip?: string | null;
 }
 
 export interface GitProviderItem {

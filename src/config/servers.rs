@@ -12,6 +12,9 @@ pub struct Servers {
     pub current_host_owner_id: Option<u64>,
     #[env("OPENOXIDE_CURRENT_HOST_KEY")]
     pub current_host_key: Option<String>,
+    /// The panel's public IPv4, used for `sslip.io` domains and DNS checks on the local host.
+    #[env("OPENOXIDE_PUBLIC_IP")]
+    pub public_ip: Option<String>,
 }
 
 impl Servers {
