@@ -7,7 +7,6 @@ services:
         restart: unless-stopped
         ports:
             - '${PORT:-8000}:8000'
-            - '${REVERB_PORT:-8080}:8080'
             - '${TERMINAL_PORT:-8001}:8001'
             - '${TUNNEL_PORT:-7443}:7443'
         environment:
@@ -28,8 +27,9 @@ services:
             REVERB_HOST: ${REVERB_HOST:-localhost}
             REVERB_PORT: ${REVERB_PORT:-8080}
             REVERB_SCHEME: http
-            REVERB_SERVER_HOST: 0.0.0.0
+            REVERB_SERVER_HOST: 127.0.0.1
             REVERB_SERVER_PORT: '8080'
+            REVERB_INTERNAL_URL: http://127.0.0.1:8080
             OPENOXIDE_PUBLIC_URL: ${OPENOXIDE_PUBLIC_URL:-}
             OPENOXIDE_TUNNEL_LISTEN: 0.0.0.0:7443
             OPENOXIDE_TERMINAL_PUBLIC_PORT: ${TERMINAL_PORT:-8001}

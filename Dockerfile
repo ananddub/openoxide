@@ -52,8 +52,8 @@ ENV TOKIO_WORKER_THREADS=2 \
     DATABASE_URL=sqlite:///app/storage/database.sqlite
 
 VOLUME ["/app/storage"]
-# 8000 panel, 8080 Reverb websockets, 8001 browser terminal, 7443 host tunnel.
-EXPOSE 8000 8080 8001 7443
+# 8000 panel (also proxies Reverb websockets from the loopback-only 8080), 8001 browser terminal, 7443 host tunnel.
+EXPOSE 8000 8001 7443
 HEALTHCHECK --interval=15s --timeout=5s --start-period=60s --retries=5 \
     CMD curl -fsS http://127.0.0.1:8000/up || exit 1
 ENTRYPOINT ["openoxide-entrypoint"]

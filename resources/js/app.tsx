@@ -8,16 +8,18 @@ import { toast } from './lib/toast';
 const reverbKey = import.meta.env.VITE_REVERB_APP_KEY;
 
 if (reverbKey) {
-    const reverbPort = import.meta.env.VITE_REVERB_PORT;
+    // Reverb is proxied through the panel's own origin (`/app/*`), so the browser needs no other port.
+    const secure = window.location.protocol === 'https:';
+    const port = Number(window.location.port || (secure ? 443 : 80));
 
     configureEcho({
         broadcaster: 'reverb',
         namespace: false,
         key: reverbKey,
-        wsHost: import.meta.env.VITE_REVERB_HOST,
-        wsPort: reverbPort ? Number(reverbPort) : 80,
-        wssPort: reverbPort ? Number(reverbPort) : 443,
-        forceTLS: (import.meta.env.VITE_REVERB_SCHEME ?? 'https') === 'https',
+        wsHost: window.location.hostname,
+        wsPort: port,
+        wssPort: port,
+        forceTLS: secure,
         enabledTransports: ['ws', 'wss'],
     });
 }

@@ -15,6 +15,9 @@ if [ -z "${APP_KEY:-}" ]; then
     export APP_KEY
 fi
 
+# Publish to Reverb over loopback; REVERB_HOST is the public address and may not route from inside the VM.
+export REVERB_INTERNAL_URL="${REVERB_INTERNAL_URL:-http://127.0.0.1:${REVERB_SERVER_PORT:-8080}}"
+
 openoxide-laravel migrate --force
 
 # Panel, queue worker, scheduler and Reverb share one process (one runtime, DB pool and allocator).

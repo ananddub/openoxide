@@ -131,8 +131,8 @@ ENV
     fi
     [ -z "${OPENOXIDE_IMAGE:-}" ] || export OPENOXIDE_IMAGE
 
-    local reverb="${REVERB_PORT:-$(env_get .env REVERB_PORT)}" terminal="${TERMINAL_PORT:-$(env_get .env TERMINAL_PORT)}" tunnel="${TUNNEL_PORT:-$(env_get .env TUNNEL_PORT)}"
-    for p in "$port" "${reverb:-8080}" "${terminal:-8001}" "${tunnel:-7443}"; do
+    local terminal="${TERMINAL_PORT:-$(env_get .env TERMINAL_PORT)}" tunnel="${TUNNEL_PORT:-$(env_get .env TUNNEL_PORT)}"
+    for p in "$port" "${terminal:-8001}" "${tunnel:-7443}"; do
         if port_in_use "$p" && [ -z "$("${d[@]}" ps -q --filter label=com.docker.compose.project=openoxide 2>/dev/null)" ]; then
             die "port $p is already in use; free it or set PORT=... for the web port"
         fi
@@ -229,7 +229,7 @@ REVERB_APP_SECRET=$(random 16)
 REVERB_HOST=${host}
 REVERB_PORT=8080
 REVERB_SCHEME=http
-REVERB_SERVER_HOST=0.0.0.0
+REVERB_SERVER_HOST=127.0.0.1
 REVERB_SERVER_PORT=8080
 OPENOXIDE_TUNNEL_LISTEN=0.0.0.0:7443
 OPENOXIDE_TERMINAL_PUBLIC_PORT=8001
