@@ -4685,6 +4685,7 @@ dependencies = [
  "mimalloc",
  "oxos",
  "platform",
+ "proptest",
  "rcgen 0.14.12",
  "serde",
  "serde_json",

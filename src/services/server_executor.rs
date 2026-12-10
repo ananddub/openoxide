@@ -33,6 +33,9 @@ use crate::services::agent::{self, AgentRegistry, grpc::shell_join};
 use crate::services::{local_server, ssh, ssh_agent};
 
 const POLL_EVERY: Duration = Duration::from_millis(500);
+/// How long a queued command may wait for an agent that is not connected before it is given up on,
+/// so a host that dies mid-deployment fails the deployment instead of holding it for the full timeout.
+const OFFLINE_GRACE: Duration = Duration::from_secs(30);
 const DEPLOY_COMMAND_TIMEOUT_SECONDS: u32 = 1800;
 const NO_KEY: &str = "Agent is offline and the server has no SSH key attached for fallback.";
 
@@ -429,6 +432,7 @@ async fn exec_over_mailbox(
 
     let timeout = Duration::from_secs(u64::from(request.timeout_seconds.max(1)));
     let deadline = tokio::time::Instant::now() + timeout;
+    let mut offline_since: Option<tokio::time::Instant> = None;
     loop {
         let current = AgentCommand::query()
             .find_or_fail(command.id)
@@ -455,6 +459,22 @@ async fn exec_over_mailbox(
             return Err(ExecError::Timeout {
                 seconds: timeout.as_secs(),
             });
+        }
+        if current.status == AgentCommandStatus::Pending {
+            let live = Server::find(server_id)
+                .await
+                .map_err(|e| ExecError::Agent(e.to_string()))?
+                .is_some_and(|server| agent::is_live(&server));
+            if live {
+                offline_since = None;
+            } else if offline_since.get_or_insert_with(tokio::time::Instant::now).elapsed() >= OFFLINE_GRACE {
+                return Err(ExecError::Agent(format!(
+                    "Agent disconnected: the command was not picked up within {}s.",
+                    OFFLINE_GRACE.as_secs()
+                )));
+            }
+        } else {
+            offline_since = None;
         }
         tokio::time::sleep(POLL_EVERY).await;
     }

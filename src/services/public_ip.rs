@@ -18,8 +18,22 @@ pub fn public_ipv4(value: &str) -> Option<Ipv4Addr> {
         || ip.is_link_local()
         || ip.is_broadcast()
         || ip.is_multicast()
-        || ip.octets()[0] == 0;
+        || is_shared_or_reserved(ip);
     (!reserved).then_some(ip)
+}
+
+/// Ranges std does not classify but that are never routable to a server: this-network, carrier-grade
+/// NAT (100.64/10), IETF/documentation/benchmark blocks and the reserved class E (240/4).
+fn is_shared_or_reserved(ip: Ipv4Addr) -> bool {
+    matches!(
+        ip.octets(),
+        [0 | 240..=255, ..]
+            | [100, 64..=127, ..]
+            | [198, 18..=19, ..]
+            | [192, 0, 0 | 2, _]
+            | [198, 51, 100, _]
+            | [203, 0, 113, _]
+    )
 }
 
 /// The host of a URL (or bare `host[:port]`), without scheme, credentials, port or path.

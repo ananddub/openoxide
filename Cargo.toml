@@ -105,6 +105,7 @@ host_runner = { path = "crates/host_runner" }
 wat = "1"
 wiremock = "0.6"
 tempfile = "3"
+proptest = "1"
 tonic = "0.14"
 
 # Guest modules: `cargo build -p wasm_monitor --target wasm32-unknown-unknown --profile wasm`.
