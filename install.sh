@@ -4,8 +4,8 @@
 #   curl -sSL https://raw.githubusercontent.com/ananddub/openoxide/master/install.sh | bash -s -- --binary # binary + systemd
 #
 # Modes:
-#   (default)  Docker. Installs Docker if missing (get.docker.com), makes sure the daemon is running, creates the
-#              `openoxide` network and ~/openoxide, pulls the prebuilt ghcr.io/ananddub/openoxide image (never builds from source)
+#   (default)  Docker. Installs Docker if missing (get.docker.com), makes sure the daemon is running, creates
+#              ~/openoxide, pulls the prebuilt ghcr.io/ananddub/openoxide image (never builds from source)
 #              and starts it with `docker compose up -d --no-build --wait`.
 #   --binary   Download the release tarball, verify its sha256, install to /opt/openoxide and run it as the
 #              `openoxide` systemd service (needs systemd, curl, tar; root or sudo).
@@ -41,8 +41,19 @@ fi
 mode="${mode:-docker}"
 case "$mode" in docker|binary) ;; *) die "unknown mode '$mode' (docker or binary)";; esac
 
-host="$(hostname -I 2>/dev/null | awk '{print $1}')"
+# Public/LAN address the panel is reached on; APP_URL must match it or the panel answers 400 to other Host headers.
+host="${OPENOXIDE_HOST:-}"
+[ -n "$host" ] || host="$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n1 || true)"
+[ -n "$host" ] || host="$(hostname -I 2>/dev/null | awk '{print $1}' || true)"
 host="${host:-localhost}"
+
+wait_http() {
+    for _ in $(seq 1 60); do
+        curl -fsS -o /dev/null "$1" 2>/dev/null && return 0
+        sleep 1
+    done
+    return 1
+}
 
 # Existing values win, so re-running upgrades without changing config.
 env_get() { [ -f "$1" ] && sed -n "s/^$2=//p" "$1" | tail -n1 || true; }
@@ -112,18 +123,19 @@ ENV
     fi
     [ -z "${OPENOXIDE_IMAGE:-}" ] || export OPENOXIDE_IMAGE
 
-    # The panel only publishes its own ports (no Swarm services needed), so a plain bridge network is enough.
-    if ! "${d[@]}" network inspect openoxide >/dev/null 2>&1; then
-        "${d[@]}" network create openoxide >/dev/null
-        echo "Created docker network 'openoxide'."
-    fi
-    for p in "$port" 8080 8001 7443; do
+    local reverb="${REVERB_PORT:-$(env_get .env REVERB_PORT)}" terminal="${TERMINAL_PORT:-$(env_get .env TERMINAL_PORT)}" tunnel="${TUNNEL_PORT:-$(env_get .env TUNNEL_PORT)}"
+    for p in "$port" "${reverb:-8080}" "${terminal:-8001}" "${tunnel:-7443}"; do
         if port_in_use "$p" && [ -z "$("${d[@]}" ps -q --filter label=com.docker.compose.project=openoxide 2>/dev/null)" ]; then
             die "port $p is already in use; free it or set PORT=... for the web port"
         fi
     done
 
-    "${d[@]}" compose -f compose.yml pull panel || die "could not pull the image (is a release published?)"
+    local image="${OPENOXIDE_IMAGE:-ghcr.io/ananddub/openoxide:latest}"
+    if ! "${d[@]}" compose -f compose.yml pull panel; then
+        # A locally available image (OPENOXIDE_IMAGE, or loaded earlier) is enough.
+        "${d[@]}" image inspect "$image" >/dev/null 2>&1 \
+            || die "could not pull $image: it may not be published or public yet (try --binary, or set OPENOXIDE_IMAGE)"
+    fi
     "${d[@]}" compose -f compose.yml up -d --no-build --wait
 
     local url
@@ -141,8 +153,8 @@ MSG
 }
 
 install_binary() {
-    [ "$(uname -s)" = Linux ] || die "binary mode supports Linux only; use --docker or --binary"
-    command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ] || die "binary mode needs systemd; use --docker or --binary"
+    [ "$(uname -s)" = Linux ] || die "binary mode supports Linux only; use --docker"
+    command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ] || die "binary mode needs systemd; use --docker"
     need curl "install curl"; need tar "install tar"; need sha256sum "install coreutils"
     case "$(uname -m)" in
         x86_64|amd64) arch=x86_64 ;;
@@ -162,9 +174,9 @@ install_binary() {
     else base="https://github.com/${repo}/releases/latest/download"; fi
 
     local tmp; tmp="$(mktemp -d)"
-    trap 'rm -rf "$tmp"' EXIT
+    trap "rm -rf '$tmp'" EXIT
     echo "Downloading ${name} (${version:-latest})..."
-    curl -fSL --progress-bar "$base/${name}.tar.gz" -o "$tmp/${name}.tar.gz" || die "download failed; no release published yet? try --docker or --binary"
+    curl -fSL --progress-bar "$base/${name}.tar.gz" -o "$tmp/${name}.tar.gz" || die "download failed (no such release for ${version:-latest}?); try --docker"
     curl -fsSL "$base/${name}.tar.gz.sha256" -o "$tmp/${name}.tar.gz.sha256" || die "checksum download failed"
     (cd "$tmp" && sha256sum -c "${name}.tar.gz.sha256") || die "sha256 verification failed"
     tar -C "$tmp" -xzf "$tmp/${name}.tar.gz"
@@ -240,12 +252,14 @@ LimitNOFILE=65536
 WantedBy=multi-user.target
 UNIT
     echo "Running migrations..."
-    (cd "$dir" && $sudo env $($sudo cat "$dir/.env" | grep -E '^[A-Z_]+=' | tr '\n' ' ') "$dir/openoxide-laravel" migrate --force) || die "migrate failed"
+    $sudo bash -c 'cd "$1" && set -a && . ./.env && set +a && ./openoxide-laravel migrate --force' _ "$dir" || die "migrate failed"
     $sudo systemctl daemon-reload
     $sudo systemctl enable --now openoxide
 
     local url
     url="$($sudo sed -n 's/^APP_URL=//p' "$dir/.env" | tail -n1)"
+    echo "Waiting for the panel..."
+    wait_http "http://127.0.0.1:${port}/up" || die "the panel did not become healthy; see: journalctl -u openoxide -n 50"
     cat <<MSG
 
 OpenOxide is running: ${url:-http://${host}:${port}}
