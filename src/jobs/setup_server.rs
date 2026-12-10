@@ -8,7 +8,7 @@ use tokio::sync::mpsc;
 use crate::actions::server_leases;
 use crate::events::AuditRecorded;
 use crate::models::{ProxyStatus, Server, ServerSetup, ServerSetupStatus, ServerStatus, SshKey, User};
-use crate::services::{agent, proxy, ssh};
+use crate::services::{agent, proxy, public_ip, ssh};
 
 const AGENT_CONNECT_WAIT: Duration = Duration::from_secs(25);
 /// Leaves room for the SSH setup before it within the job's timeout.
@@ -122,6 +122,8 @@ impl SetupServer {
             last_checked_at: Some(laravel::now()),
         })
         .await?;
+
+        public_ip::ensure_stored(&mut server).await;
 
         let agent_note = if probe.agent_version.is_none() {
             "agent skipped"

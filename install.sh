@@ -238,6 +238,12 @@ ENV
         chmod 600 .env
         echo "Created $dir/.env (APP_URL=http://${host}:${port})."
     fi
+    # The panel needs the real public IPv4 for sslip.io domains even when APP_URL is a custom domain.
+    if is_ip "$host" && ! printf '%s' "$host" | grep -Eq '^(0\.|10\.|127\.|169\.254\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.|2(2[4-9]|[3-5][0-9])\.)' \
+        && [ -z "$(env_get .env OPENOXIDE_PUBLIC_IP)" ]; then
+        printf 'OPENOXIDE_PUBLIC_IP=%s\n' "$host" >> .env
+        echo "Recorded OPENOXIDE_PUBLIC_IP=$host in $dir/.env."
+    fi
     # Optional extra: a failure here must never stop the panel from starting.
     provision_local_host "$dir" || echo "warning: local Host SSH setup did not complete; add this machine manually under Servers." >&2
     [ -z "${OPENOXIDE_IMAGE:-}" ] || export OPENOXIDE_IMAGE

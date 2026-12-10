@@ -1,4 +1,9 @@
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv4Addr};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use laravel::http::client;
+use laravel::model::update;
 
 use crate::config::agent::Agent;
 use crate::config::servers::Servers;
@@ -43,9 +48,14 @@ pub fn panel_public_ip() -> Option<Ipv4Addr> {
     )
 }
 
-/// The IPv4 a domain must point at to reach the server; the panel's for a server on the panel's own machine.
+/// The IPv4 a domain must point at to reach the server: the stored one, its host, or the panel's for the panel's own machine.
 pub fn server_public_ip(server: &Server) -> Option<Ipv4Addr> {
-    public_ipv4(&server.host).or_else(|| is_panel_machine(server).then(panel_public_ip).flatten())
+    server
+        .public_ip
+        .as_deref()
+        .and_then(public_ipv4)
+        .or_else(|| public_ipv4(&server.host))
+        .or_else(|| is_panel_machine(server).then(panel_public_ip).flatten())
 }
 
 fn is_panel_machine(server: &Server) -> bool {
@@ -56,4 +66,80 @@ fn is_panel_machine(server: &Server) -> bool {
         || host
             .parse::<Ipv4Addr>()
             .is_ok_and(|ip| ip.is_loopback() || ip.is_unspecified())
+}
+
+const LOOKUP_TIMEOUT: Duration = Duration::from_secs(2);
+const LOOKUP_RETRY: Duration = Duration::from_secs(600);
+const LOOKUP_SERVICES: [&str; 2] = ["https://api.ipify.org", "https://checkip.amazonaws.com"];
+
+static LAST_LOOKUP: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// Asks an external service for this machine's public IPv4; non-fatal, and tried at most every ten minutes.
+async fn lookup_public_ip() -> Option<Ipv4Addr> {
+    {
+        let mut last = LAST_LOOKUP.lock().ok()?;
+        if last.is_some_and(|at| at.elapsed() < LOOKUP_RETRY) {
+            return None;
+        }
+        *last = Some(Instant::now());
+    }
+    for url in LOOKUP_SERVICES {
+        let response = client::get(url).timeout(LOOKUP_TIMEOUT).await;
+        if let Ok(response) = response
+            && response.successful()
+            && let Some(ip) = public_ipv4(&response.text())
+        {
+            return Some(ip);
+        }
+    }
+    None
+}
+
+/// The first public IPv4 a hostname resolves to.
+async fn resolve_public_ip(host: &str) -> Option<Ipv4Addr> {
+    let addresses = tokio::time::timeout(LOOKUP_TIMEOUT, tokio::net::lookup_host((host, 80)))
+        .await
+        .ok()?
+        .ok()?;
+    addresses
+        .filter_map(|address| match address.ip() {
+            IpAddr::V4(ip) => public_ipv4(&ip.to_string()),
+            IpAddr::V6(_) => None,
+        })
+        .next()
+}
+
+/// Detects the public IPv4 of a server: its own host, else the panel's (local), else DNS, else an outside lookup.
+pub async fn detect(host: &str, is_local: bool) -> Option<Ipv4Addr> {
+    if let Some(ip) = public_ipv4(host) {
+        return Some(ip);
+    }
+    if is_local {
+        if let Some(ip) = panel_public_ip() {
+            return Some(ip);
+        }
+        let app_url = laravel::config().app.url.clone();
+        if let Some(ip) = resolve_public_ip(url_host(&app_url)).await {
+            return Some(ip);
+        }
+        return lookup_public_ip().await;
+    }
+    resolve_public_ip(host).await
+}
+
+/// Stores the detected public IPv4 on a server that has none; never fails the caller.
+pub async fn ensure_stored(server: &mut Server) {
+    if server.public_ip.as_deref().and_then(public_ipv4).is_some() {
+        return;
+    }
+    let Some(ip) = detect(&server.host, is_panel_machine(server)).await else {
+        return;
+    };
+    if let Err(error) = update!(server {
+        public_ip: Some(ip.to_string()),
+    })
+    .await
+    {
+        tracing::warn!(%error, "could not store the server public IP");
+    }
 }

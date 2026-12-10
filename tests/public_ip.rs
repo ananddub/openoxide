@@ -1,5 +1,5 @@
 use app::models::{Project, Server, Service, User};
-use app::services::public_ip::{public_ipv4, resolve_panel_ip};
+use app::services::public_ip::{detect, public_ipv4, resolve_panel_ip, server_public_ip};
 use laravel::model::create;
 use laravel::testing::prelude::*;
 use serde_json::json;
@@ -138,5 +138,34 @@ async fn domain_validation_requires_a_host_and_the_owner(app: Application) -> la
         .json(json!({ "host": "8.8.8.8" }))
         .await;
     assert!(!denied.status().is_success());
+    Ok(())
+}
+
+#[laravel::test]
+async fn domain_validation_prefers_the_stored_server_public_ip(app: Application) -> laravel::Result<()> {
+    let (user, service) = service_on("host.docker.internal", Some(true)).await?;
+    let mut server = Server::find_or_fail(service.server_id.unwrap()).await?;
+    laravel::model::update!(server {
+        public_ip: Some("16.178.136.229"),
+    })
+    .await?;
+    assert_eq!(server_public_ip(&server).unwrap().to_string(), "16.178.136.229");
+
+    let response = app
+        .post(format!("/services/{}/domains/validate", service.id))
+        .acting_as(&user)
+        .json(json!({ "host": "16.178.136.229" }))
+        .await;
+    response.assert_ok();
+    let body = response.json();
+    assert_eq!(body["valid"], true);
+    assert_eq!(body["expected_ip"], "16.178.136.229");
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_public_ipv4_host_is_its_own_detected_ip(_app: Application) -> laravel::Result<()> {
+    assert_eq!(detect("8.8.4.4", false).await.unwrap().to_string(), "8.8.4.4");
+    assert_eq!(detect("8.8.4.4", true).await.unwrap().to_string(), "8.8.4.4");
     Ok(())
 }

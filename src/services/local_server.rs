@@ -3,6 +3,7 @@ use laravel::model::{create, row, update};
 
 use crate::config::servers::Servers;
 use crate::models::{Server, SshKey, User};
+use crate::services::public_ip;
 
 pub async fn ensure(user: &User) -> laravel::Result<()> {
     let config = laravel::config();
@@ -67,7 +68,9 @@ pub async fn ensure(user: &User) -> laravel::Result<()> {
         }
     };
 
-    sync_key(&mut server, settings, host).await
+    sync_key(&mut server, settings, host).await?;
+    public_ip::ensure_stored(&mut server).await;
+    Ok(())
 }
 
 pub async fn repair(server: &mut Server) -> laravel::Result<()> {

@@ -34,8 +34,8 @@ function publicIpv4(host: string | null | undefined): string | null {
 function serverPublicIp(server: ServerItem | undefined): string | null {
     if (!server) return null;
     return (
-        publicIpv4(server.host) ??
         publicIpv4(server.public_ip) ??
+        publicIpv4(server.host) ??
         (server.is_local ? publicIpv4(window.location.hostname) : null)
     );
 }

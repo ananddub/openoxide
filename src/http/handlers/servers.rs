@@ -24,7 +24,7 @@ use crate::models::{
     SshKeyPolicy, User,
 };
 use crate::services::agent as agent_service;
-use crate::services::{local_server, ssh, terminal};
+use crate::services::{local_server, public_ip, ssh, terminal};
 
 pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
     local_server::ensure(&user).await?;
@@ -130,8 +130,11 @@ pub async fn store(
         }
     }
 
+    let public_ip = public_ip::detect(&form.host, false).await.map(|ip| ip.to_string());
+
     create!(Server {
         user_id: user.id,
+        public_ip: public_ip,
         ssh_key_id: Some(key.id),
         name: &form.name,
         host: &form.host,

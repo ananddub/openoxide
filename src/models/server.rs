@@ -82,6 +82,8 @@ pub struct Server {
     pub stale_alerted_at: Option<Timestamp>,
     /// Why the host is not connected (last recovery failure), shown next to the status badge.
     pub agent_error: Option<String>,
+    /// Public IPv4 domains must point at; detected automatically and never a private or loopback address.
+    pub public_ip: Option<String>,
     #[serde(skip)]
     pub operation_owner: Option<String>,
     #[serde(skip)]

@@ -284,9 +284,8 @@ pub async fn show(Authenticated(user): Authenticated<User>, service: Service) ->
     let servers = servers
         .into_iter()
         .map(|server| {
-            let public_ip = public_ip::server_public_ip(&server);
             let mut value = serde_json::to_value(&server).unwrap_or_default();
-            value["public_ip"] = serde_json::json!(public_ip);
+            value["public_ip"] = serde_json::json!(public_ip::server_public_ip(&server));
             value
         })
         .collect::<Vec<_>>();
