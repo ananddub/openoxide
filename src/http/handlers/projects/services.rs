@@ -354,6 +354,7 @@ pub async fn store(
         db_password_encrypted: form.db_password.as_deref(),
         git_provider_id: form.git_provider_id,
         registry_id: form.registry_id,
+        install_command: form.install_command.as_deref(),
         build_command: form.build_command.as_deref(),
         start_command: form.start_command.as_deref(),
         auto_deploy: form.auto_deploy,

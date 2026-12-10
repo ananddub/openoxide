@@ -56,6 +56,7 @@ pub struct Service {
     pub db_password_encrypted: Option<Encrypted<String>>,
     pub git_provider_id: Option<u64>,
     pub registry_id: Option<u64>,
+    pub install_command: Option<String>,
     pub build_command: Option<String>,
     pub start_command: Option<String>,
     #[default]
@@ -80,6 +81,8 @@ pub struct Service {
     /// The one directory the archive unpacks into, which the build starts from.
     pub drop_archive_root: Option<String>,
     pub drop_build_path: Option<String>,
+    /// The framework preset id the uploaded archive's manifest files pointed to.
+    pub detected_framework: Option<String>,
     pub docker_context_path: Option<String>,
     pub docker_build_stage: Option<String>,
     pub railpack_version: Option<String>,

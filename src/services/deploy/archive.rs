@@ -4,7 +4,9 @@
 
 use std::io::Read;
 
-use flate2::read::GzDecoder;
+use flate2::read::{DeflateDecoder, GzDecoder};
+
+use super::detect;
 
 /// What a browser may upload.
 pub const MAX_ARCHIVE_BYTES: usize = 100 * 1024 * 1024;
@@ -13,6 +15,7 @@ const MAX_UNPACKED_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const MAX_ENTRIES: usize = 100_000;
 const MAX_NAME_BYTES: usize = 4096;
 const TAR_BLOCK: usize = 512;
+const MAX_MANIFEST_BYTES: u64 = 64 * 1024;
 
 const NOT_AN_ARCHIVE: &str = "Upload a .zip, .tar, .tar.gz or .tgz archive.";
 
@@ -58,6 +61,8 @@ pub struct Inspected {
     pub kind: ArchiveKind,
     /// The one directory everything unpacks into, when there is one.
     pub root: Option<String>,
+    /// The framework preset the project's manifest files point to.
+    pub framework: Option<&'static str>,
 }
 
 /// Where a build starts, relative to the archive's root. Refused when it can leave the archive.
@@ -99,6 +104,8 @@ struct Survey {
     unpacked: u64,
     first: Option<String>,
     mixed: bool,
+    /// Manifest files near the top of the archive, by their full path.
+    manifests: Vec<(String, String)>,
 }
 
 impl Survey {
@@ -130,13 +137,43 @@ impl Survey {
         Ok(())
     }
 
+    /// Whether the entry is a small manifest file at the top of the project, whose content is wanted.
+    fn wants(name: &str, size: u64) -> bool {
+        let parts: Vec<&str> = name
+            .split('/')
+            .filter(|part| !part.is_empty() && *part != ".")
+            .collect();
+        size <= MAX_MANIFEST_BYTES
+            && (1..=2).contains(&parts.len())
+            && parts.last().is_some_and(|file| detect::MANIFESTS.contains(file))
+    }
+
+    fn manifest(&mut self, name: &str, content: &[u8]) {
+        self.manifests.push((
+            name.trim_start_matches("./").to_string(),
+            String::from_utf8_lossy(content).into_owned(),
+        ));
+    }
+
     fn finish(self, kind: ArchiveKind) -> Result<Inspected, String> {
         if self.entries == 0 || self.first.is_none() {
             return Err("The archive is empty.".to_string());
         }
+        let root = self.first.filter(|_| !self.mixed);
+        // The project's files sit beside each other: in the one directory, or at the top.
+        let prefix = root.as_deref().map(|root| format!("{root}/")).unwrap_or_default();
+        let manifests: Vec<(String, String)> = self
+            .manifests
+            .into_iter()
+            .filter_map(|(name, content)| {
+                let file = name.strip_prefix(&prefix)?;
+                (!file.contains('/')).then(|| (file.to_string(), content))
+            })
+            .collect();
         Ok(Inspected {
             kind,
-            root: self.first.filter(|_| !self.mixed),
+            root,
+            framework: detect::detect_framework(&manifests),
         })
     }
 }
@@ -202,6 +239,8 @@ fn inspect_zip(bytes: &[u8]) -> Result<Inspected, String> {
         }
         let host = *bytes.get(at + 5).ok_or_else(broken)?;
         let flags = le16(bytes, at + 8).ok_or_else(broken)?;
+        let method = le16(bytes, at + 10).ok_or_else(broken)?;
+        let compressed = le32(bytes, at + 20).ok_or_else(broken)? as usize;
         let size = le32(bytes, at + 24).ok_or_else(broken)?;
         let name_len = le16(bytes, at + 28).ok_or_else(broken)?;
         let extra_len = le16(bytes, at + 30).ok_or_else(broken)?;
@@ -221,9 +260,36 @@ fn inspect_zip(bytes: &[u8]) -> Result<Inspected, String> {
             ));
         }
         survey.entry(&name, name.ends_with('/'), size)?;
+        if !name.ends_with('/') && Survey::wants(&name, size) {
+            let local = le32(bytes, at + 42).ok_or_else(broken)? as usize;
+            if let Some(content) = zip_content(bytes, local, method, compressed, size as usize) {
+                survey.manifest(&name, &content);
+            }
+        }
         at += 46 + name_len + extra_len + comment_len;
     }
     survey.finish(ArchiveKind::Zip)
+}
+
+/// A small entry's content, when it is stored or deflated.
+fn zip_content(bytes: &[u8], local: usize, method: usize, compressed: usize, size: usize) -> Option<Vec<u8>> {
+    if bytes.get(local..local + 4)? != b"PK\x03\x04" {
+        return None;
+    }
+    let start = local + 30 + le16(bytes, local + 26)? + le16(bytes, local + 28)?;
+    let raw = bytes.get(start..start.checked_add(compressed)?)?;
+    match method {
+        0 => Some(raw.to_vec()),
+        8 => {
+            let mut content = Vec::with_capacity(size);
+            DeflateDecoder::new(raw)
+                .take(MAX_MANIFEST_BYTES)
+                .read_to_end(&mut content)
+                .ok()?;
+            Some(content)
+        }
+        _ => None,
+    }
 }
 
 fn field(block: &[u8], range: std::ops::Range<usize>) -> String {
@@ -351,7 +417,14 @@ fn inspect_tar(mut reader: impl Read, kind: ArchiveKind) -> Result<Inspected, St
         let link = long_link.take().unwrap_or_else(|| field(&block, 157..257));
 
         match typeflag {
-            b'0' | 0 | b'7' => survey.entry(&name, false, size)?,
+            b'0' | 0 | b'7' => {
+                survey.entry(&name, false, size)?;
+                if Survey::wants(&name, size) {
+                    let content = read_data(&mut reader, size)?;
+                    survey.manifest(&name, &content);
+                    continue;
+                }
+            }
             b'5' => survey.entry(&name, true, 0)?,
             b'2' => {
                 survey.entry(&name, false, 0)?;

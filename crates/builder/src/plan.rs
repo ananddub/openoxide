@@ -45,7 +45,8 @@ pub struct Build {
     pub strategy: BuildStrategy,
     /// Docker build args, or build-time environment for the buildpack tools.
     pub variables: Vec<(String, String)>,
-    /// Replaces the command a buildpack would detect. Only Nixpacks and Railpack take these.
+    /// Replaces the command a buildpack would detect. Nixpacks and Railpack take build and start; only Nixpacks takes install.
+    pub install_command: Option<String>,
     pub build_command: Option<String>,
     pub start_command: Option<String>,
 }
@@ -54,6 +55,11 @@ impl BuildStrategy {
     /// Whether the image itself is built with the custom build and start commands.
     pub fn takes_commands(&self) -> bool {
         matches!(self, Self::Nixpacks | Self::Railpack { .. })
+    }
+
+    /// Whether the install step can be replaced; only Nixpacks exposes one.
+    pub fn takes_install_command(&self) -> bool {
+        matches!(self, Self::Nixpacks)
     }
 }
 
@@ -110,6 +116,7 @@ impl Build {
             BuildStrategy::Nixpacks => {
                 let mut args = ArgBuilder::cmd(&["build", source]);
                 args.pair("--name", &self.image);
+                args.pair_opt("--install-cmd", non_empty(&self.install_command));
                 self.push_commands(&mut args);
                 self.push_env(&mut args);
                 (Some(Tool::Nixpacks), vec![command("nixpacks", args)])

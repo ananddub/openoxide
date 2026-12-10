@@ -72,6 +72,7 @@ pub async fn store(
             drop_archive_name: Some(name),
             drop_archive_size: Some(size as i64),
             drop_archive_root: inspected.root,
+            detected_framework: inspected.framework.map(str::to_string),
         })
         .await?;
         if let Some(previous) = previous {
@@ -103,6 +104,7 @@ pub async fn destroy(Authenticated(user): Authenticated<User>, service: Service)
             drop_archive_name: None::<String>,
             drop_archive_size: None::<i64>,
             drop_archive_root: None::<String>,
+            detected_framework: None::<String>,
         })
         .await?;
         forget(&path).await;

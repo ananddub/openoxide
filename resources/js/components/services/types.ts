@@ -138,8 +138,10 @@ export interface ServiceDetail {
     db_password: string | null;
     has_db_password: boolean;
     external_port: number | null;
+    install_command: string | null;
     build_command: string | null;
     start_command: string | null;
+    detected_framework: string | null;
     command_args: string | null;
     watch_paths: string | null;
     enable_submodules: boolean;
@@ -303,6 +305,7 @@ export function baseUpdatePayload(service: ServiceDetail) {
         db_user: service.db_user,
         git_provider_id: service.git_provider_id,
         registry_id: service.registry_id,
+        install_command: service.install_command,
         build_command: service.build_command,
         start_command: service.start_command,
         auto_deploy: service.auto_deploy,

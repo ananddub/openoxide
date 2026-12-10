@@ -63,6 +63,7 @@ pub struct StoreService {
     pub db_password: Option<String>,
     pub git_provider_id: Option<u64>,
     pub registry_id: Option<u64>,
+    pub install_command: Option<String>,
     pub build_command: Option<String>,
     pub start_command: Option<String>,
     #[serde(default = "default_true")]
@@ -142,6 +143,7 @@ pub struct UpdateService {
     pub db_password: Option<String>,
     pub git_provider_id: Sometimes<Option<u64>>,
     pub registry_id: Sometimes<Option<u64>>,
+    pub install_command: Sometimes<Option<String>>,
     pub build_command: Sometimes<Option<String>>,
     pub start_command: Sometimes<Option<String>>,
     pub auto_deploy: Sometimes<bool>,

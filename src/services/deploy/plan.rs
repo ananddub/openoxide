@@ -495,9 +495,13 @@ pub fn plan_deploy(service: &Service, env_text: &str, deployment_id: u64) -> Res
                 BuildStrategy::Static { .. } => 80,
                 _ => port,
             };
+            let install_command = non_blank(&service.install_command);
             let build_command = non_blank(&service.build_command);
             let start_command = non_blank(&service.start_command);
             let mut notes = Vec::new();
+            if install_command.is_some() && !strategy.takes_install_command() {
+                notes.push(format!("The custom install command is not used by {builder} builds."));
+            }
             if build_command.is_some() && !strategy.takes_commands() {
                 notes.push(format!("The custom build command is not used by {builder} builds."));
             }
@@ -530,6 +534,7 @@ pub fn plan_deploy(service: &Service, env_text: &str, deployment_id: u64) -> Res
                 command.extend(arguments);
             }
             let build = Build {
+                install_command: install_command.map(str::to_string),
                 build_command: build_command.map(str::to_string),
                 start_command: start_command.map(str::to_string),
                 source_dir: match &drop {

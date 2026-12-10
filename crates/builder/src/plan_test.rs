@@ -6,6 +6,7 @@ fn build(strategy: BuildStrategy) -> Build {
         image: "app:1".into(),
         strategy,
         variables: vec![("GREETING".into(), "hello; rm -rf /".into())],
+        install_command: None,
         build_command: None,
         start_command: None,
     }

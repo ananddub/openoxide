@@ -167,3 +167,39 @@ async fn an_application_with_a_docker_image_source_runs_the_image(_app: Applicat
 
     Ok(())
 }
+
+#[laravel::test]
+async fn nixpacks_builds_take_the_install_build_and_start_commands(_app: Application) -> laravel::Result<()> {
+    let mut service = app_service().await?;
+    update!(service {
+        build_type: Some("NIXPACKS"),
+        install_command: Some("npm ci"),
+        build_command: Some("npm run build"),
+        start_command: Some("npm start"),
+    })
+    .await?;
+
+    let (commands, _, _) = planned(&service);
+    assert!(commands[0].contains("--install-cmd npm ci"), "{commands:?}");
+    assert!(commands[0].contains("--build-cmd npm run build"), "{commands:?}");
+    assert!(commands[0].contains("--start-cmd npm start"), "{commands:?}");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn static_builds_copy_the_publish_directory(_app: Application) -> laravel::Result<()> {
+    let mut service = app_service().await?;
+    update!(service {
+        build_type: Some("STATIC"),
+        publish_directory: Some("dist"),
+    })
+    .await?;
+
+    let Ok(DeployPlan::App { build, .. }) = plan_deploy(&service, "", 1) else {
+        panic!("expected an app plan");
+    };
+    assert!(build.files.iter().any(|(_, content)| content.contains("COPY dist .")));
+
+    Ok(())
+}

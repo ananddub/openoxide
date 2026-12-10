@@ -4,7 +4,10 @@ import { useEffect, useState } from 'react';
 import { toast } from '../../lib/toast';
 import { cn } from '../../lib/utils';
 import { Button } from '../ui/button';
+import { BrandIcon } from '../shared/BrandIcon';
 import { Checkbox } from '../ui/checkbox';
+import { SearchSelect } from '../ui/search-select';
+import { FRAMEWORK_PRESETS, frameworkPreset } from './frameworkPresets';
 import { SettingsSheet, SheetField, SheetGroup, SheetNote } from './SettingsSheet';
 import { baseUpdatePayload, INPUT_CLS, type ServerItem, type ServiceDetail } from './types';
 import { copyText } from '../../lib/clipboard';
@@ -37,6 +40,10 @@ export function BuildSettingsSheet({
     const [publishDirectory, setPublishDirectory] = useState(service.publish_directory || '');
     const [isStaticSpa, setIsStaticSpa] = useState(service.is_static_spa);
     const [buildCommand, setBuildCommand] = useState(service.build_command || '');
+    const [installCommand, setInstallCommand] = useState(service.install_command || '');
+    const [startCommand, setStartCommand] = useState(service.start_command || '');
+    const [port, setPort] = useState(String(service.port || 3000));
+    const [framework, setFramework] = useState('');
     const [saving, setSaving] = useState(false);
 
     useEffect(() => {
@@ -49,9 +56,31 @@ export function BuildSettingsSheet({
         setPublishDirectory(service.publish_directory || '');
         setIsStaticSpa(service.is_static_spa);
         setBuildCommand(service.build_command || '');
+        setInstallCommand(service.install_command || '');
+        setStartCommand(service.start_command || '');
+        setPort(String(service.port || 3000));
+        setFramework('');
         // Live container stats give `service` a new identity constantly; resetting on that would discard edits.
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [open, service.id]);
+
+    const detected = frameworkPreset(service.detected_framework);
+
+    // Fills every field from the preset; each stays editable afterwards.
+    const applyPreset = (id: string) => {
+        const preset = frameworkPreset(id);
+        if (!preset) return;
+        setFramework(id);
+        setBuildType(preset.builder);
+        setInstallCommand(preset.install_command);
+        setBuildCommand(preset.build_command);
+        setStartCommand(preset.start_command);
+        setPublishDirectory(preset.publish_directory);
+        setPort(String(preset.port));
+        if (preset.builder === 'DOCKERFILE') {
+            setDockerfilePath((current) => current || 'Dockerfile');
+        }
+    };
 
     const handleSave = () => {
         setSaving(true);
@@ -67,7 +96,10 @@ export function BuildSettingsSheet({
                 heroku_version: buildType === 'HEROKU' ? herokuVersion || null : service.heroku_version,
                 publish_directory: publishDirectory || null,
                 is_static_spa: isStaticSpa,
+                install_command: installCommand || null,
                 build_command: buildCommand || null,
+                start_command: startCommand || null,
+                port: Number(port) > 0 ? Number(port) : service.port,
             },
             {
                 preserveScroll: true,
@@ -90,6 +122,37 @@ export function BuildSettingsSheet({
                 </Button>
             }
         >
+            <SheetGroup
+                title="Framework / Stack"
+                description="Pick a preset to fill in the builder, commands and port. Every field stays editable."
+            >
+                <SearchSelect
+                    aria-label="Framework or stack"
+                    placeholder="Choose a framework…"
+                    searchPlaceholder="Search frameworks…"
+                    value={framework}
+                    onValueChange={applyPreset}
+                    options={FRAMEWORK_PRESETS.map((preset) => ({
+                        value: preset.id,
+                        label: preset.label,
+                        detail: preset.detail,
+                        icon: <BrandIcon brand={preset.brand} />,
+                    }))}
+                />
+                {detected && framework !== detected.id && (
+                    <SheetNote icon={<Info className="size-4" />}>
+                        Detected {detected.label} in your archive.{' '}
+                        <button
+                            type="button"
+                            onClick={() => applyPreset(detected.id)}
+                            className="cursor-pointer font-medium text-primary hover:underline"
+                        >
+                            Apply preset
+                        </button>
+                    </SheetNote>
+                )}
+            </SheetGroup>
+
             <SheetGroup title="Build type" description="Pick the builder that turns your repository into an image.">
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                     {BUILD_TYPES.map((bt) => {
@@ -128,6 +191,16 @@ export function BuildSettingsSheet({
                 description="Settings for the selected builder — leave blank for defaults."
             >
                 <div className="flex flex-col gap-4">
+                    {buildType === 'NIXPACKS' && (
+                        <SheetField label="Install command" hint="Optional — replaces the detected install step.">
+                            <input
+                                value={installCommand}
+                                onChange={(e) => setInstallCommand(e.target.value)}
+                                placeholder="npm install"
+                                className={cn(INPUT_CLS, 'font-mono')}
+                            />
+                        </SheetField>
+                    )}
                     {(buildType === 'NIXPACKS' || buildType === 'RAILPACK') && (
                         <SheetField
                             label="Build command"
@@ -137,6 +210,16 @@ export function BuildSettingsSheet({
                                 value={buildCommand}
                                 onChange={(e) => setBuildCommand(e.target.value)}
                                 placeholder="npm run build"
+                                className={cn(INPUT_CLS, 'font-mono')}
+                            />
+                        </SheetField>
+                    )}
+                    {buildType !== 'STATIC' && buildType !== 'PAKETO' && (
+                        <SheetField label="Start command" hint="Optional — replaces the command the image would run.">
+                            <input
+                                value={startCommand}
+                                onChange={(e) => setStartCommand(e.target.value)}
+                                placeholder="npm start"
                                 className={cn(INPUT_CLS, 'font-mono')}
                             />
                         </SheetField>
@@ -207,6 +290,19 @@ export function BuildSettingsSheet({
                                 Single-page application (SPA fallback to index.html)
                             </label>
                         </>
+                    )}
+                    {buildType !== 'STATIC' && (
+                        <SheetField label="Port" hint="The port your app listens on inside the container.">
+                            <input
+                                type="number"
+                                min={1}
+                                max={65535}
+                                value={port}
+                                onChange={(e) => setPort(e.target.value)}
+                                placeholder="3000"
+                                className={cn(INPUT_CLS, 'font-mono')}
+                            />
+                        </SheetField>
                     )}
                 </div>
             </SheetGroup>

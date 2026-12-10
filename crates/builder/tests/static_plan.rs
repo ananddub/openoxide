@@ -10,6 +10,7 @@ fn static_images_never_contain_the_git_directory() {
             spa: false,
         },
         variables: Vec::new(),
+        install_command: None,
         build_command: None,
         start_command: None,
     }

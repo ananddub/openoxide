@@ -1,6 +1,7 @@
 //! What a deployment does on a host; `jobs::deploy_service` decides when it runs.
 
 pub mod archive;
+pub mod detect;
 mod engine;
 mod execute;
 mod options;
