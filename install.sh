@@ -5,7 +5,7 @@
 #
 # Modes:
 #   (default)  Docker. Installs Docker if missing (get.docker.com), makes sure the daemon is running, creates
-#              ~/openoxide, pulls the prebuilt ghcr.io/ananddub/openoxide image (never builds from source)
+#              ~/openoxide, pulls the prebuilt dubeyanand/openoxide image (never builds from source)
 #              and starts it with `docker compose up -d --no-build --wait`.
 #   --binary   Download the release tarball, verify its sha256, install to /opt/openoxide and run it as the
 #              `openoxide` systemd service (needs systemd, curl, tar; root or sudo).
@@ -130,7 +130,7 @@ ENV
         fi
     done
 
-    local image="${OPENOXIDE_IMAGE:-ghcr.io/ananddub/openoxide:latest}"
+    local image="${OPENOXIDE_IMAGE:-dubeyanand/openoxide:latest}"
     if ! "${d[@]}" compose -f compose.yml pull panel; then
         # A locally available image (OPENOXIDE_IMAGE, or loaded earlier) is enough.
         "${d[@]}" image inspect "$image" >/dev/null 2>&1 \

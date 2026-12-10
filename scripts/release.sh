@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 # Local release: builds, packages dist/openoxide-linux-<arch>.tar.gz (+ .sha256), publishes it to GitHub
-# Releases with `gh`, and pushes ghcr.io/ananddub/openoxide:<version> + :latest. No CI/CD involved.
+# Releases with `gh`, and pushes dubeyanand/openoxide:<version> + :latest. No CI/CD involved.
 #
 # Usage: scripts/release.sh <version-tag> [--no-docker] [--no-gh]     e.g. scripts/release.sh v0.1.0
-#   --no-docker   skip the docker build + ghcr.io push
+#   --no-docker   skip the docker build + Docker Hub push
 #   --no-gh       skip the GitHub Release upload (the tarball is still built in dist/)
-# Needs: node/npm, rust, `gh auth login` (GitHub), `docker login ghcr.io` (needs a PAT with write:packages).
+# Needs: node/npm, rust, `gh auth login` (GitHub), `docker login` (Docker Hub).
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 repo="ananddub/openoxide"
-image="ghcr.io/${repo}"
+image="dubeyanand/openoxide"
 
 version=""
 docker_push=1
@@ -40,8 +40,8 @@ fi
 if [ "$docker_push" -eq 1 ]; then
     command -v docker >/dev/null 2>&1 || { echo "docker not found (or pass --no-docker)" >&2; exit 1; }
     docker info >/dev/null 2>&1 || { echo "cannot reach the Docker daemon (or pass --no-docker)" >&2; exit 1; }
-    if ! grep -q '"ghcr.io"' "${DOCKER_CONFIG:-$HOME/.docker}/config.json" 2>/dev/null; then
-        echo "not logged in to ghcr.io. Run: echo \$GHCR_TOKEN | docker login ghcr.io -u <github-user> --password-stdin" >&2
+    if ! docker info 2>/dev/null | grep -q '^ *Username:'; then
+        echo "not logged in to Docker Hub. Run: docker login" >&2
         echo "(or pass --no-docker)" >&2
         exit 1
     fi

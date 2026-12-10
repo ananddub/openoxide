@@ -96,7 +96,7 @@ Binary + systemd (Linux with systemd; downloads the latest GitHub Release, verif
 curl -sSL https://raw.githubusercontent.com/ananddub/openoxide/master/install.sh | bash -s -- --binary
 ```
 
-Docker (needs Docker with the Compose plugin; pulls `ghcr.io/ananddub/openoxide:latest` and runs `docker compose up -d --wait`):
+Docker (needs Docker with the Compose plugin; pulls `dubeyanand/openoxide:latest` and runs `docker compose up -d --wait`):
 
 ```sh
 curl -sSL https://raw.githubusercontent.com/ananddub/openoxide/master/install.sh | bash -s -- --docker
@@ -117,12 +117,12 @@ docker compose up -d           # or skip the script: panel on http://localhost:8
 Releases are built and published from your machine with one command:
 
 ```sh
-./scripts/release.sh v0.1.0              # GitHub Release (tarball + .sha256) and ghcr.io image
+./scripts/release.sh v0.1.0              # GitHub Release (tarball + .sha256) and Docker Hub image
 ./scripts/release.sh v0.1.0 --no-docker  # GitHub Release only
-./scripts/release.sh v0.1.0 --no-gh      # ghcr.io image only (tarball is still built in dist/)
+./scripts/release.sh v0.1.0 --no-gh      # Docker Hub image only (tarball is still built in dist/)
 ```
 
-It builds the frontend, the `openoxide-host` agent and the panel binary, writes `dist/openoxide-linux-<arch>.tar.gz` plus `.sha256`, uploads them with `gh release create` (or `gh release upload --clobber` when the tag exists), then builds and pushes `ghcr.io/ananddub/openoxide:<version>` and `:latest`. Prerequisites: `gh auth login`, and `docker login ghcr.io` with a token that has `write:packages`.
+It builds the frontend, the `openoxide-host` agent and the panel binary, writes `dist/openoxide-linux-<arch>.tar.gz` plus `.sha256`, uploads them with `gh release create` (or `gh release upload --clobber` when the tag exists), then builds and pushes `dubeyanand/openoxide:<version>` and `:latest`. Prerequisites: `gh auth login`, and `docker login` to Docker Hub.
 
 Key `.env` / Compose variables:
 
