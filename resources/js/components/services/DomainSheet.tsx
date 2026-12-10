@@ -40,7 +40,7 @@ function serverPublicIp(server: ServerItem | undefined): string | null {
     );
 }
 
-interface DomainValidation {
+export interface DomainValidation {
     valid: boolean;
     resolved_ips: string[];
     expected_ip: string | null;

@@ -6,6 +6,7 @@ import {
     Edit2,
     ExternalLink,
     Globe,
+    Loader2,
     MoreHorizontal,
     Plus,
     RefreshCw,
@@ -16,7 +17,9 @@ import {
 import { type ReactNode, useMemo, useState } from 'react';
 import { toast } from '../../lib/toast';
 import { SectionHeader, Toolbar, ToolbarSearch, ViewCard, ViewToggle } from '../ListKit';
-import { deleteDomain, DomainSheet } from './DomainSheet';
+import { deleteDomain, type DomainValidation, DomainSheet } from './DomainSheet';
+import { csrfToken } from '../../lib/csrfToken';
+import { cn } from '../../lib/utils';
 import { ListEmpty } from './SettingsSheet';
 import { Button } from '../ui/button';
 import {
@@ -75,6 +78,37 @@ function DomainChips({ domain }: { domain: ServiceDomainItem }) {
             </Chip>
             {domain.https && <Chip>{certLabel(domain.certificate_type)}</Chip>}
         </>
+    );
+}
+
+function validationLabel(v: DomainValidation): string {
+    if (v.valid) return 'Valid';
+    return v.resolved_ips.length === 0 ? 'Unresolved' : 'DNS mismatch';
+}
+
+function ValidationBadge({ validation }: { validation: DomainValidation }) {
+    const detail = validation.resolved_ips.length
+        ? `${validation.message} Resolved: ${validation.resolved_ips.join(', ')}${validation.expected_ip ? ` · Expected: ${validation.expected_ip}` : ''}`
+        : validation.message;
+    return (
+        <span
+            role="status"
+            title={detail}
+            className={cn(
+                'inline-flex max-w-full shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium',
+                validation.valid
+                    ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
+                    : 'bg-amber-500/10 text-amber-700 dark:text-amber-400',
+            )}
+        >
+            {validationLabel(validation)}
+            {!validation.valid && validation.resolved_ips.length > 0 && (
+                <span className="truncate font-mono">
+                    {validation.resolved_ips[0]}
+                    {validation.expected_ip ? ` ≠ ${validation.expected_ip}` : ''}
+                </span>
+            )}
+        </span>
     );
 }
 
@@ -184,6 +218,41 @@ export function DomainsTab({
     const [view, setView] = useState<'grid' | 'list'>('grid');
     const [sheetOpen, setSheetOpen] = useState(false);
     const [editing, setEditing] = useState<ServiceDomainItem | null>(null);
+    const [validating, setValidating] = useState<Record<number, boolean>>({});
+    const [validations, setValidations] = useState<Record<number, DomainValidation>>({});
+
+    const validateDomain = async (d: ServiceDomainItem) => {
+        setValidating((m) => ({ ...m, [d.id]: true }));
+        try {
+            const response = await fetch(`/services/${service.id}/domains/validate`, {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Accept: 'application/json',
+                    'X-Requested-With': 'XMLHttpRequest',
+                    'X-XSRF-TOKEN': csrfToken(),
+                },
+                body: JSON.stringify({ host: d.host, server_id: service.server_id }),
+            });
+            const result: DomainValidation = response.ok
+                ? ((await response.json()) as DomainValidation)
+                : {
+                      valid: false,
+                      resolved_ips: [],
+                      expected_ip: null,
+                      message: String(
+                          (await response.json().catch(() => null))?.errors?.host?.[0] ??
+                              'Could not validate the domain.',
+                      ),
+                  };
+            setValidations((m) => ({ ...m, [d.id]: result }));
+        } catch {
+            toast.error('Could not validate the domain');
+        } finally {
+            setValidating((m) => ({ ...m, [d.id]: false }));
+        }
+    };
 
     const q = query.trim().toLowerCase();
     const visible = useMemo(
@@ -313,7 +382,7 @@ export function DomainsTab({
                                     Port
                                 </Th>
                                 <Th>Routing</Th>
-                                <Th align="right" width={100}>
+                                <Th align="right" width={130}>
                                     Actions
                                 </Th>
                             </>
@@ -349,10 +418,27 @@ export function DomainsTab({
                                     {d.port || 80}
                                 </Td>
                                 <Td>
-                                    <DomainChips domain={d} />
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                        <DomainChips domain={d} />
+                                        {validations[d.id] && <ValidationBadge validation={validations[d.id]} />}
+                                    </div>
                                 </Td>
                                 <Td align="right">
                                     <RowActions>
+                                        <RowAction
+                                            label={validating[d.id] ? 'Validating…' : 'Validate'}
+                                            disabled={validating[d.id]}
+                                            onClick={(e) => {
+                                                e.stopPropagation();
+                                                void validateDomain(d);
+                                            }}
+                                        >
+                                            {validating[d.id] ? (
+                                                <Loader2 className="size-3.5 animate-spin" />
+                                            ) : (
+                                                <ShieldCheck className="size-3.5" />
+                                            )}
+                                        </RowAction>
                                         <RowAction
                                             label="Open URL"
                                             onClick={() =>
