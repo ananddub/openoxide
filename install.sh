@@ -41,8 +41,16 @@ fi
 mode="${mode:-docker}"
 case "$mode" in docker|binary) ;; *) die "unknown mode '$mode' (docker or binary)";; esac
 
-# Public/LAN address the panel is reached on; APP_URL must match it or the panel answers 400 to other Host headers.
+# Address the panel is reached on; APP_URL must match it or the panel answers 400 to other Host headers.
+# Prefer the public IP (cloud VMs behind 1:1 NAT only expose a private IP locally), then LAN IP, then localhost.
+is_ip() { printf '%s' "$1" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$'; }
 host="${OPENOXIDE_HOST:-}"
+if [ -z "$host" ] && command -v curl >/dev/null 2>&1; then
+    for svc in https://api.ipify.org https://checkip.amazonaws.com https://ifconfig.me; do
+        cand="$(curl -fsS --max-time 3 "$svc" 2>/dev/null | tr -d '[:space:]' || true)"
+        if is_ip "$cand"; then host="$cand"; break; fi
+    done
+fi
 [ -n "$host" ] || host="$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n1 || true)"
 [ -n "$host" ] || host="$(hostname -I 2>/dev/null | awk '{print $1}' || true)"
 host="${host:-localhost}"
