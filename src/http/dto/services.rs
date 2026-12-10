@@ -199,6 +199,12 @@ pub struct InstallTemplate {
     pub compose_yaml: Option<String>,
     pub template_toml: Option<String>,
     pub template_logo: Option<String>,
+    /// Values for the template's `[variables]`; a blank one keeps the generated value.
+    #[serde(default)]
+    pub variables: std::collections::HashMap<String, String>,
+    /// Queue the first deployment right after the service is created.
+    #[serde(default)]
+    pub deploy: bool,
 }
 
 /// The proxy leaves any other host out of its rules without saying so.
@@ -236,6 +242,7 @@ pub struct SaveServiceDomain {
     pub certificate_type: String,
     #[serde(default)]
     pub strip_path: bool,
+    pub internal_path: Option<String>,
     pub service_name: Option<String>,
 }
 

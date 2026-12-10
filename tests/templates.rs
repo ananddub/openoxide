@@ -1,8 +1,9 @@
-use app::models::{Project, Server, Service, ServiceDomain, ServiceKind, SshKey, User};
-use app::services::templates::resolve_template_toml;
+use app::models::{Project, Server, Service, ServiceDomain, ServiceKind, ServiceMount, SshKey, User};
+use app::services::templates::{ResolveOptions, resolve_template_toml, resolve_template_toml_with};
 use laravel::http::client;
 use laravel::model::create;
 use laravel::testing::prelude::*;
+use std::collections::HashMap;
 
 #[laravel::test]
 async fn user_can_list_templates_and_fetch_files(app: Application) -> laravel::Result<()> {
@@ -270,6 +271,160 @@ async fn the_catalog_is_cached_until_refreshed(app: Application) -> laravel::Res
 
     app.get("/templates?refresh=true").acting_as(&user).await.assert_ok();
     http.assert_sent_count(2);
+
+    Ok(())
+}
+
+#[test]
+fn template_toml_resolves_project_and_environment_helpers_and_overrides() {
+    let toml = r#"
+[variables]
+site = "${project_name}-${environment}.example.com"
+admin = "root"
+
+[config]
+env = ["SITE=${site}", "ADMIN=${admin}", "STACK=${project_name}/${environment}"]
+"#;
+    let options = ResolveOptions {
+        project_name: Some("shop"),
+        environment: Some("staging"),
+        overrides: HashMap::from([
+            ("admin".to_string(), "boss".to_string()),
+            ("site".to_string(), " ".to_string()),
+        ]),
+        ..Default::default()
+    };
+    let resolved = resolve_template_toml_with(toml, &options).expect("should resolve");
+
+    assert!(resolved.env.contains("SITE=shop-staging.example.com"));
+    assert!(resolved.env.contains("ADMIN=boss"));
+    assert!(resolved.env.contains("STACK=shop/staging"));
+}
+
+#[test]
+fn template_toml_domains_honour_https_certificate_internal_and_strip_path() {
+    let toml = r#"
+[[config.domains]]
+serviceName = "web"
+port = 80
+host = "a.example.com"
+
+[[config.domains]]
+serviceName = "api"
+port = 8080
+host = "b.example.com"
+path = "/api"
+internalPath = "/v1"
+stripPath = true
+https = true
+
+[[config.domains]]
+serviceName = "admin"
+port = 9000
+host = "c.example.com"
+https = true
+certificateType = "custom"
+"#;
+    let resolved = resolve_template_toml(toml, None).expect("should resolve");
+    let [plain, api, admin] = resolved.domains.as_slice() else {
+        panic!("expected three domains");
+    };
+
+    assert!(!plain.https && !plain.strip_path);
+    assert_eq!(plain.certificate_type, "none");
+    assert_eq!(plain.internal_path, None);
+    assert!(api.https && api.strip_path);
+    assert_eq!(api.certificate_type, "letsencrypt");
+    assert_eq!(api.path.as_deref(), Some("/api"));
+    assert_eq!(api.internal_path.as_deref(), Some("/v1"));
+    assert_eq!(admin.certificate_type, "custom");
+}
+
+#[laravel::test]
+async fn installing_a_template_creates_mounts_domain_settings_and_applies_variables(
+    app: Application,
+) -> laravel::Result<()> {
+    let user = create!(User {
+        name: "Mount User",
+        email: "templates-mounts@example.com",
+        password: "password123",
+    })
+    .await?;
+    let project = create!(Project {
+        user_id: user.id,
+        name: "mount-project",
+        slug: "mount-project",
+        description: None::<String>,
+    })
+    .await?;
+
+    let toml = r#"
+[variables]
+db_name = "default_db"
+
+[[config.domains]]
+serviceName = "web"
+port = 8080
+host = "app.example.com"
+path = "/app"
+internalPath = "/inner"
+stripPath = true
+https = true
+
+[[config.mounts]]
+filePath = "./nginx.conf"
+content = "server_name ${project_name}; db ${db_name};"
+
+[config]
+env = ["DB=${db_name}"]
+"#;
+
+    app.post(format!("/projects/{}/services/template", project.id))
+        .acting_as(&user)
+        .json(serde_json::json!({
+            "template_id": "mounty",
+            "name": "mounty",
+            "compose_yaml": "services:\n  web:\n    image: nginx\n",
+            "template_toml": toml,
+            "variables": { "db_name": "custom_db" },
+            "deploy": false
+        }))
+        .await
+        .assert_redirect_to(format!("/projects/{}", project.id));
+
+    let service = Service::query()
+        .filter(Service::project_id.eq(project.id))
+        .first()
+        .await?
+        .expect("service should exist");
+
+    let mounts = ServiceMount::query()
+        .filter(ServiceMount::service_id.eq(service.id))
+        .get()
+        .await?;
+    assert_eq!(mounts.len(), 1);
+    assert_eq!(mounts[0].mount_type, "file");
+    assert_eq!(mounts[0].source, "nginx.conf");
+    assert_eq!(
+        mounts[0].content.as_deref(),
+        Some("server_name mount-project; db custom_db;")
+    );
+
+    let domains = ServiceDomain::query()
+        .filter(ServiceDomain::service_id.eq(service.id))
+        .get()
+        .await?;
+    assert_eq!(domains.len(), 1);
+    assert!(domains[0].https && domains[0].strip_path);
+    assert_eq!(domains[0].path, "/app");
+    assert_eq!(domains[0].internal_path.as_deref(), Some("/inner"));
+    assert_eq!(domains[0].certificate_type, "letsencrypt");
+    let env = service
+        .env_vars_encrypted
+        .as_ref()
+        .map(|e| e.to_string())
+        .unwrap_or_default();
+    assert!(env.contains("DB=custom_db"));
 
     Ok(())
 }

@@ -49,6 +49,31 @@ const INPUT_CLS =
 const PAGE_CLS =
     'absolute inset-0 transition-[opacity,translate,visibility] duration-200 ease-out motion-reduce:transition-none';
 
+interface TemplateVariable {
+    name: string;
+    initial: string;
+}
+
+// Reads the single-line entries of [variables]; multi-line or computed ones stay with the template.
+function parseTemplateVariables(toml: string): TemplateVariable[] {
+    const variables: TemplateVariable[] = [];
+    let inVariables = false;
+    for (const line of toml.split('\n')) {
+        const trimmed = line.trim();
+        if (trimmed.startsWith('[')) {
+            inVariables = trimmed === '[variables]';
+            continue;
+        }
+        const match = inVariables ? /^([A-Za-z_][\w-]*)\s*=\s*"([^"]*)"\s*$/.exec(trimmed) : null;
+        if (match && !match[2].startsWith('${jwt')) variables.push({ name: match[1], initial: match[2] });
+    }
+    return variables;
+}
+
+function isGenerated(value: string) {
+    return /^\$\{[^}]*\}$/.test(value);
+}
+
 function TemplateLogo({ template, className }: { template: TemplateMeta; className?: string }) {
     const [failedSrc, setFailedSrc] = useState<string>();
     const src = `/templates/${encodeURIComponent(template.id)}/logos/${encodeURIComponent(template.logo)}`;
@@ -117,6 +142,8 @@ export function TemplateGallerySheet({
     const [serverId, setServerId] = useState(() => defaultServerId(servers));
     const [name, setName] = useState<string>('');
     const [description, setDescription] = useState<string>('');
+    const [variableValues, setVariableValues] = useState<Record<string, string>>({});
+    const [deployAfter, setDeployAfter] = useState(false);
     const [submitting, setSubmitting] = useState(false);
     const [submitError, setSubmitError] = useState<string | null>(null);
 
@@ -157,6 +184,8 @@ export function TemplateGallerySheet({
 
         const request = ++fileRequest.current;
         setSelected(template);
+        setVariableValues({});
+        setDeployAfter(false);
         setActiveFileTab('compose');
         setComposeYaml('');
         setTemplateToml('');
@@ -210,6 +239,8 @@ export function TemplateGallerySheet({
         );
     }, [templates, search]);
 
+    const variables = useMemo(() => parseTemplateVariables(templateToml), [templateToml]);
+
     const handleInstall = () => {
         if (!selected || !name.trim()) return;
         setSubmitting(true);
@@ -225,6 +256,12 @@ export function TemplateGallerySheet({
                 description: description.trim() || null,
                 compose_yaml: composeYaml || null,
                 template_toml: templateToml || null,
+                variables: Object.fromEntries(
+                    Object.entries(variableValues).filter(
+                        ([key, value]) => value.trim() && variables.some((v) => v.name === key),
+                    ),
+                ),
+                deploy: deployAfter,
             },
             {
                 preserveScroll: true,
@@ -588,6 +625,51 @@ export function TemplateGallerySheet({
                                                         className={INPUT_CLS}
                                                     />
                                                 </WizardField>
+
+                                                {variables.length > 0 && (
+                                                    <Disclosure
+                                                        title="Variables"
+                                                        hint="Leave blank to keep the template's value"
+                                                    >
+                                                        <div className="flex flex-col gap-3">
+                                                            {variables.map((variable) => (
+                                                                <WizardField
+                                                                    key={variable.name}
+                                                                    label={variable.name}
+                                                                    htmlFor={`tpl-var-${variable.name}`}
+                                                                    optional
+                                                                >
+                                                                    <input
+                                                                        id={`tpl-var-${variable.name}`}
+                                                                        value={variableValues[variable.name] ?? ''}
+                                                                        onChange={(e) =>
+                                                                            setVariableValues((prev) => ({
+                                                                                ...prev,
+                                                                                [variable.name]: e.target.value,
+                                                                            }))
+                                                                        }
+                                                                        placeholder={
+                                                                            isGenerated(variable.initial)
+                                                                                ? 'Generated on install'
+                                                                                : variable.initial
+                                                                        }
+                                                                        className={cn(INPUT_CLS, 'font-mono text-xs')}
+                                                                    />
+                                                                </WizardField>
+                                                            ))}
+                                                        </div>
+                                                    </Disclosure>
+                                                )}
+
+                                                <label className="flex cursor-pointer items-center gap-2.5 text-[13px] text-foreground">
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={deployAfter}
+                                                        onChange={(e) => setDeployAfter(e.target.checked)}
+                                                        className="size-4 accent-primary"
+                                                    />
+                                                    Deploy after install
+                                                </label>
                                             </div>
                                         )}
                                     </StepTimeline>

@@ -32,7 +32,7 @@ use crate::services::deploy::{
 };
 use crate::services::public_ip;
 use crate::services::server_executor::ServerExecutor;
-use crate::services::templates::{self, TemplateDefaults};
+use crate::services::templates::{self, ResolveOptions, TemplateDefaults};
 use crate::services::terminal;
 
 const CONTAINER_TIMEOUT: Duration = Duration::from_secs(60);
@@ -425,12 +425,23 @@ pub async fn install_template(
         invalid!(compose_yaml => error);
     }
 
+    let environment_name = match form.environment_id {
+        Some(id) => Environment::query().find(id).await?.map(|environment| environment.name),
+        None => None,
+    };
+    let options = ResolveOptions {
+        server_ip: server_ip.as_deref(),
+        project_name: Some(project.name.as_str()),
+        environment: environment_name.as_deref(),
+        overrides: form.variables,
+    };
     let TemplateDefaults {
         env_vars,
         domain,
         port,
         domains,
-    } = templates::defaults(&template_toml, server_ip.as_deref());
+        mounts,
+    } = templates::defaults(&template_toml, &options);
 
     let service = create!(Service {
         project_id: project.id,
@@ -458,10 +469,24 @@ pub async fn install_template(
             host: template_domain.host.as_str(),
             path: template_domain.path.as_deref().unwrap_or("/"),
             port: i32::try_from(template_domain.port).unwrap_or(port).clamp(1, 65535),
-            https: true,
-            certificate_type: "letsencrypt",
-            strip_path: false,
+            https: template_domain.https,
+            certificate_type: template_domain.certificate_type.as_str(),
+            strip_path: template_domain.strip_path,
+            internal_path: template_domain.internal_path.as_deref(),
             service_name: Some(template_domain.service_name.as_str()),
+        })
+        .await?;
+    }
+
+    for mount in &mounts {
+        let name = mount.file_path.trim_start_matches("./");
+        create!(ServiceMount {
+            service_id: service.id,
+            mount_type: "file",
+            source: name,
+            target: name,
+            content: Some(mount.content.as_str()),
+            read_only: true,
         })
         .await?;
     }
@@ -475,6 +500,15 @@ pub async fn install_template(
         None,
     )
     .await;
+
+    if form.deploy {
+        let service = Service::query().with(Service::project).find_or_fail(service.id).await?;
+        let deployment = actions::deployments::start(&user, &service, None).await?;
+        return Ok(redirect!(projects::show, &project).with(
+            "status",
+            format!("Service created from template. Deployment #{} queued.", deployment.id),
+        ));
+    }
 
     Ok(redirect!(projects::show, &project).with("status", "Service created from template."))
 }

@@ -97,6 +97,14 @@ pub fn render(service_id: u64, routes: &[(&ServiceDomain, String)], access: &Acc
             middlewares.insert(strip.clone(), json!({ "stripPrefix": { "prefixes": [path] } }));
             chain.push(strip);
         }
+        if let Some(internal) = domain.internal_path.as_deref().map(str::trim)
+            && internal != "/"
+            && valid_path(internal)
+        {
+            let prefix = format!("{name}-prefix");
+            middlewares.insert(prefix.clone(), json!({ "addPrefix": { "prefix": internal } }));
+            chain.push(prefix);
+        }
         if !chain.is_empty() {
             router["middlewares"] = json!(chain);
         }

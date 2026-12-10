@@ -136,6 +136,24 @@ async fn domains_render_as_https_routers_for_their_container(_app: Application) 
 }
 
 #[laravel::test]
+async fn an_internal_path_is_added_before_the_request_reaches_the_container(_app: Application) -> laravel::Result<()> {
+    let (_, service) = live_service(ServiceKind::App).await?;
+    let mut domain = domain(&service, None).await?;
+    domain.internal_path = Some("/inner".to_string());
+
+    let config = routing::render(
+        service.id,
+        &[(&domain, "openoxide-svc-1".to_string())],
+        &Default::default(),
+    )
+    .unwrap();
+
+    assert!(config.contains("addPrefix"), "{config}");
+    assert!(config.contains("prefix: /inner"), "{config}");
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_host_that_would_break_out_of_the_rule_is_dropped(_app: Application) -> laravel::Result<()> {
     let (_, service) = live_service(ServiceKind::App).await?;
     let mut domain = domain(&service, None).await?;

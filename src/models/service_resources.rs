@@ -19,6 +19,7 @@ pub struct ServiceDomain {
     pub certificate_type: String,
     #[default]
     pub strip_path: bool,
+    pub internal_path: Option<String>,
     pub service_name: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,

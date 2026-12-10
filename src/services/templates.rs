@@ -49,6 +49,10 @@ pub struct ResolvedDomain {
     pub port: i64,
     pub host: String,
     pub path: Option<String>,
+    pub internal_path: Option<String>,
+    pub https: bool,
+    pub certificate_type: String,
+    pub strip_path: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -113,6 +117,24 @@ struct DomainEntry {
     host: Option<String>,
     #[serde(default)]
     path: Option<String>,
+    #[serde(rename = "internalPath", alias = "internal_path", default)]
+    internal_path: Option<String>,
+    #[serde(default)]
+    https: Option<bool>,
+    #[serde(rename = "certificateType", alias = "certificate_type", default)]
+    certificate_type: Option<String>,
+    #[serde(rename = "stripPath", alias = "strip_path", default)]
+    strip_path: bool,
+}
+
+/// What a template can reference besides its own `[variables]`.
+#[derive(Debug, Default)]
+pub struct ResolveOptions<'a> {
+    pub server_ip: Option<&'a str>,
+    pub project_name: Option<&'a str>,
+    pub environment: Option<&'a str>,
+    /// Values the user typed for `[variables]`; they win over the template's own.
+    pub overrides: HashMap<String, String>,
 }
 
 pub async fn list_templates() -> Result<Vec<TemplateMeta>, String> {
@@ -204,7 +226,7 @@ pub async fn fetch_template_files(template_id: &str) -> Result<TemplateFiles, St
 }
 
 pub fn expand_env_template(env_block: &str) -> String {
-    let mut ctx = Ctx::new(None);
+    let mut ctx = Ctx::new(&ResolveOptions::default());
     let vars = HashMap::new();
     env_block
         .lines()
@@ -214,13 +236,26 @@ pub fn expand_env_template(env_block: &str) -> String {
 }
 
 pub fn resolve_template_toml(template_toml: &str, server_ip: Option<&str>) -> Option<ResolvedTemplate> {
+    let options = ResolveOptions {
+        server_ip,
+        ..Default::default()
+    };
+    resolve_template_toml_with(template_toml, &options)
+}
+
+pub fn resolve_template_toml_with(template_toml: &str, options: &ResolveOptions<'_>) -> Option<ResolvedTemplate> {
     let parsed: TemplateToml = toml::from_str(template_toml).ok()?;
-    let mut ctx = Ctx::new(server_ip.map(str::to_owned));
+    let mut ctx = Ctx::new(options);
 
     let mut vars: HashMap<String, String> = HashMap::new();
     for (name, value) in &parsed.variables {
         if let Some(text) = value.as_str() {
             vars.insert(name.clone(), ctx.substitute(text, &HashMap::new()));
+        }
+    }
+    for (name, value) in &options.overrides {
+        if vars.contains_key(name) && !value.trim().is_empty() {
+            vars.insert(name.clone(), value.clone());
         }
     }
     let names: Vec<String> = vars.keys().cloned().collect();
@@ -261,11 +296,21 @@ pub fn resolve_template_toml(template_toml: &str, server_ip: Option<&str>) -> Op
                 Some(host) => ctx.substitute(&host, &vars),
                 None => ctx.random_domain(),
             };
+            let https = domain.https.unwrap_or(false);
+            let certificate_type = match (domain.certificate_type, https) {
+                (Some(kind), _) if !kind.trim().is_empty() => kind.trim().to_ascii_lowercase(),
+                (_, true) => "letsencrypt".to_string(),
+                _ => "none".to_string(),
+            };
             ResolvedDomain {
                 service_name: domain.service_name,
                 port: domain.port,
                 host,
                 path: domain.path,
+                internal_path: domain.internal_path.filter(|path| !path.trim().is_empty()),
+                https,
+                certificate_type,
+                strip_path: domain.strip_path,
             }
         })
         .collect();
@@ -304,11 +349,17 @@ fn value_to_string(value: &toml::Value) -> String {
 
 struct Ctx {
     server_ip: Option<String>,
+    project_name: String,
+    environment: String,
 }
 
 impl Ctx {
-    fn new(server_ip: Option<String>) -> Self {
-        Self { server_ip }
+    fn new(options: &ResolveOptions<'_>) -> Self {
+        Self {
+            server_ip: options.server_ip.map(str::to_owned),
+            project_name: options.project_name.unwrap_or_default().to_owned(),
+            environment: options.environment.unwrap_or_default().to_owned(),
+        }
     }
 
     fn substitute(&mut self, input: &str, vars: &HashMap<String, String>) -> String {
@@ -352,6 +403,8 @@ impl Ctx {
             "hex" | "hash" => random_hex(len.unwrap_or(8)),
             "uuid" => uuid::Uuid::new_v4().to_string(),
             "domain" => self.random_domain(),
+            "project_name" => self.project_name.clone(),
+            "environment" => self.environment.clone(),
             "email" => format!("{}@example.com", random_username()),
             "username" => random_username(),
             "jwt" => sign_jwt(arg, vars),
@@ -503,20 +556,22 @@ pub struct TemplateDefaults {
     pub domain: Option<String>,
     pub port: i32,
     pub domains: Vec<ResolvedDomain>,
+    pub mounts: Vec<ResolvedMount>,
 }
 
-pub fn defaults(template_toml: &str, server_ip: Option<&str>) -> TemplateDefaults {
+pub fn defaults(template_toml: &str, options: &ResolveOptions<'_>) -> TemplateDefaults {
     let mut defaults = TemplateDefaults {
         env_vars: None,
         domain: None,
         port: 3000,
         domains: Vec::new(),
+        mounts: Vec::new(),
     };
     if template_toml.trim().is_empty() {
         return defaults;
     }
 
-    let Some(resolved) = resolve_template_toml(template_toml, server_ip) else {
+    let Some(resolved) = resolve_template_toml_with(template_toml, options) else {
         let expanded = expand_env_template(template_toml);
         defaults.env_vars = (!expanded.trim().is_empty()).then_some(expanded);
         return defaults;
@@ -529,6 +584,7 @@ pub fn defaults(template_toml: &str, server_ip: Option<&str>) -> TemplateDefault
         .filter(|d| !d.host.is_empty())
         .cloned()
         .collect();
+    defaults.mounts = resolved.mounts;
     if let Some(first) = resolved.domains.first() {
         defaults.domain = (!first.host.is_empty()).then(|| first.host.clone());
         if first.port > 0 && first.port <= i32::MAX as i64 {
