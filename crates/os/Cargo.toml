@@ -2,7 +2,7 @@
 name = "oxos"
 version = "0.1.0"
 edition = "2024"
-license = "MIT"
+license = "PolyForm-Noncommercial-1.0.0"
 description = "System operations toolkit: local and remote command execution, Docker/Git/rsync/rclone drivers, archives, SSH and network configuration"
 keywords = ["ops", "ssh", "docker", "exec"]
 
