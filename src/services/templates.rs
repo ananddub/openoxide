@@ -502,6 +502,7 @@ pub struct TemplateDefaults {
     pub env_vars: Option<String>,
     pub domain: Option<String>,
     pub port: i32,
+    pub domains: Vec<ResolvedDomain>,
 }
 
 pub fn defaults(template_toml: &str, server_ip: Option<&str>) -> TemplateDefaults {
@@ -509,6 +510,7 @@ pub fn defaults(template_toml: &str, server_ip: Option<&str>) -> TemplateDefault
         env_vars: None,
         domain: None,
         port: 3000,
+        domains: Vec::new(),
     };
     if template_toml.trim().is_empty() {
         return defaults;
@@ -521,6 +523,12 @@ pub fn defaults(template_toml: &str, server_ip: Option<&str>) -> TemplateDefault
     };
 
     defaults.env_vars = (!resolved.env.is_empty()).then_some(resolved.env);
+    defaults.domains = resolved
+        .domains
+        .iter()
+        .filter(|d| !d.host.is_empty())
+        .cloned()
+        .collect();
     if let Some(first) = resolved.domains.first() {
         defaults.domain = (!first.host.is_empty()).then(|| first.host.clone());
         if first.port > 0 && first.port <= i32::MAX as i64 {

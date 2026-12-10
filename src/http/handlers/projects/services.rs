@@ -425,9 +425,14 @@ pub async fn install_template(
         invalid!(compose_yaml => error);
     }
 
-    let TemplateDefaults { env_vars, domain, port } = templates::defaults(&template_toml, server_ip.as_deref());
+    let TemplateDefaults {
+        env_vars,
+        domain,
+        port,
+        domains,
+    } = templates::defaults(&template_toml, server_ip.as_deref());
 
-    create!(Service {
+    let service = create!(Service {
         project_id: project.id,
         environment_id: form.environment_id,
         server_id: server_id,
@@ -446,6 +451,20 @@ pub async fn install_template(
         status: ServiceStatus::Idle,
     })
     .await?;
+
+    for template_domain in &domains {
+        create!(ServiceDomain {
+            service_id: service.id,
+            host: template_domain.host.as_str(),
+            path: template_domain.path.as_deref().unwrap_or("/"),
+            port: i32::try_from(template_domain.port).unwrap_or(port).clamp(1, 65535),
+            https: true,
+            certificate_type: "letsencrypt",
+            strip_path: false,
+            service_name: Some(template_domain.service_name.as_str()),
+        })
+        .await?;
+    }
 
     AuditRecorded::emit(
         &user,

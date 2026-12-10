@@ -1,4 +1,4 @@
-use app::models::{Project, Server, Service, ServiceKind, SshKey, User};
+use app::models::{Project, Server, Service, ServiceDomain, ServiceKind, SshKey, User};
 use app::services::templates::resolve_template_toml;
 use laravel::http::client;
 use laravel::model::create;
@@ -191,6 +191,17 @@ PUBLIC_HOST = "${app_domain}"
             .as_deref()
             .is_some_and(|y| y.contains("louislam/uptime-kuma:1"))
     );
+    let routes = ServiceDomain::query()
+        .filter(ServiceDomain::service_id.eq(service.id))
+        .get()
+        .await?;
+    assert_eq!(routes.len(), 1);
+    assert_eq!(Some(routes[0].host.as_str()), service.domain.as_deref());
+    assert!(routes[0].host.ends_with("8-8-4-4.sslip.io"));
+    assert_eq!(routes[0].port, 3001);
+    assert_eq!(routes[0].service_name.as_deref(), Some("uptime-kuma"));
+    assert!(!routes[0].host.contains("127.0.0.1") && !routes[0].host.contains("docker.internal"));
+
     let env_text = service
         .env_vars_encrypted
         .as_ref()
