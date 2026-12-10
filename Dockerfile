@@ -23,15 +23,15 @@ COPY --from=web /app/public ./public
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/app/target \
-    cargo build --release --locked \
-    && cp target/release/openoxide-laravel /openoxide-laravel \
+    CC_x86_64_unknown_linux_musl=musl-gcc cargo build --release --locked --target x86_64-unknown-linux-musl \
+    && cp target/x86_64-unknown-linux-musl/release/openoxide-laravel /openoxide-laravel \
     && scripts/build-host.sh x86_64 \
     && cp -r storage/app/agent /agent-staged
 
-FROM debian:trixie-slim
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl git openssh-client sqlite3 docker-cli \
-    && rm -rf /var/lib/apt/lists/*
+# The panel is a static musl binary, but the local-host executor shells out to sh, git, ssh, ssh-agent/ssh-add, tar and docker,
+# so the runtime is Alpine rather than `scratch`.
+FROM alpine:3.22
+RUN apk add --no-cache ca-certificates tzdata git openssh-client-default tar docker-cli
 WORKDIR /app
 COPY --from=build /openoxide-laravel /usr/local/bin/openoxide-laravel
 COPY --from=build /agent-staged /opt/openoxide/agent
@@ -55,5 +55,5 @@ VOLUME ["/app/storage"]
 # 8000 panel (also proxies Reverb and terminal websockets from the loopback-only 8080/8001), 7443 host tunnel.
 EXPOSE 8000 7443
 HEALTHCHECK --interval=15s --timeout=5s --start-period=60s --retries=5 \
-    CMD curl -fsS http://127.0.0.1:8000/up || exit 1
+    CMD wget -q -O /dev/null http://127.0.0.1:8000/up || exit 1
 ENTRYPOINT ["openoxide-entrypoint"]
