@@ -86,29 +86,50 @@ flowchart LR
 | **API** | `/api/v1` with bearer API tokens (deployments, deploy, cancel, schedules, run). |
 | **Audit log** | Recorded actions with configurable retention. |
 
-## Quick Start (One-Command Docker Install)
+## Quick Start
 
-You only need Docker with the Compose plugin.
+### One-line install
+
+Binary + systemd (Linux with systemd; downloads the latest GitHub Release, verifies its sha256, installs to `/opt/openoxide`, creates `.env` with a random `APP_KEY`, migrates, and starts the `openoxide` service):
+
+```sh
+curl -sSL https://raw.githubusercontent.com/ananddub/openoxide/master/install.sh | bash -s -- --binary
+```
+
+Docker (needs Docker with the Compose plugin; pulls `ghcr.io/ananddub/openoxide:latest` and runs `docker compose up -d --wait`):
+
+```sh
+curl -sSL https://raw.githubusercontent.com/ananddub/openoxide/master/install.sh | bash -s -- --docker
+```
+
+Without a flag, the installer picks binary on systemd hosts and Docker otherwise (`OPENOXIDE_INSTALL_MODE=docker|binary` also works). Use `PORT=9000` for another port and `OPENOXIDE_VERSION=v0.1.0` to pin a release. Re-running upgrades in place and keeps your `.env` and data. Open the printed URL (default `http://<your-ip>:8000`) and register the first account.
+
+### From a checkout
 
 ```sh
 git clone https://github.com/ananddub/openoxide.git && cd openoxide
-./install.sh
+./install.sh                   # Docker; pulls the image, or builds from source if none is published
+docker compose up -d --build   # or skip the script: panel on http://localhost:8000
 ```
 
-`install.sh` writes a `.env` with fresh random Reverb secrets, runs `docker compose -f compose.yml up -d --build --wait`, and prints the URL (default `http://<your-ip>:8000`). Open it and register the first account. Use `PORT=9000 ./install.sh` for another port.
+### Publishing a release (no CI/CD)
 
-Or skip the script:
+Releases are built and published from your machine with one command:
 
 ```sh
-docker compose up -d --build   # panel on http://localhost:8000
+./scripts/release.sh v0.1.0              # GitHub Release (tarball + .sha256) and ghcr.io image
+./scripts/release.sh v0.1.0 --no-docker  # GitHub Release only
+./scripts/release.sh v0.1.0 --no-gh      # ghcr.io image only (tarball is still built in dist/)
 ```
+
+It builds the frontend, the `openoxide-host` agent and the panel binary, writes `dist/openoxide-linux-<arch>.tar.gz` plus `.sha256`, uploads them with `gh release create` (or `gh release upload --clobber` when the tag exists), then builds and pushes `ghcr.io/ananddub/openoxide:<version>` and `:latest`. Prerequisites: `gh auth login`, and `docker login ghcr.io` with a token that has `write:packages`.
 
 Key `.env` / Compose variables:
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `PORT` | `8000` | Panel HTTP port |
-| `APP_URL` | `http://<host>:<PORT>` | Public URL. In production the panel only answers on this host; others get `400`. Edit it and re-run `./install.sh` to change. |
+| `APP_URL` | `http://<host>:<PORT>` | Public URL. In production the panel only answers on this host; others get `400`. Edit it and re-run the installer to change. |
 | `REVERB_PORT` | `8080` | Realtime (WebSocket) port |
 | `TERMINAL_PORT` | `8001` | Browser terminal port |
 | `TUNNEL_PORT` | `7443` | Where NAT'd hosts dial in |
@@ -117,7 +138,7 @@ Key `.env` / Compose variables:
 
 - The container applies migrations on every start. The database is SQLite (the only driver compiled into this build).
 - Data (database, `storage/`, and the `agent-ca/` certificate authority) lives in the `openoxide_storage` volume. `docker compose down` keeps it; `docker compose down -v` deletes it.
-- Logs: `docker compose logs -f`. Stop: `docker compose stop`. Update: `git pull && ./install.sh`.
+- Logs: `docker compose logs -f`. Stop: `docker compose stop`. Update: re-run the installer (or `docker compose pull && docker compose up -d`).
 
 ## Development & Building `openoxide-host`
 

@@ -56,3 +56,6 @@ id_rsa*
 /.direnv/
 /.idea/
 .vagrant/
+
+# Release artifacts (scripts/release.sh)
+/dist
