@@ -1,3 +1,3 @@
 mod handle_inertia_requests;
 
-pub use handle_inertia_requests::HandleInertiaRequests;
+pub use handle_inertia_requests::{EncryptHistoryOnHttps, HandleInertiaRequests};

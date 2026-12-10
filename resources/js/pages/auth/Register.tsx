@@ -30,6 +30,7 @@ export default function Register() {
                             <input
                                 id="name"
                                 type="text"
+                                autoComplete="name"
                                 value={data.name}
                                 onChange={(e) => setData('name', e.target.value)}
                                 placeholder="Alex Rivera"
@@ -50,6 +51,7 @@ export default function Register() {
                             <input
                                 id="email"
                                 type="email"
+                                autoComplete="email"
                                 value={data.email}
                                 onChange={(e) => setData('email', e.target.value)}
                                 placeholder="you@example.com"
@@ -69,6 +71,7 @@ export default function Register() {
                             <input
                                 id="password"
                                 type="password"
+                                autoComplete="new-password"
                                 value={data.password}
                                 onChange={(e) => setData('password', e.target.value)}
                                 placeholder="••••••••"
@@ -91,6 +94,7 @@ export default function Register() {
                             <input
                                 id="password_confirmation"
                                 type="password"
+                                autoComplete="new-password"
                                 value={data.password_confirmation}
                                 onChange={(e) => setData('password_confirmation', e.target.value)}
                                 placeholder="••••••••"

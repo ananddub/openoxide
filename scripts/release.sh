@@ -9,6 +9,8 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
+# Cap parallelism so a release build does not freeze the desktop (override: OPENOXIDE_BUILD_JOBS=8).
+export CARGO_BUILD_JOBS="${OPENOXIDE_BUILD_JOBS:-4}"
 repo="ananddub/openoxide"
 image="dubeyanand/openoxide"
 
@@ -48,14 +50,14 @@ if [ "$docker_push" -eq 1 ]; then
 fi
 
 echo "==> frontend"
-npm ci
-npm run build
+nice -n 10 npm ci
+nice -n 10 npm run build
 
 echo "==> openoxide-host agent + wasm monitor"
 scripts/build-host.sh "$arch"
 
 echo "==> panel binary"
-cargo build --release --locked
+nice -n 10 cargo build --release --locked
 bin="target/release/openoxide-laravel"
 [ -x "$bin" ] || { echo "missing $bin" >&2; exit 1; }
 
@@ -90,7 +92,7 @@ fi
 
 if [ "$docker_push" -eq 1 ]; then
     echo "==> docker ${image}:${version}"
-    docker build -t "${image}:${version}" -t "${image}:latest" .
+    nice -n 10 docker build --build-arg "CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS}" -t "${image}:${version}" -t "${image}:latest" .
     docker push "${image}:${version}"
     docker push "${image}:latest"
 fi

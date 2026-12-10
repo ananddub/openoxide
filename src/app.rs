@@ -3,7 +3,7 @@ use laravel::prelude::*;
 use laravel::{Application, inertia, model};
 
 use crate::http::dto::errors::ApiError;
-use crate::http::middleware::HandleInertiaRequests;
+use crate::http::middleware::{EncryptHistoryOnHttps, HandleInertiaRequests};
 use crate::models::User;
 use crate::routes;
 use crate::services::agent::{self, AgentRegistry};
@@ -47,6 +47,7 @@ pub fn configure() -> ApplicationBuilder {
             middleware.trust_hosts(["*"]);
             middleware.web(|web| {
                 web.append(inertia::middleware(HandleInertiaRequests));
+                web.append(EncryptHistoryOnHttps);
             });
         })
 }

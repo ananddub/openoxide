@@ -28,8 +28,18 @@ impl inertia::Middleware for HandleInertiaRequests {
     fn error_page(&self) -> Option<&str> {
         Some("Error")
     }
+}
 
-    fn configure(&self, config: inertia::Config) -> inertia::Config {
-        config.encrypt_history(true)
+/// History encryption needs `crypto.subtle`, which browsers only expose on HTTPS or localhost,
+/// so over plain HTTP (an IP, a LAN host) Inertia would throw "Unable to encrypt history".
+/// The scheme honours X-Forwarded-Proto only from trusted proxies. Must run after `HandleInertiaRequests`.
+pub struct EncryptHistoryOnHttps;
+
+impl laravel::http::Middleware for EncryptHistoryOnHttps {
+    async fn handle(&self, request: Request, next: laravel::http::Next) -> laravel::Result<laravel::http::Response> {
+        if request.full_url().starts_with("https://") {
+            inertia::encrypt_history(true)?;
+        }
+        Ok(next.run(request).await)
     }
 }

@@ -30,6 +30,7 @@ export default function Login() {
                             <input
                                 id="email"
                                 type="email"
+                                autoComplete="email"
                                 value={data.email}
                                 onChange={(e) => setData('email', e.target.value)}
                                 placeholder="you@example.com"
@@ -50,6 +51,7 @@ export default function Login() {
                             <input
                                 id="password"
                                 type="password"
+                                autoComplete="current-password"
                                 value={data.password}
                                 onChange={(e) => setData('password', e.target.value)}
                                 placeholder="••••••••"

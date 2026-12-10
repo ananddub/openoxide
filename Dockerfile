@@ -11,6 +11,8 @@ COPY public ./public
 RUN npm run build
 
 FROM rust:1.99-trixie AS build
+ARG CARGO_BUILD_JOBS=4
+ENV CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS}
 RUN apt-get update \
     && apt-get install -y --no-install-recommends clang musl-tools pkg-config cmake \
     && rm -rf /var/lib/apt/lists/* \
