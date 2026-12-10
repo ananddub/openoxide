@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # OpenOxide installer.
-#   curl -sSL https://raw.githubusercontent.com/ananddub/openoxide/master/install.sh | bash                 # binary + systemd
-#   curl -sSL https://raw.githubusercontent.com/ananddub/openoxide/master/install.sh | bash -s -- --docker  # Docker
+#   curl -sSL https://raw.githubusercontent.com/ananddub/openoxide/master/install.sh | bash                # Docker (default)
+#   curl -sSL https://raw.githubusercontent.com/ananddub/openoxide/master/install.sh | bash -s -- --binary # binary + systemd
 #
 # Modes:
+#   (default)  Docker. Installs Docker if missing (get.docker.com), makes sure the daemon is running, creates the
+#              `openoxide` network and ~/openoxide, pulls ghcr.io/ananddub/openoxide (or builds from source inside a
+#              repo checkout) and starts it with `docker compose up -d --wait`.
 #   --binary   Download the release tarball, verify its sha256, install to /opt/openoxide and run it as the
 #              `openoxide` systemd service (needs systemd, curl, tar; root or sudo).
-#   --docker   Pull ghcr.io/ananddub/openoxide (or build from source when run inside a repo checkout) and
-#              start it with `docker compose up -d --wait` (needs Docker + the Compose plugin).
-#   Default: Docker when run from a repo checkout, otherwise binary on systemd hosts, otherwise Docker.
-#   OPENOXIDE_INSTALL_MODE=docker|binary also selects the mode.
+#   --docker   Same as the default. OPENOXIDE_INSTALL_MODE=docker|binary also selects the mode.
 # Options via environment: PORT (8000), OPENOXIDE_VERSION (latest), OPENOXIDE_DIR (/opt/openoxide for binary,
 #   ~/openoxide for docker outside a checkout), OPENOXIDE_IMAGE.
 set -euo pipefail
@@ -22,7 +22,7 @@ for arg in "$@"; do
     case "$arg" in
         --docker) mode=docker ;;
         --binary) mode=binary ;;
-        -h|--help) sed -n '2,15p' "${BASH_SOURCE[0]:-$0}" 2>/dev/null || true; exit 0 ;;
+        -h|--help) sed -n '2,14p' "${BASH_SOURCE[0]:-$0}" 2>/dev/null || true; exit 0 ;;
         *) echo "unknown argument: $arg (use --binary or --docker)" >&2; exit 2 ;;
     esac
 done
@@ -38,11 +38,7 @@ if [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
     [ -f "$d/compose.yml" ] && [ -f "$d/Dockerfile" ] && src_dir="$d"
 fi
 
-if [ -z "$mode" ]; then
-    if [ -n "$src_dir" ]; then mode=docker
-    elif command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then mode=binary
-    else mode=docker; fi
-fi
+mode="${mode:-docker}"
 case "$mode" in docker|binary) ;; *) die "unknown mode '$mode' (docker or binary)";; esac
 
 host="$(hostname -I 2>/dev/null | awk '{print $1}')"
@@ -51,10 +47,43 @@ host="${host:-localhost}"
 # Existing values win, so re-running upgrades without changing config.
 env_get() { [ -f "$1" ] && sed -n "s/^$2=//p" "$1" | tail -n1 || true; }
 
+# Run privileged commands directly as root, through sudo otherwise.
+as_root() {
+    if [ "$(id -u)" -eq 0 ]; then "$@"
+    else need sudo "run as root or install sudo"; sudo "$@"; fi
+}
+
+ensure_docker() {
+    [ "$(uname -s)" = Linux ] || command -v docker >/dev/null 2>&1 || die "install Docker Desktop first: https://docs.docker.com/get-docker/"
+    if ! command -v docker >/dev/null 2>&1; then
+        need curl "install curl"
+        echo "Docker not found, installing it with get.docker.com..."
+        curl -fsSL https://get.docker.com | as_root sh || die "Docker installation failed: https://docs.docker.com/engine/install/"
+    fi
+    if ! docker info >/dev/null 2>&1; then
+        if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+            as_root systemctl enable --now docker >/dev/null 2>&1 || true
+        else
+            as_root service docker start >/dev/null 2>&1 || true
+        fi
+        for _ in $(seq 1 15); do as_root docker info >/dev/null 2>&1 && break; sleep 1; done
+    fi
+    # Without access to the socket (not root, not in the docker group) fall back to sudo for every docker call.
+    if docker info >/dev/null 2>&1; then docker_cmd=(docker)
+    elif as_root docker info >/dev/null 2>&1; then docker_cmd=(sudo docker)
+    else die "cannot reach the Docker daemon (is it running?)"; fi
+    "${docker_cmd[@]}" compose version >/dev/null 2>&1 || die "the docker compose plugin is missing: https://docs.docker.com/compose/install/linux/"
+}
+
+port_in_use() {
+    if command -v ss >/dev/null 2>&1; then ss -tln 2>/dev/null | awk '{print $4}' | grep -Eq "[:.]$1\$"
+    else return 1; fi
+}
+
 install_docker() {
-    need docker "https://docs.docker.com/engine/install/"
-    docker compose version >/dev/null 2>&1 || die "the docker compose plugin is not installed: https://docs.docker.com/compose/install/"
-    docker info >/dev/null 2>&1 || die "cannot reach the Docker daemon (is it running, and are you in the docker group?)"
+    docker_cmd=(docker)
+    ensure_docker
+    local d=("${docker_cmd[@]}")
 
     local dir
     if [ -n "$src_dir" ]; then
@@ -83,12 +112,23 @@ ENV
     fi
     [ -z "${OPENOXIDE_IMAGE:-}" ] || export OPENOXIDE_IMAGE
 
-    if ! docker compose -f compose.yml pull panel; then
+    # The panel only publishes its own ports (no Swarm services needed), so a plain bridge network is enough.
+    if ! "${d[@]}" network inspect openoxide >/dev/null 2>&1; then
+        "${d[@]}" network create openoxide >/dev/null
+        echo "Created docker network 'openoxide'."
+    fi
+    for p in "$port" 8080 8001 7443; do
+        if port_in_use "$p" && [ -z "$("${d[@]}" ps -q --filter label=com.docker.compose.project=openoxide 2>/dev/null)" ]; then
+            die "port $p is already in use; free it or set PORT=... for the web port"
+        fi
+    done
+
+    if ! "${d[@]}" compose -f compose.yml pull panel; then
         [ -n "$src_dir" ] || die "could not pull the image (is a release published?)"
         echo "Image not available, building from source..."
-        docker compose -f compose.yml up -d --build --wait
+        "${d[@]}" compose -f compose.yml up -d --build --wait
     else
-        docker compose -f compose.yml up -d --wait
+        "${d[@]}" compose -f compose.yml up -d --wait
     fi
 
     local url
@@ -106,8 +146,8 @@ MSG
 }
 
 install_binary() {
-    [ "$(uname -s)" = Linux ] || die "binary mode supports Linux only; use --docker"
-    command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ] || die "binary mode needs systemd; use --docker"
+    [ "$(uname -s)" = Linux ] || die "binary mode supports Linux only; use --docker or --binary"
+    command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ] || die "binary mode needs systemd; use --docker or --binary"
     need curl "install curl"; need tar "install tar"; need sha256sum "install coreutils"
     case "$(uname -m)" in
         x86_64|amd64) arch=x86_64 ;;
@@ -129,7 +169,7 @@ install_binary() {
     local tmp; tmp="$(mktemp -d)"
     trap 'rm -rf "$tmp"' EXIT
     echo "Downloading ${name} (${version:-latest})..."
-    curl -fSL --progress-bar "$base/${name}.tar.gz" -o "$tmp/${name}.tar.gz" || die "download failed; no release published yet? try --docker"
+    curl -fSL --progress-bar "$base/${name}.tar.gz" -o "$tmp/${name}.tar.gz" || die "download failed; no release published yet? try --docker or --binary"
     curl -fsSL "$base/${name}.tar.gz.sha256" -o "$tmp/${name}.tar.gz.sha256" || die "checksum download failed"
     (cd "$tmp" && sha256sum -c "${name}.tar.gz.sha256") || die "sha256 verification failed"
     tar -C "$tmp" -xzf "$tmp/${name}.tar.gz"
