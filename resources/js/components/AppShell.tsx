@@ -90,7 +90,7 @@ const SECTIONS: NavItem[][] = [
     [{ label: 'Audit Log', href: '/audit-logs', icon: ClipboardList }],
 ];
 
-const REPOSITORY = 'https://github.com/ananddub/rustploy';
+const REPOSITORY = 'https://github.com/ananddub/openoxide';
 
 const HELP_LINKS = [
     { label: 'Documentation', href: `${REPOSITORY}#readme`, icon: BookOpen },
