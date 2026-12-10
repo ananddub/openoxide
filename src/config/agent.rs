@@ -50,10 +50,6 @@ pub struct Agent {
     #[env("OPENOXIDE_AGENT_ALLOW_SHELL", default = true)]
     pub allow_shell: bool,
 
-    /// Port browsers use for the terminal WebSocket when it is published under a different one (Docker, proxies).
-    #[env("OPENOXIDE_TERMINAL_PUBLIC_PORT")]
-    pub terminal_public_port: Option<u16>,
-
     #[env("OPENOXIDE_METRICS_RETENTION_DAYS", default = 7)]
     pub metrics_retention_days: u32,
 

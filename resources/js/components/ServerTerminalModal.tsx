@@ -184,11 +184,10 @@ function TerminalModalDialog({
                 });
                 const json = (await res.json()) as {
                     ticket?: string;
-                    ws_port?: number;
                     message?: string;
                 };
                 if (cancelled) return;
-                if (!res.ok || !json.ticket || !json.ws_port) {
+                if (!res.ok || !json.ticket) {
                     setStatus('error');
                     setErrorMsg(
                         json.message ||
@@ -198,7 +197,7 @@ function TerminalModalDialog({
                 }
 
                 const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws';
-                const wsUrl = `${scheme}://${window.location.hostname}:${json.ws_port}/?ticket=${encodeURIComponent(json.ticket)}`;
+                const wsUrl = `${scheme}://${window.location.host}/ws/terminal?ticket=${encodeURIComponent(json.ticket)}`;
                 ws = new WebSocket(wsUrl);
                 ws.binaryType = 'arraybuffer';
 

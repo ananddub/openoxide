@@ -26,7 +26,7 @@ pub async fn reverb_proxy(request: Request, next: Next) -> Response {
             Err(rejection) => return rejection.into_response(),
         };
 
-    upgrade.on_upgrade(move |socket| relay(socket, target))
+    upgrade.on_upgrade(move |socket| relay_reverb(socket, target))
 }
 
 fn reverb_address() -> String {
@@ -45,10 +45,14 @@ fn reverb_address() -> String {
         })
 }
 
-async fn relay(browser: WebSocket, target: String) {
-    let url = format!("ws://{}{target}", reverb_address());
+async fn relay_reverb(browser: WebSocket, target: String) {
+    relay(browser, format!("ws://{}{target}", reverb_address())).await;
+}
+
+/// Pumps frames between a browser socket and the upstream WebSocket at `url` until either side closes.
+pub(super) async fn relay(browser: WebSocket, url: String) {
     let Ok((reverb, _)) = tokio_tungstenite::connect_async(url).await else {
-        tracing::warn!("Could not reach Reverb for a browser WebSocket");
+        tracing::warn!("Could not reach the upstream WebSocket for a browser connection");
         return;
     };
     let (mut to_browser, mut from_browser) = browser.split();

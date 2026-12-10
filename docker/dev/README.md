@@ -24,7 +24,6 @@ docker compose --env-file /dev/null -f compose.dev.yml down
 | Reverb | `18080` | `OPENOXIDE_DEV_REVERB_PORT` |
 | Vite and HMR | `15173` | `OPENOXIDE_DEV_VITE_PORT` |
 | Reverse tunnel | `17443` | `OPENOXIDE_DEV_TUNNEL_PORT` |
-| Terminal WebSocket | `18001` | `OPENOXIDE_DEV_TERMINAL_PORT` |
 
 ## Agent build
 

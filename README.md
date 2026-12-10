@@ -131,7 +131,6 @@ Key `.env` / Compose variables:
 | `PORT` | `8000` | Panel HTTP port |
 | `APP_URL` | `http://<host>:<PORT>` | Public URL. In production the panel only answers on this host; others get `400`. Edit it and re-run the installer to change. |
 | `REVERB_PORT` | `8080` | Realtime (WebSocket) port |
-| `TERMINAL_PORT` | `8001` | Browser terminal port |
 | `TUNNEL_PORT` | `7443` | Where NAT'd hosts dial in |
 | `OPENOXIDE_PUBLIC_URL` | empty | Set when hosts reach the panel through a different address |
 | `REVERB_APP_KEY` / `REVERB_APP_SECRET` | generated | Realtime credentials |

@@ -8,7 +8,6 @@ use tokio::net::TcpListener;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::server::{Request as WsRequest, Response as WsResponse};
 
-use crate::config::agent::Agent;
 use crate::models::Server;
 use crate::services::server_executor::{ServerExecutor, Shell};
 
@@ -120,16 +119,18 @@ async fn handle_ws_connection(stream: tokio::net::TcpStream) {
     }
 }
 
-async fn ensure_ws_server() -> Result<u16, String> {
+/// Starts the loopback terminal WebSocket server on first use and returns its port. Browsers reach it
+/// through the panel's `/ws/terminal` proxy, so it is never exposed on a public interface.
+pub async fn ensure_ws_server() -> Result<u16, String> {
     if let Some(&port) = WS_PORT.get() {
         return Ok(port);
     }
 
     let port = *WS_INIT
         .get_or_try_init(|| async {
-            let listener = match TcpListener::bind("0.0.0.0:8001").await {
+            let listener = match TcpListener::bind("127.0.0.1:8001").await {
                 Ok(l) => l,
-                Err(_) => TcpListener::bind("0.0.0.0:0")
+                Err(_) => TcpListener::bind("127.0.0.1:0")
                     .await
                     .map_err(|e| format!("Failed to bind terminal WebSocket server: {e}"))?,
             };
@@ -181,10 +182,6 @@ async fn open_session_for(
         None => executor.shell(cols, rows, shell).await?,
     };
     let listening_port = ensure_ws_server().await?;
-    let ws_port = laravel::config()
-        .section::<Agent>()
-        .terminal_public_port
-        .unwrap_or(listening_port);
     tracing::info!(
         server = server.id,
         container = container.unwrap_or(""),
@@ -203,5 +200,5 @@ async fn open_session_for(
         .unwrap_or_else(|e| e.into_inner())
         .insert(ticket.clone(), session);
 
-    Ok((ticket, ws_port))
+    Ok((ticket, listening_port))
 }

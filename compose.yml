@@ -9,7 +9,6 @@ services:
             - 'host.docker.internal:host-gateway'
         ports:
             - '${PORT:-8000}:8000'
-            - '${TERMINAL_PORT:-8001}:8001'
             - '${TUNNEL_PORT:-7443}:7443'
         environment:
             APP_NAME: ${APP_NAME:-OpenOxide}
@@ -34,7 +33,6 @@ services:
             REVERB_INTERNAL_URL: http://127.0.0.1:8080
             OPENOXIDE_PUBLIC_URL: ${OPENOXIDE_PUBLIC_URL:-}
             OPENOXIDE_TUNNEL_LISTEN: 0.0.0.0:7443
-            OPENOXIDE_TERMINAL_PUBLIC_PORT: ${TERMINAL_PORT:-8001}
             OPENOXIDE_TUNNEL_PUBLIC: ${OPENOXIDE_TUNNEL_PUBLIC:-}
             OPENOXIDE_CURRENT_HOST: ${OPENOXIDE_CURRENT_HOST:-}
             OPENOXIDE_CURRENT_HOST_PORT: ${OPENOXIDE_CURRENT_HOST_PORT:-22}
