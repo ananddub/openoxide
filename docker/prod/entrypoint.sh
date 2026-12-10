@@ -17,15 +17,5 @@ fi
 
 openoxide-laravel migrate --force
 
-openoxide-laravel serve &
-openoxide-laravel queue:work &
-openoxide-laravel schedule:work &
-if [ "${BROADCAST_CONNECTION:-}" = reverb ]; then
-    openoxide-laravel reverb:start &
-fi
-
-# One process dying takes the container down so the restart policy recovers all of them.
-trap 'kill $(jobs -p) 2>/dev/null; exit 0' TERM INT
-wait -n
-kill $(jobs -p) 2>/dev/null || true
-exit 1
+# Panel, queue worker, scheduler and Reverb share one process (one runtime, DB pool and allocator).
+exec openoxide-laravel serve:all

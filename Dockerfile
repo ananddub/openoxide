@@ -38,7 +38,11 @@ COPY resources ./resources
 COPY database ./database
 COPY --chmod=755 docker/prod/entrypoint.sh /usr/local/bin/openoxide-entrypoint
 
-ENV APP_ENV=production \
+# Few runtime threads and DB connections, and eager allocator purging, keep the single process small; raise them for heavy traffic.
+ENV TOKIO_WORKER_THREADS=2 \
+    DB_MAX_CONNECTIONS=4 \
+    MIMALLOC_PURGE_DELAY=0 \
+    APP_ENV=production \
     APP_DEBUG=false \
     SERVER_HOST=0.0.0.0 \
     SERVER_PORT=8000 \
