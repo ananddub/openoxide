@@ -22,6 +22,8 @@ import {
     Loader2Icon,
     Lock,
     PanelLeft,
+    PanelLeftClose,
+    PanelLeftOpen,
     LogOut,
     MessageSquare,
     OctagonXIcon,
@@ -116,6 +118,8 @@ const GROUPS: NavGroup[] = [
 
 const isActivePath = (currentPath: string, href: string) => currentPath === href || currentPath.startsWith(`${href}/`);
 
+const SIDEBAR_KEY = 'openoxide.sidebarCollapsed';
+
 const REPOSITORY = 'https://github.com/ananddub/openoxide';
 
 const HELP_LINKS = [
@@ -127,18 +131,32 @@ const HELP_LINKS = [
 const ITEM_BASE =
     'group/item relative flex h-8 items-center gap-2.5 rounded-md px-2 text-[13px] font-normal outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/40';
 
-function NavLink({ item, active, onNavigate }: { item: NavItem; active: boolean; onNavigate?: () => void }) {
+const COLLAPSED_ITEM = 'justify-center gap-0 px-0';
+
+function NavLink({
+    item,
+    active,
+    onNavigate,
+    collapsed,
+}: {
+    item: NavItem;
+    active: boolean;
+    onNavigate?: () => void;
+    collapsed?: boolean;
+}) {
     const Icon = item.icon;
     if (item.disabled) {
         return (
             <div
                 aria-disabled="true"
-                title="Coming soon"
-                className={`${ITEM_BASE} cursor-not-allowed text-muted-foreground opacity-45 select-none`}
+                title={collapsed ? `${item.label} (coming soon)` : 'Coming soon'}
+                className={`${ITEM_BASE} ${collapsed ? COLLAPSED_ITEM : ''} cursor-not-allowed text-muted-foreground opacity-45 select-none`}
             >
                 <Icon className="size-4 shrink-0" strokeWidth={1.7} />
-                <span className="flex-1 truncate">{item.label}</span>
-                <span className="rounded bg-foreground/[0.06] px-1.5 py-0.5 text-[10px] font-medium">Soon</span>
+                {!collapsed && <span className="flex-1 truncate">{item.label}</span>}
+                {!collapsed && (
+                    <span className="rounded bg-foreground/[0.06] px-1.5 py-0.5 text-[10px] font-medium">Soon</span>
+                )}
             </div>
         );
     }
@@ -148,7 +166,9 @@ function NavLink({ item, active, onNavigate }: { item: NavItem; active: boolean;
             href={item.href}
             onClick={onNavigate}
             aria-current={active ? 'page' : undefined}
-            className={`${ITEM_BASE} ${
+            title={collapsed ? item.label : undefined}
+            aria-label={collapsed ? item.label : undefined}
+            className={`${ITEM_BASE} ${collapsed ? COLLAPSED_ITEM : ''} ${
                 active
                     ? 'bg-sidebar-accent font-medium text-foreground'
                     : 'text-muted-foreground hover:bg-sidebar-accent/50 hover:text-foreground'
@@ -158,7 +178,7 @@ function NavLink({ item, active, onNavigate }: { item: NavItem; active: boolean;
                 className={`size-4 shrink-0 transition-colors ${active ? 'text-foreground' : 'text-muted-foreground/80 group-hover/item:text-foreground'}`}
                 strokeWidth={1.7}
             />
-            <span className="flex-1 truncate">{item.label}</span>
+            {!collapsed && <span className="flex-1 truncate">{item.label}</span>}
         </Link>
     );
 }
@@ -167,18 +187,23 @@ function NavGroupSection({
     group,
     currentPath,
     onNavigate,
+    collapsed,
 }: {
     group: NavGroup;
     currentPath: string;
     onNavigate?: () => void;
+    collapsed?: boolean;
 }) {
     return (
-        <div className="px-3 pt-5 first:pt-3">
-            {group.title && (
-                <h2 className="mb-1.5 px-2 text-[11px] font-medium tracking-wide text-muted-foreground/60">
-                    {group.title}
-                </h2>
-            )}
+        <div className={collapsed ? 'px-2 pt-0 first:pt-3' : 'px-3 pt-5 first:pt-3'}>
+            {group.title &&
+                (collapsed ? (
+                    <div aria-hidden="true" className="mx-auto my-2 h-px w-6 bg-sidebar-border" />
+                ) : (
+                    <h2 className="mb-1.5 px-2 text-[11px] font-medium tracking-wide text-muted-foreground/60">
+                        {group.title}
+                    </h2>
+                ))}
             <div className="space-y-px">
                 {group.items.map((item) => (
                     <NavLink
@@ -186,6 +211,7 @@ function NavGroupSection({
                         item={item}
                         active={!item.disabled && isActivePath(currentPath, item.href)}
                         onNavigate={onNavigate}
+                        collapsed={collapsed}
                     />
                 ))}
             </div>
@@ -197,40 +223,51 @@ function SidebarPanel({
     currentPath,
     sidebarContext,
     onNavigate,
+    collapsed = false,
 }: {
     currentPath: string;
     sidebarContext: SidebarContext | null;
     onNavigate?: () => void;
+    collapsed?: boolean;
 }) {
     return (
         <>
-            <div className="flex h-12 shrink-0 items-center px-3">
+            <div className={`flex h-12 shrink-0 items-center ${collapsed ? 'justify-center px-2' : 'px-3'}`}>
                 <Link
                     prefetch
                     href="/projects"
                     onClick={onNavigate}
                     aria-label="OpenOxide home"
-                    className="group flex min-w-0 flex-1 items-center gap-2.5 rounded-lg p-1 outline-none transition-colors hover:bg-sidebar-accent/60 focus-visible:ring-2 focus-visible:ring-ring/40"
+                    className={`group flex min-w-0 items-center rounded-lg p-1 outline-none transition-colors hover:bg-sidebar-accent/60 focus-visible:ring-2 focus-visible:ring-ring/40 ${collapsed ? 'justify-center' : 'flex-1 gap-2.5'}`}
                 >
                     <Logo className="size-5 shrink-0 text-foreground" />
-                    <span className="truncate text-[15px] leading-none font-semibold tracking-[-0.03em] text-sidebar-foreground">
-                        Open<span className="text-muted-foreground">Oxide</span>
-                    </span>
+                    {!collapsed && (
+                        <span className="truncate text-[15px] leading-none font-semibold tracking-[-0.03em] text-sidebar-foreground">
+                            Open<span className="text-muted-foreground">Oxide</span>
+                        </span>
+                    )}
                 </Link>
             </div>
 
             <div className="relative min-h-0 flex-1 overflow-hidden">
-                <nav aria-label="Main" className="h-full overflow-y-auto overscroll-contain pt-3 pb-6">
-                    <div className="px-3 pb-1">
+                <nav
+                    aria-label="Main"
+                    className={`h-full overflow-y-auto overscroll-contain pt-3 pb-6 ${collapsed ? '[scrollbar-width:none] [&::-webkit-scrollbar]:hidden' : ''}`}
+                >
+                    <div className={collapsed ? 'px-2 pb-1' : 'px-3 pb-1'}>
                         <button
                             type="button"
-                            className="flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-lg border border-border/70 bg-background/60 px-2.5 text-[13px] text-muted-foreground shadow-xs transition-colors hover:border-foreground/25 hover:text-foreground"
+                            title="Search (⌘K)"
+                            aria-label="Search"
+                            className={`flex h-8 w-full cursor-pointer items-center text-[13px] text-muted-foreground transition-colors hover:text-foreground ${collapsed ? 'justify-center rounded-md px-0 hover:bg-sidebar-accent/50' : 'gap-2.5 rounded-lg border border-border/70 bg-background/60 px-2.5 shadow-xs hover:border-foreground/25'}`}
                         >
                             <Search className="size-4 shrink-0" strokeWidth={1.7} />
-                            <span className="flex-1 text-left">Search</span>
-                            <kbd className="rounded border border-border/60 bg-sidebar-accent/50 px-1.5 py-0.5 text-[10px] font-normal text-muted-foreground">
-                                ⌘K
-                            </kbd>
+                            {!collapsed && <span className="flex-1 text-left">Search</span>}
+                            {!collapsed && (
+                                <kbd className="rounded border border-border/60 bg-sidebar-accent/50 px-1.5 py-0.5 text-[10px] font-normal text-muted-foreground">
+                                    ⌘K
+                                </kbd>
+                            )}
                         </button>
                     </div>
 
@@ -241,10 +278,11 @@ function SidebarPanel({
                                 href={sidebarContext.backHref}
                                 onClick={onNavigate}
                                 aria-label={`Back — ${sidebarContext.label}`}
-                                className="mb-2 flex h-9 w-full items-center gap-2 rounded-md px-2 text-sm font-semibold text-foreground outline-none transition-colors hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring/40"
+                                title={collapsed ? `Back — ${sidebarContext.label}` : undefined}
+                                className={`mb-2 flex h-9 w-full items-center rounded-md text-sm font-semibold text-foreground outline-none transition-colors hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring/40 ${collapsed ? 'justify-center px-0' : 'gap-2 px-2'}`}
                             >
                                 <ChevronLeft className="size-4 shrink-0 text-muted-foreground" strokeWidth={2} />
-                                <span className="min-w-0 flex-1 truncate">{sidebarContext.label}</span>
+                                {!collapsed && <span className="min-w-0 flex-1 truncate">{sidebarContext.label}</span>}
                             </Link>
                             <div className="space-y-0.5">
                                 {sidebarContext.items.map((item) => {
@@ -255,18 +293,22 @@ function SidebarPanel({
                                             key={item.id}
                                             type="button"
                                             aria-current={active ? 'page' : undefined}
+                                            title={collapsed ? item.label : undefined}
+                                            aria-label={collapsed ? item.label : undefined}
                                             onClick={() => {
                                                 sidebarContext.onSelect(item.id);
                                                 onNavigate?.();
                                             }}
-                                            className={`${ITEM_BASE} w-full cursor-pointer ${
+                                            className={`${ITEM_BASE} w-full cursor-pointer ${collapsed ? COLLAPSED_ITEM : ''} ${
                                                 active
                                                     ? 'bg-sidebar-accent font-medium text-foreground'
                                                     : 'text-muted-foreground hover:bg-sidebar-accent/50 hover:text-foreground'
                                             }`}
                                         >
                                             <Icon className="size-4 shrink-0" strokeWidth={1.7} />
-                                            <span className="min-w-0 flex-1 truncate text-left">{item.label}</span>
+                                            {!collapsed && (
+                                                <span className="min-w-0 flex-1 truncate text-left">{item.label}</span>
+                                            )}
                                         </button>
                                     );
                                 })}
@@ -279,6 +321,7 @@ function SidebarPanel({
                                 group={group}
                                 currentPath={currentPath}
                                 onNavigate={onNavigate}
+                                collapsed={collapsed}
                             />
                         ))
                     )}
@@ -304,6 +347,24 @@ export function AppShell({ title, actions, children }: { title?: string; actions
     const sidebarContext: SidebarContext | null = pageContext && 'items' in pageContext ? pageContext : null;
     const [accountOpen, setAccountOpen] = useState(false);
     const [navOpen, setNavOpen] = useState(false);
+    const [collapsed, setCollapsed] = useState(() => {
+        try {
+            return localStorage.getItem(SIDEBAR_KEY) === '1';
+        } catch {
+            return false;
+        }
+    });
+    const toggleCollapsed = () => {
+        setCollapsed((prev) => {
+            try {
+                localStorage.setItem(SIDEBAR_KEY, prev ? '0' : '1');
+            } catch {
+                // storage unavailable; keep in-memory state only
+            }
+            return !prev;
+        });
+    };
+    const CollapseIcon = collapsed ? PanelLeftOpen : PanelLeftClose;
     const lastStatusRef = useRef<string | null>(null);
 
     // A new action may answer with the same message as the last one, which should show again.
@@ -334,9 +395,11 @@ export function AppShell({ title, actions, children }: { title?: string; actions
 
     return (
         <div className="relative flex h-dvh overflow-clip bg-sidebar text-foreground">
-            <aside className="relative hidden min-h-0 w-60 shrink-0 flex-col bg-sidebar md:flex">
+            <aside
+                className={`relative hidden min-h-0 shrink-0 flex-col bg-sidebar transition-[width] duration-200 ease-out md:flex ${collapsed ? 'w-14' : 'w-60'}`}
+            >
                 {/* Top workspace band: h-12 + border-b matching topbar */}
-                <SidebarPanel currentPath={currentPath} sidebarContext={sidebarContext} />
+                <SidebarPanel currentPath={currentPath} sidebarContext={sidebarContext} collapsed={collapsed} />
             </aside>
 
             {/* Main content */}
@@ -350,6 +413,15 @@ export function AppShell({ title, actions, children }: { title?: string; actions
                             className="-ml-2 flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground md:hidden"
                         >
                             <PanelLeft className="size-4" strokeWidth={1.7} />
+                        </button>
+                        <button
+                            type="button"
+                            aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+                            title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+                            onClick={toggleCollapsed}
+                            className="-ml-2 hidden size-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground md:flex"
+                        >
+                            <CollapseIcon className="size-4" strokeWidth={1.7} />
                         </button>
                         {!pageContext?.breadcrumbs?.length && (
                             <h1 className="truncate text-sm font-medium text-foreground">{resolvedTitle}</h1>
