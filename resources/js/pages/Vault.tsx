@@ -61,12 +61,7 @@ import {
     Chip,
     TestBadge,
 } from '../components/ui/table';
-import {
-    connectionTestFeedback,
-    savedStatusToTestStatus,
-    statusDotClass,
-    type TestStatus,
-} from '../lib/connectionTest';
+import { connectionTestFeedback, savedStatusToTestStatus, type TestStatus } from '../lib/connectionTest';
 import {
     TestConnectionButton,
     TestConnectionIcon,
@@ -474,18 +469,12 @@ export default function Vault({ providers }: { providers: VaultProvider[] }) {
                                 <ViewCard key={p.id}>
                                     <CardHeader
                                         icon={
-                                            <div className="relative shrink-0">
-                                                <span className="flex size-9 items-center justify-center rounded-lg bg-foreground/[0.05] text-foreground">
-                                                    <BrandIcon
-                                                        brand={getProviderBrand(p.provider_type)}
-                                                        className="size-5"
-                                                    />
-                                                </span>
-                                                <span
-                                                    aria-hidden
-                                                    className={`absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-background ${statusDotClass(status)}`}
+                                            <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-foreground/[0.05] text-foreground">
+                                                <BrandIcon
+                                                    brand={getProviderBrand(p.provider_type)}
+                                                    className="size-5"
                                                 />
-                                            </div>
+                                            </span>
                                         }
                                         title={p.name}
                                         subtitle={
