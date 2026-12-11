@@ -92,7 +92,7 @@ function DomainForm({ service, servers, domain, defaultServiceName, onClose }: D
     const [host, setHost] = useState(domain?.host ?? '');
     const [path, setPath] = useState(domain?.path || '/');
     const [port, setPort] = useState(() => String(domain?.port || preset?.containerPorts[0] || service.port || 3000));
-    const [https, setHttps] = useState(domain?.https ?? true);
+    const [https, setHttps] = useState(domain?.https ?? false);
     const [certType, setCertType] = useState(domain?.certificate_type || 'letsencrypt');
     const [stripPath, setStripPath] = useState(domain?.strip_path ?? false);
     const [serviceName, setServiceName] = useState(initialService);

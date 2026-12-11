@@ -236,7 +236,7 @@ pub struct SaveServiceDomain {
     pub path: String,
     #[serde(default = "default_port")]
     pub port: i32,
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub https: bool,
     #[serde(default = "default_cert_type")]
     pub certificate_type: String,
