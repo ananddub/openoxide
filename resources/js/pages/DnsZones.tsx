@@ -1,8 +1,10 @@
+import { RowMenu } from '../components/ListKit';
+import { DropdownMenuItem } from '../components/ui/dropdown';
 import { Head, router } from '@inertiajs/react';
-import { Globe, RefreshCw } from 'lucide-react';
+import { Copy, Globe, RefreshCw } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { ListRegion, SectionHeader, Toolbar, ToolbarSearch } from '../components/ListKit';
-import { CopyValue, type DnsProvider, type DnsZone, providerLabel } from '../components/shared/dns';
+import { type DnsProvider, type DnsZone, providerLabel } from '../components/shared/dns';
 import { FormErrors } from '../components/shared/FormErrors';
 import { Button } from '../components/ui/button';
 import {
@@ -10,8 +12,6 @@ import {
     CellTitle,
     DataTable,
     PaginationFooter,
-    RowAction,
-    RowActions,
     TableEmpty,
     Td,
     Th,
@@ -46,7 +46,11 @@ export default function DnsZones({
         router.post(
             `/dns-providers/${provider.id}/sync`,
             {},
-            { preserveScroll: true, onStart: () => setSyncing(true), onFinish: () => setSyncing(false) },
+            {
+                preserveScroll: true,
+                onStart: () => setSyncing(true),
+                onFinish: () => setSyncing(false),
+            },
         );
 
     return (
@@ -86,7 +90,7 @@ export default function DnsZones({
                                 <Th width={220} className="max-md:hidden">
                                     Last Synced
                                 </Th>
-                                <Th align="right" width={100}>
+                                <Th align="right" width={64}>
                                     Actions
                                 </Th>
                             </>
@@ -112,17 +116,22 @@ export default function DnsZones({
                                     {zone.last_synced_at ? new Date(zone.last_synced_at).toLocaleString() : 'Never'}
                                 </Td>
                                 <Td align="right">
-                                    <RowActions>
-                                        <CopyValue value={zone.zone_id} />
-                                        <RowAction
-                                            label="Sync records"
+                                    <RowMenu label={zone.name}>
+                                        <DropdownMenuItem
                                             onClick={() =>
                                                 router.post(`/dns-zones/${zone.id}/sync`, {}, { preserveScroll: true })
                                             }
+                                            className="gap-2 text-xs"
                                         >
-                                            <RefreshCw className="size-3.5" />
-                                        </RowAction>
-                                    </RowActions>
+                                            <RefreshCw className="size-3.5" /> Sync records
+                                        </DropdownMenuItem>
+                                        <DropdownMenuItem
+                                            onClick={() => void navigator.clipboard.writeText(zone.zone_id)}
+                                            className="gap-2 text-xs"
+                                        >
+                                            <Copy className="size-3.5" /> Copy zone ID
+                                        </DropdownMenuItem>
+                                    </RowMenu>
                                 </Td>
                             </Tr>
                         ))}

@@ -76,7 +76,11 @@ const STATUS = {
         pill: 'border-neutral-border bg-neutral-bg text-neutral',
         dot: 'bg-neutral-solid',
     },
-    error: { label: 'Failed', pill: 'border-danger-border bg-danger-bg text-danger', dot: 'bg-danger-solid' },
+    error: {
+        label: 'Failed',
+        pill: 'border-danger-border bg-danger-bg text-danger',
+        dot: 'bg-danger-solid',
+    },
 };
 
 export function ServerTerminalModal({
@@ -163,7 +167,9 @@ function TerminalModalDialog({
         const themeObserver = new MutationObserver(() => {
             term.options.theme = terminalTheme(surface);
         });
-        themeObserver.observe(document.documentElement, { attributeFilter: ['class', 'data-palette'] });
+        themeObserver.observe(document.documentElement, {
+            attributeFilter: ['class', 'data-palette'],
+        });
 
         void (async () => {
             try {
@@ -320,7 +326,11 @@ function TerminalModalDialog({
                             searchPlaceholder="Search containers…"
                             value={composeService}
                             onValueChange={setComposeService}
-                            options={composeServices.map((name) => ({ value: name, label: name }))}
+                            searchable
+                            options={composeServices.map((name) => ({
+                                value: name,
+                                label: name,
+                            }))}
                         />
                     )}
                     <div

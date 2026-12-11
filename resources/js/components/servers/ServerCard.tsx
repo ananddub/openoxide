@@ -89,13 +89,13 @@ export function ServerCard({
                     </span>
                 }
             >
-                <div className="flex shrink-0 items-start gap-2">
+                <div className="flex shrink-0 items-center gap-2">
                     <Usage label="CPU" name="CPU" percent={server.cpu_percent} />
                     <Usage label="RAM" name="Memory" percent={server.memory_percent} />
                     <button
                         type="button"
                         onClick={onContextMenu}
-                        className="z-10 -mr-1.5 -mt-1 flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none"
+                        className="z-10 flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none"
                         aria-label={`Actions for ${server.name}`}
                         title="Actions"
                     >
@@ -104,7 +104,7 @@ export function ServerCard({
                 </div>
             </CardHeader>
 
-            <CardBody className="line-clamp-2">{system}</CardBody>
+            <CardBody>{system}</CardBody>
 
             <CardFooter at={server.updated_at ?? server.created_at}>
                 {settingUp ? (

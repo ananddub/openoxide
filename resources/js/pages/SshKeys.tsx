@@ -1,3 +1,4 @@
+import { RowMenu } from '../components/ListKit';
 import { Head, router, useForm, useHttp } from '@inertiajs/react';
 import {
     Check,
@@ -5,14 +6,12 @@ import {
     Download,
     Eye,
     Filter,
-    Key,
     Loader2,
     Plus,
     RefreshCw,
     ShieldCheck,
     Sparkles,
     Terminal,
-    Trash2,
 } from 'lucide-react';
 import { type FormEvent, useMemo, useState } from 'react';
 import { toast } from '../lib/toast';
@@ -30,23 +29,15 @@ import {
     CardFooter,
     CardMenu,
     ViewToggle,
+    useViewMode,
     ClearFilters,
 } from '../components/ListKit';
 import { DropdownMenuItem } from '../components/ui/dropdown';
 import { Button } from '../components/ui/button';
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '../components/ui/sheet';
 import { copyText } from '../lib/clipboard';
-import {
-    DataTable,
-    PaginationFooter,
-    Th,
-    Tr,
-    Td,
-    usePagination,
-    CellTitle,
-    RowActions,
-    RowAction,
-} from '../components/ui/table';
+import { DataTable, PaginationFooter, Th, Tr, Td, usePagination, CellTitle } from '../components/ui/table';
+import { SshKeyIcon } from '../components/shared/ResourceIcons';
 
 interface SshKey {
     id: number;
@@ -56,13 +47,6 @@ interface SshKey {
     created_at: string;
     updated_at?: string;
 }
-
-const KEY_COLORS = [
-    'border-sky-500/20 bg-sky-500/10 text-sky-700 dark:text-sky-400',
-    'border-emerald-500/20 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400',
-    'border-amber-500/20 bg-amber-500/10 text-amber-700 dark:text-amber-400',
-    'border-purple-500/20 bg-purple-500/10 text-purple-700 dark:text-purple-400',
-];
 
 const TYPE_FILTERS = [
     { value: 'All', label: 'All Types' },
@@ -81,16 +65,6 @@ function getKeyType(pubKey: string): string {
     return 'KEY';
 }
 
-function KeyIcon({ index }: { index: number }) {
-    return (
-        <span
-            className={`flex size-8 shrink-0 items-center justify-center rounded-md border ${KEY_COLORS[index % KEY_COLORS.length]}`}
-        >
-            <Key className="size-4" />
-        </span>
-    );
-}
-
 function KeyTypeBadge({ pubKey }: { pubKey: string }) {
     return (
         <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] text-emerald-700 dark:text-emerald-400">
@@ -98,6 +72,17 @@ function KeyTypeBadge({ pubKey }: { pubKey: string }) {
             {getKeyType(pubKey)}
         </span>
     );
+}
+
+const KEY_TYPE_LABELS: Record<string, string> = {
+    ED25519: 'Ed25519',
+    RSA: 'RSA',
+    ECDSA: 'ECDSA',
+};
+
+function keyTypeLabel(pubKey: string): string {
+    const type = getKeyType(pubKey);
+    return KEY_TYPE_LABELS[type] ?? 'SSH key';
 }
 
 function PublicKeyPreview({ pubKey }: { pubKey: string }) {
@@ -147,7 +132,7 @@ function HighlightedAuthorizeCmd({ pubKey }: { pubKey: string }) {
 export default function SshKeys({ keys }: { keys: SshKey[] }) {
     const [search, setSearch] = useState('');
     const [typeFilter, setTypeFilter] = useState<TypeFilter>('All');
-    const [view, setView] = useState<'grid' | 'list'>('grid');
+    const [view, setView] = useViewMode('sshkeys', 'grid');
     const [createOpen, setCreateOpen] = useState(false);
     const [viewTarget, setViewTarget] = useState<SshKey | null>(null);
     const [deleteTarget, setDeleteTarget] = useState<SshKey | null>(null);
@@ -278,9 +263,13 @@ export default function SshKeys({ keys }: { keys: SshKey[] }) {
                     </div>
                 ) : view === 'grid' ? (
                     <ViewGrid>
-                        {filtered.map((key, idx) => (
+                        {filtered.map((key) => (
                             <ViewCard key={key.id}>
-                                <CardHeader icon={<KeyIcon index={idx} />} title={key.name} subtitle="SSH key">
+                                <CardHeader
+                                    icon={<SshKeyIcon id={key.id} />}
+                                    title={key.name}
+                                    subtitle={`${keyTypeLabel(key.public_key)} key pair`}
+                                >
                                     <CardMenu label={key.name} onDelete={() => setDeleteTarget(key)}>
                                         <DropdownMenuItem onClick={() => setViewTarget(key)} className="gap-2 text-xs">
                                             <Eye className="size-3.5" /> View details
@@ -295,11 +284,16 @@ export default function SshKeys({ keys }: { keys: SshKey[] }) {
                                         </DropdownMenuItem>
                                     </CardMenu>
                                 </CardHeader>
-                                <CardBody className="line-clamp-2 font-mono break-all">
-                                    {key.fingerprint || key.public_key || 'Private key only'}
+                                <CardBody className="truncate font-mono">
+                                    {key.fingerprint ??
+                                        (key.public_key ? (
+                                            <PublicKeyPreview pubKey={key.public_key} />
+                                        ) : (
+                                            'Private key only'
+                                        ))}
                                 </CardBody>
                                 <CardFooter at={key.updated_at ?? key.created_at}>
-                                    <KeyTypeBadge pubKey={key.public_key} />
+                                    {getKeyType(key.public_key)}
                                 </CardFooter>
                             </ViewCard>
                         ))}
@@ -315,18 +309,18 @@ export default function SshKeys({ keys }: { keys: SshKey[] }) {
                                 <Th width={130} className="max-md:hidden">
                                     Added
                                 </Th>
-                                <Th align="right" width={130}>
+                                <Th align="right" width={64}>
                                     Actions
                                 </Th>
                             </>
                         }
                         footer={<PaginationFooter pagination={pagination} noun="key" />}
                     >
-                        {pagination.paged.map((key, idx) => (
+                        {pagination.paged.map((key) => (
                             <Tr key={key.id} onClick={() => setViewTarget(key)}>
                                 <Td first>
                                     <CellTitle
-                                        icon={<KeyIcon index={pagination.startIndex + idx} />}
+                                        icon={<SshKeyIcon id={key.id} />}
                                         title={key.name}
                                         subtitle={key.fingerprint}
                                         mono
@@ -342,21 +336,19 @@ export default function SshKeys({ keys }: { keys: SshKey[] }) {
                                     {new Date(key.created_at).toLocaleDateString()}
                                 </Td>
                                 <Td align="right">
-                                    <RowActions>
-                                        <RowAction label="View details" onClick={() => setViewTarget(key)}>
-                                            <Eye className="size-3.5" />
-                                        </RowAction>
-                                        <RowAction label="Copy public key" onClick={() => copyKey(key)}>
+                                    <RowMenu label={key.name} onDelete={() => setDeleteTarget(key)}>
+                                        <DropdownMenuItem onClick={() => setViewTarget(key)} className="gap-2 text-xs">
+                                            <Eye className="size-3.5" /> View details
+                                        </DropdownMenuItem>
+                                        <DropdownMenuItem onClick={() => copyKey(key)} className="gap-2 text-xs">
                                             {copiedId === key.id ? (
                                                 <Check className="size-3.5 text-success" />
                                             ) : (
                                                 <Copy className="size-3.5" />
-                                            )}
-                                        </RowAction>
-                                        <RowAction label="Delete key" danger onClick={() => setDeleteTarget(key)}>
-                                            <Trash2 className="size-3.5" />
-                                        </RowAction>
-                                    </RowActions>
+                                            )}{' '}
+                                            Copy public key
+                                        </DropdownMenuItem>
+                                    </RowMenu>
                                 </Td>
                             </Tr>
                         ))}

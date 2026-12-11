@@ -131,6 +131,7 @@ export function BuildSettingsSheet({
                     description="Pick a preset to fill in the builder, commands and port. Every field stays editable."
                 >
                     <SearchSelect
+                        searchable={false}
                         aria-label="Framework or stack"
                         placeholder="Choose a framework…"
                         searchPlaceholder="Search frameworks…"

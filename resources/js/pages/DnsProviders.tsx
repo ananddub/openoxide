@@ -1,5 +1,6 @@
+import { RowMenu } from '../components/ListKit';
 import { Head, router, useForm, useHttp } from '@inertiajs/react';
-import { Globe, Loader2, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Globe, Loader2, Plus } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
 import {
     ConfirmDialog,
@@ -17,6 +18,7 @@ import {
     CardFooter,
     CardMenu,
     ViewToggle,
+    useViewMode,
     TestStatusLabel,
     TEST_OPTIONS,
     testOutcome,
@@ -43,8 +45,6 @@ import {
     Chip,
     DataTable,
     PaginationFooter,
-    RowAction,
-    RowActions,
     TableEmpty,
     Td,
     TestBadge,
@@ -71,7 +71,7 @@ export default function DnsProviders({
     providers: DnsProvider[];
     public_configs: Record<number, Record<string, string>>;
 }) {
-    const [view, setView] = useState<'grid' | 'list'>('grid');
+    const [view, setView] = useViewMode('dnsproviders', 'grid');
     const [sort, setSort] = useState<'newest' | 'name'>('newest');
     const [search, setSearch] = useState('');
     const [typeFilter, setTypeFilter] = useState('all');
@@ -167,6 +167,7 @@ export default function DnsProviders({
             <Toolbar action={<ViewToggle view={view} onChange={setView} />}>
                 <ToolbarSearch value={search} onChange={setSearch} placeholder="Search DNS Providers" />
                 <FilterMenu
+                    searchable={false}
                     title="Provider"
                     value={typeFilter}
                     onChange={setTypeFilter}
@@ -262,7 +263,7 @@ export default function DnsProviders({
                                 </Th>
                                 <Th width={110}>Zones</Th>
                                 <Th width={140}>Status</Th>
-                                <Th align="right" width={140}>
+                                <Th align="right" width={64}>
                                     Actions
                                 </Th>
                             </>
@@ -291,25 +292,20 @@ export default function DnsProviders({
                                         <TestBadge status={status} />
                                     </Td>
                                     <Td align="right">
-                                        <RowActions>
-                                            <RowAction
-                                                label={testConnectionLabel(status === 'testing')}
+                                        <RowMenu
+                                            label="Provider"
+                                            onEdit={() => open(p)}
+                                            onDelete={() => setDeleteTarget(p)}
+                                        >
+                                            <DropdownMenuItem
                                                 disabled={status === 'testing'}
                                                 onClick={() => testSaved(p)}
+                                                className="gap-2 text-xs"
                                             >
-                                                <TestConnectionIcon testing={status === 'testing'} />
-                                            </RowAction>
-                                            <RowAction label="Edit provider" onClick={() => open(p)}>
-                                                <Pencil className="size-3.5" />
-                                            </RowAction>
-                                            <RowAction
-                                                label="Delete provider"
-                                                danger
-                                                onClick={() => setDeleteTarget(p)}
-                                            >
-                                                <Trash2 className="size-3.5" />
-                                            </RowAction>
-                                        </RowActions>
+                                                <TestConnectionIcon testing={status === 'testing'} />{' '}
+                                                {testConnectionLabel(status === 'testing')}
+                                            </DropdownMenuItem>
+                                        </RowMenu>
                                     </Td>
                                 </Tr>
                             );
@@ -335,6 +331,7 @@ export default function DnsProviders({
                                 ) : (
                                     <SearchSelect
                                         aria-label="Provider"
+                                        searchable
                                         options={DNS_PROVIDER_OPTIONS}
                                         value={form.data.provider_type}
                                         onValueChange={(value) => {

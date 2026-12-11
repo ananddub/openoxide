@@ -120,6 +120,19 @@ const isActivePath = (currentPath: string, href: string) => currentPath === href
 
 const SIDEBAR_KEY = 'openoxide.sidebarCollapsed';
 
+const SEARCH_SELECTOR = 'input[data-page-search]';
+
+// Ctrl+K and Cmd+K both land here; false on the server and first client render so hydration matches.
+function useShortcutLabel() {
+    const [mac, setMac] = useState(false);
+    useEffect(() => setMac(/Mac|iPhone|iPad/i.test(navigator.platform)), []);
+    return mac ? '⌘K' : 'Ctrl K';
+}
+
+function focusPageSearch() {
+    document.querySelector<HTMLInputElement>(SEARCH_SELECTOR)?.focus();
+}
+
 const REPOSITORY = 'https://github.com/ananddub/openoxide';
 
 const HELP_LINKS = [
@@ -230,6 +243,7 @@ function SidebarPanel({
     onNavigate?: () => void;
     collapsed?: boolean;
 }) {
+    const shortcut = useShortcutLabel();
     return (
         <>
             <div className={`flex h-12 shrink-0 items-center ${collapsed ? 'justify-center px-2' : 'px-3'}`}>
@@ -252,20 +266,21 @@ function SidebarPanel({
             <div className="relative min-h-0 flex-1 overflow-hidden">
                 <nav
                     aria-label="Main"
-                    className={`h-full overflow-y-auto overscroll-contain pt-3 pb-6 ${collapsed ? '[scrollbar-width:none] [&::-webkit-scrollbar]:hidden' : ''}`}
+                    className={`h-full overflow-y-auto overscroll-contain pt-3 pb-6 ${collapsed ? 'no-scrollbar' : ''}`}
                 >
                     <div className={collapsed ? 'px-2 pb-1' : 'px-3 pb-1'}>
                         <button
                             type="button"
-                            title="Search (⌘K)"
+                            title={`Search (${shortcut})`}
+                            onClick={focusPageSearch}
                             aria-label="Search"
                             className={`flex h-8 w-full cursor-pointer items-center text-[13px] text-muted-foreground transition-colors hover:text-foreground ${collapsed ? 'justify-center rounded-md px-0 hover:bg-sidebar-accent/50' : 'gap-2.5 rounded-lg border border-border/70 bg-background/60 px-2.5 shadow-xs hover:border-foreground/25'}`}
                         >
                             <Search className="size-4 shrink-0" strokeWidth={1.7} />
                             {!collapsed && <span className="flex-1 text-left">Search</span>}
                             {!collapsed && (
-                                <kbd className="rounded border border-border/60 bg-sidebar-accent/50 px-1.5 py-0.5 text-[10px] font-normal text-muted-foreground">
-                                    ⌘K
+                                <kbd className="text-[11px] font-normal text-muted-foreground/60 select-none">
+                                    {shortcut}
                                 </kbd>
                             )}
                         </button>
@@ -386,6 +401,16 @@ export function AppShell({ title, actions, children }: { title?: string; actions
             toast.success(status);
         }
     }, [props]);
+
+    useEffect(() => {
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'k') return;
+            e.preventDefault();
+            focusPageSearch();
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, []);
 
     const logout = () => {
         router.post('/logout');
@@ -509,10 +534,12 @@ export function AppShell({ title, actions, children }: { title?: string; actions
                     </div>
                 </header>
 
-                <main className="relative mx-auto flex min-h-0 w-full min-w-0 max-w-[1920px] flex-1 flex-col gap-6 overflow-x-hidden overflow-y-auto overscroll-contain px-4 pt-4 pb-6">
-                    <DashboardRealtimeConnected.Provider value={realtimeConnected}>
-                        {children}
-                    </DashboardRealtimeConnected.Provider>
+                <main className="relative flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto overscroll-contain px-4 pt-4 pb-6 sm:px-6 lg:px-8 2xl:px-10">
+                    <div className="mx-auto flex min-h-0 w-full max-w-[1920px] min-w-0 flex-1 flex-col gap-6">
+                        <DashboardRealtimeConnected.Provider value={realtimeConnected}>
+                            {children}
+                        </DashboardRealtimeConnected.Provider>
+                    </div>
                 </main>
             </div>
 

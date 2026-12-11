@@ -15,6 +15,7 @@ import {
     CardFooter,
     TestStatusLabel,
     ViewToggle,
+    useViewMode,
     FilterMenu,
     ClearFilters,
     TEST_OPTIONS,
@@ -46,7 +47,7 @@ import { connectionTestFeedback, savedStatusToTestStatus, type TestStatus } from
 import { TestConnectionIcon } from '../components/shared/TestConnectionButton';
 
 export default function Notifications({ channels }: { channels: NotificationChannelItem[] }) {
-    const [view, setView] = useState<'list' | 'grid'>('grid');
+    const [view, setView] = useViewMode('notifications', 'grid');
     const [search, setSearch] = useState('');
     const [providerFilter, setProviderFilter] = useState<string>('all');
     const [testFilter, setTestFilter] = useState('all');
@@ -184,7 +185,7 @@ export default function Notifications({ channels }: { channels: NotificationChan
                                     Provider
                                 </Th>
                                 <Th width={140}>Status</Th>
-                                <Th align="right" width={80}>
+                                <Th align="right" width={64}>
                                     Actions
                                 </Th>
                             </>
@@ -252,7 +253,7 @@ export default function Notifications({ channels }: { channels: NotificationChan
                                             onDelete={() => setDeleteTarget(channel)}
                                         />
                                     </CardHeader>
-                                    <CardBody className="line-clamp-2 font-mono break-all">{channel.summary}</CardBody>
+                                    <CardBody className="font-mono">{channel.summary}</CardBody>
                                     <CardFooter at={channel.updated_at ?? channel.created_at}>
                                         <TestStatusLabel status={status} />
                                     </CardFooter>

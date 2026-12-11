@@ -1,32 +1,10 @@
+import { RowMenu } from '../components/ListKit';
 import { Head, Link, router, useForm, useHttp } from '@inertiajs/react';
 import { connectionTestFeedback } from '../lib/connectionTest';
 import { TestConnectionButton, TestConnectionIcon } from '../components/shared/TestConnectionButton';
 import { toast } from '../lib/toast';
-import {
-    CellTitle,
-    DataTable,
-    PaginationFooter,
-    RowAction,
-    RowActions,
-    StatusBadge,
-    Td,
-    Th,
-    Tr,
-    usePagination,
-} from '../components/ui/table';
-import {
-    Bot,
-    CheckCircle2,
-    MoreVertical,
-    Loader2,
-    Pencil,
-    Plus,
-    Server,
-    Terminal,
-    Trash2,
-    Wrench,
-    XCircle,
-} from 'lucide-react';
+import { CellTitle, DataTable, PaginationFooter, StatusBadge, Td, Th, Tr, usePagination } from '../components/ui/table';
+import { Bot, CheckCircle2, Loader2, Pencil, Plus, Server, Terminal, Trash2, Wrench, XCircle } from 'lucide-react';
 import { type FormEvent, useEffect, useMemo, useState } from 'react';
 import { LogViewer } from '../components/services/LogViewer';
 import { TONE_STYLE } from '../lib/deployment-format';
@@ -48,23 +26,23 @@ import {
     ToolbarSearch,
     ViewGrid,
     ViewToggle,
+    useViewMode,
     FilterMenu,
     ClearFilters,
 } from '../components/ListKit';
 import { Button } from '../components/ui/button';
 import { SearchSelect } from '../components/ui/search-select';
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '../components/ui/sheet';
-import {
-    DropdownMenu,
-    DropdownMenuContent,
-    DropdownMenuItem,
-    DropdownMenuSeparator,
-    DropdownMenuTrigger,
-} from '../components/ui/dropdown';
+import { DropdownMenuItem } from '../components/ui/dropdown';
+import { SshKeyIcon, sshKeyOption } from '../components/shared/ResourceIcons';
 
 const MAX_RECONNECTS = 10;
 
-const SERVER_TONE = { online: 'success', offline: 'danger', pending: 'warning' } as const;
+const SERVER_TONE = {
+    online: 'success',
+    offline: 'danger',
+    pending: 'warning',
+} as const;
 
 function Meter({ percent }: { percent: number | null }) {
     if (percent === null) return <span className="text-muted-foreground">—</span>;
@@ -119,7 +97,7 @@ export default function Servers({
     const [search, setSearch] = useState('');
     const [statusFilter, setStatusFilter] = useState('all');
     const [transportFilter, setTransportFilter] = useState('all');
-    const [view, setView] = useState<'grid' | 'list'>('grid');
+    const [view, setView] = useViewMode('servers', 'grid');
     const [sheetOpen, setSheetOpen] = useState(false);
     const [editing, setEditing] = useState<Server | null>(null);
     const [deleteTarget, setDeleteTarget] = useState<Server | null>(null);
@@ -130,11 +108,12 @@ export default function Servers({
     const [setupState, setSetupState] = useState<'idle' | 'running' | 'success' | 'failed'>('idle');
     const setupTone =
         TONE_STYLE[
-            { idle: 'queued', running: 'running', success: 'success', failed: 'failed' }[setupState] as
-                | 'queued'
-                | 'running'
-                | 'success'
-                | 'failed'
+            {
+                idle: 'queued',
+                running: 'running',
+                success: 'success',
+                failed: 'failed',
+            }[setupState] as 'queued' | 'running' | 'success' | 'failed'
         ];
     const [setupMessage, setSetupMessage] = useState<string | null>(null);
     const [settingUpId, setSettingUpId] = useState<number | null>(null);
@@ -143,7 +122,10 @@ export default function Servers({
         y: number;
         server: Server;
     } | null>(null);
-    const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
+    const [testResult, setTestResult] = useState<{
+        ok: boolean;
+        message: string;
+    } | null>(null);
     const testHttp = useHttp();
     // The id outlives `detailOpen` so the sidebar keeps its content while sliding out.
     const [detailId, setDetailId] = useState<number | null>(null);
@@ -275,7 +257,9 @@ export default function Servers({
             source.addEventListener('log', (event) => {
                 attempts = 0;
                 try {
-                    const payload = JSON.parse((event as MessageEvent).data) as { text?: string };
+                    const payload = JSON.parse((event as MessageEvent).data) as {
+                        text?: string;
+                    };
                     if (payload.text) {
                         setSetupLogs((prev) => prev + payload.text);
                     }
@@ -477,7 +461,7 @@ export default function Servers({
                                 <Th width={130} className="max-xl:hidden">
                                     Memory
                                 </Th>
-                                <Th align="right" width={130}>
+                                <Th align="right" width={64}>
                                     Actions
                                 </Th>
                             </>
@@ -542,53 +526,42 @@ export default function Servers({
                                     <Meter percent={server.memory_percent} />
                                 </Td>
                                 <Td align="right">
-                                    <RowActions>
-                                        <RowAction label="Test connection" onClick={() => testConnection(server.id)}>
-                                            <TestConnectionIcon testing={false} />
-                                        </RowAction>
-                                        <RowAction
-                                            label="Setup server"
-                                            onClick={() => runSetup(server)}
+                                    <RowMenu
+                                        label={server.name}
+                                        onEdit={() => openEdit(server)}
+                                        onDelete={server.is_local ? undefined : () => setDeleteTarget(server)}
+                                    >
+                                        <DropdownMenuItem
+                                            onClick={() => testConnection(server.id)}
+                                            className="gap-2 text-xs"
+                                        >
+                                            <TestConnectionIcon testing={false} /> Test connection
+                                        </DropdownMenuItem>
+                                        <DropdownMenuItem
                                             disabled={settingUpId === server.id}
+                                            onClick={() => runSetup(server)}
+                                            className="gap-2 text-xs"
                                         >
                                             {settingUpId === server.id ? (
                                                 <Loader2 className="size-3.5 animate-spin" />
                                             ) : (
                                                 <Wrench className="size-3.5" />
-                                            )}
-                                        </RowAction>
-                                        <DropdownMenu>
-                                            <DropdownMenuTrigger
-                                                render={
-                                                    <RowAction label={`More actions for ${server.name}`}>
-                                                        <MoreVertical className="size-4" />
-                                                    </RowAction>
-                                                }
-                                            />
-                                            <DropdownMenuContent align="end" className="w-40">
-                                                <DropdownMenuItem onClick={() => setAgentServer(server)}>
-                                                    <Bot className="size-3.5" /> Agent
-                                                </DropdownMenuItem>
-                                                <DropdownMenuItem onClick={() => setTerminalServer(server)}>
-                                                    <Terminal className="size-3.5" /> Terminal
-                                                </DropdownMenuItem>
-                                                <DropdownMenuItem onClick={() => openEdit(server)}>
-                                                    <Pencil className="size-3.5" /> Edit
-                                                </DropdownMenuItem>
-                                                {!server.is_local && (
-                                                    <>
-                                                        <DropdownMenuSeparator />
-                                                        <DropdownMenuItem
-                                                            variant="destructive"
-                                                            onClick={() => setDeleteTarget(server)}
-                                                        >
-                                                            <Trash2 className="size-3.5" /> Delete
-                                                        </DropdownMenuItem>
-                                                    </>
-                                                )}
-                                            </DropdownMenuContent>
-                                        </DropdownMenu>
-                                    </RowActions>
+                                            )}{' '}
+                                            Setup server
+                                        </DropdownMenuItem>
+                                        <DropdownMenuItem
+                                            onClick={() => setAgentServer(server)}
+                                            className="gap-2 text-xs"
+                                        >
+                                            <Bot className="size-3.5" /> Agent
+                                        </DropdownMenuItem>
+                                        <DropdownMenuItem
+                                            onClick={() => setTerminalServer(server)}
+                                            className="gap-2 text-xs"
+                                        >
+                                            <Terminal className="size-3.5" /> Terminal
+                                        </DropdownMenuItem>
+                                    </RowMenu>
                                 </Td>
                             </Tr>
                         ))}
@@ -687,6 +660,7 @@ export default function Servers({
                                 <div>
                                     <label className="mb-1.5 block text-xs font-medium text-foreground">SSH Key</label>
                                     <SearchSelect
+                                        searchable
                                         aria-label="SSH Key"
                                         searchPlaceholder="Search SSH keys…"
                                         placeholder="Select an SSH key"
@@ -696,9 +670,15 @@ export default function Servers({
                                             ...(editing?.is_local &&
                                             editing.ssh_key_id &&
                                             !sshKeys.some((k) => k.id === editing.ssh_key_id)
-                                                ? [{ value: String(editing.ssh_key_id), label: 'Panel-managed key' }]
+                                                ? [
+                                                      {
+                                                          value: String(editing.ssh_key_id),
+                                                          label: 'Panel-managed key',
+                                                          icon: <SshKeyIcon id={editing.ssh_key_id} size="sm" />,
+                                                      },
+                                                  ]
                                                 : []),
-                                            ...sshKeys.map((k) => ({ value: String(k.id), label: k.name })),
+                                            ...sshKeys.map(sshKeyOption),
                                         ]}
                                     />
                                     {errors.ssh_key_id && (
@@ -745,7 +725,6 @@ export default function Servers({
                                         testing={testHttp.processing}
                                         onClick={testFormConnection}
                                         disabled={!data.host.trim() || !data.ssh_key_id}
-                                        className="size-10"
                                     />
                                 )}
                                 <Button

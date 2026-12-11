@@ -1,27 +1,17 @@
+import { RowMenu } from '../ListKit';
 import { router, useForm } from '@inertiajs/react';
-import { Ban, Clock, History, Pause, Pencil, Play, Plus, Server, Trash2 } from 'lucide-react';
+import { Ban, Clock, History, Pause, Play, Plus, Server } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
 import { cronError, describeCron } from '../../lib/cron';
 import { CardBody, CardFooter, CardHeader, CardMenu, ConfirmDialog, ListRegion, ViewCard, ViewGrid } from '../ListKit';
 import { DropdownMenuItem } from '../ui/dropdown';
 import { ServerOptionIcon } from '../OsLogo';
+import { ServerRef } from './ResourceIcons';
 import { Button } from '../ui/button';
 import { Checkbox } from '../ui/checkbox';
 import { SearchSelect } from '../ui/search-select';
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '../ui/sheet';
-import {
-    Chip,
-    DataTable,
-    PaginationFooter,
-    RowAction,
-    RowActions,
-    StatusBadge,
-    TableEmpty,
-    Td,
-    Th,
-    Tr,
-    usePagination,
-} from '../ui/table';
+import { Chip, DataTable, PaginationFooter, StatusBadge, TableEmpty, Td, Th, Tr, usePagination } from '../ui/table';
 import { CronScheduleInput } from './CronScheduleInput';
 import { FormErrors } from './FormErrors';
 import { cancelSchedule, isScheduleActive, ScheduleHistorySheet } from './ScheduleHistorySheet';
@@ -103,6 +93,9 @@ export function ScriptSchedules({
         return server ? server.name : `${host?.name ?? 'localhost'} (Panel)`;
     };
 
+    const scheduleServer = (item: ScriptSchedule) =>
+        item.scope === 'server' ? servers?.find((s) => s.id === item.server_id) : host;
+
     const serverName = (id: number | null | undefined) => servers?.find((s) => s.id === id)?.name ?? 'Server';
 
     const openCreate = () => {
@@ -142,37 +135,31 @@ export function ScriptSchedules({
         else post(createUrl, options);
     };
 
-    const rowActions = (item: ScriptSchedule) => (
+    const scheduleItems = (item: ScriptSchedule) => (
         <>
             {isScheduleActive(item.last_status) ? (
-                <RowAction label="Cancel run" danger onClick={() => cancelSchedule(item.id)}>
-                    <Ban className="size-3.5" />
-                </RowAction>
+                <DropdownMenuItem onClick={() => cancelSchedule(item.id)} className="gap-2 text-xs">
+                    <Ban className="size-3.5" /> Cancel run
+                </DropdownMenuItem>
             ) : (
-                <RowAction
-                    label="Run now"
+                <DropdownMenuItem
                     onClick={() => router.post(`/schedules/${item.id}/run`, {}, { preserveScroll: true })}
+                    className="gap-2 text-xs"
                 >
-                    <Play className="size-3.5" />
-                </RowAction>
+                    <Play className="size-3.5" /> Run now
+                </DropdownMenuItem>
             )}
-            <RowAction
-                label={item.enabled ? 'Pause' : 'Enable'}
+            <DropdownMenuItem
                 onClick={() =>
                     router.patch(`/schedules/${item.id}/enabled`, { enabled: !item.enabled }, { preserveScroll: true })
                 }
+                className="gap-2 text-xs"
             >
-                <Pause className="size-3.5" />
-            </RowAction>
-            <RowAction label="Run history" onClick={() => setHistoryId(item.id)}>
-                <History className="size-3.5" />
-            </RowAction>
-            <RowAction label="Edit" onClick={() => openEdit(item)}>
-                <Pencil className="size-3.5" />
-            </RowAction>
-            <RowAction label="Delete" danger onClick={() => setDeleteTarget(item)}>
-                <Trash2 className="size-3.5" />
-            </RowAction>
+                <Pause className="size-3.5" /> {item.enabled ? 'Pause' : 'Enable'}
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => setHistoryId(item.id)} className="gap-2 text-xs">
+                <History className="size-3.5" /> Run history
+            </DropdownMenuItem>
         </>
     );
 
@@ -188,12 +175,16 @@ export function ScriptSchedules({
                 <ViewGrid>
                     {schedules.map((item) => {
                         const target = item.scope === 'server' ? serverName(item.server_id) : 'localhost';
-                        const running = isScheduleActive(item.last_status);
                         const dot = !item.enabled
                             ? 'bg-muted-foreground/40'
                             : item.last_status === 'failed'
                               ? 'bg-red-500'
                               : 'bg-emerald-500';
+                        const statusLabel = !item.enabled
+                            ? 'Paused'
+                            : item.last_status === 'failed'
+                              ? 'Failed'
+                              : 'Active';
                         return (
                             <ViewCard key={item.id}>
                                 <CardHeader
@@ -203,72 +194,31 @@ export function ScriptSchedules({
                                         </span>
                                     }
                                     title={item.name}
-                                    subtitle={`${describeCron(item.cron_expression) ?? item.cron_expression} · ${target}`}
+                                    subtitle={describeCron(item.cron_expression) ?? item.cron_expression}
                                 >
                                     <CardMenu
                                         label="Schedule"
                                         onEdit={() => openEdit(item)}
                                         onDelete={() => setDeleteTarget(item)}
                                     >
-                                        {running ? (
-                                            <DropdownMenuItem
-                                                onClick={() => cancelSchedule(item.id)}
-                                                className="gap-2 text-xs"
-                                            >
-                                                <Ban className="size-3.5" /> Cancel run
-                                            </DropdownMenuItem>
-                                        ) : (
-                                            <DropdownMenuItem
-                                                onClick={() =>
-                                                    router.post(
-                                                        `/schedules/${item.id}/run`,
-                                                        {},
-                                                        { preserveScroll: true },
-                                                    )
-                                                }
-                                                className="gap-2 text-xs"
-                                            >
-                                                <Play className="size-3.5" /> Run now
-                                            </DropdownMenuItem>
-                                        )}
-                                        <DropdownMenuItem
-                                            onClick={() =>
-                                                router.patch(
-                                                    `/schedules/${item.id}/enabled`,
-                                                    { enabled: !item.enabled },
-                                                    { preserveScroll: true },
-                                                )
-                                            }
-                                            className="gap-2 text-xs"
-                                        >
-                                            <Pause className="size-3.5" /> {item.enabled ? 'Pause' : 'Enable'}
-                                        </DropdownMenuItem>
-                                        <DropdownMenuItem
-                                            onClick={() => setHistoryId(item.id)}
-                                            className="gap-2 text-xs"
-                                        >
-                                            <History className="size-3.5" /> Run history
-                                        </DropdownMenuItem>
+                                        {scheduleItems(item)}
                                     </CardMenu>
                                 </CardHeader>
-                                <CardBody>
-                                    <div className="rounded-md border border-border/60 bg-muted/40 px-2.5 py-2">
-                                        <pre
-                                            title={item.script?.trim() || undefined}
-                                            className="line-clamp-2 font-mono text-[11px] leading-relaxed break-words whitespace-pre-wrap text-foreground/80"
-                                        >
-                                            <span aria-hidden className="mr-1.5 select-none text-muted-foreground/60">
-                                                $
-                                            </span>
-                                            {item.script?.trim() || 'No script'}
-                                        </pre>
-                                    </div>
+                                <CardBody className="font-mono">
+                                    <p title={item.script?.trim() || undefined} className="truncate">
+                                        {item.script?.trim().split('\n')[0] || 'No script'}
+                                    </p>
                                 </CardBody>
                                 <CardFooter at={item.last_run_at} emptyLabel="Never run">
-                                    <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${dot}`} />
-                                    <span className="truncate">
-                                        {item.enabled ? 'Active' : 'Paused'}
-                                        {item.last_status && <span className="capitalize"> · {item.last_status}</span>}
+                                    <span className="flex shrink-0 items-center gap-1.5">
+                                        <span aria-hidden className={`size-1.5 rounded-full ${dot}`} />
+                                        <span className="font-medium text-foreground">{statusLabel}</span>
+                                    </span>
+                                    <span aria-hidden className="text-muted-foreground/40">
+                                        ·
+                                    </span>
+                                    <span className="flex min-w-0 items-center">
+                                        <ServerRef server={scheduleServer(item)}>{target}</ServerRef>
                                     </span>
                                 </CardFooter>
                             </ViewCard>
@@ -288,7 +238,7 @@ export function ScriptSchedules({
                                 Target
                             </Th>
                             <Th width={170}>Status</Th>
-                            <Th align="right" width={190}>
+                            <Th align="right" width={64}>
                                 Actions
                             </Th>
                         </>
@@ -311,7 +261,11 @@ export function ScriptSchedules({
                                     </span>
                                 </Td>
                                 <Td className="max-md:hidden">
-                                    <Chip>{item.scope === 'server' ? serverName(item.server_id) : 'localhost'}</Chip>
+                                    <Chip>
+                                        <ServerRef server={scheduleServer(item)}>
+                                            {item.scope === 'server' ? serverName(item.server_id) : 'localhost'}
+                                        </ServerRef>
+                                    </Chip>
                                 </Td>
                                 <Td>
                                     <span className="flex items-center gap-1.5">
@@ -326,7 +280,13 @@ export function ScriptSchedules({
                                     </span>
                                 </Td>
                                 <Td align="right">
-                                    <RowActions>{rowActions(item)}</RowActions>
+                                    <RowMenu
+                                        label={item.name}
+                                        onEdit={() => openEdit(item)}
+                                        onDelete={() => setDeleteTarget(item)}
+                                    >
+                                        {scheduleItems(item)}
+                                    </RowMenu>
                                 </Td>
                             </Tr>
                         );
@@ -388,7 +348,13 @@ export function ScriptSchedules({
                                                 )}
                                             </span>
                                         </div>
-                                        <div className="flex shrink-0 items-center gap-0.5">{rowActions(item)}</div>
+                                        <RowMenu
+                                            label={item.name}
+                                            onEdit={() => openEdit(item)}
+                                            onDelete={() => setDeleteTarget(item)}
+                                        >
+                                            {scheduleItems(item)}
+                                        </RowMenu>
                                     </li>
                                 );
                             })}
@@ -423,6 +389,7 @@ export function ScriptSchedules({
                         {servers && (
                             <WizardField label="Target" required>
                                 <SearchSelect
+                                    searchable
                                     aria-label="Target"
                                     searchPlaceholder="Search servers…"
                                     value={data.target}

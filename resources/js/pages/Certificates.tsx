@@ -1,3 +1,4 @@
+import { ServerRef, serverOption } from '../components/shared/ResourceIcons';
 import { Head, router, useForm, useHttp } from '@inertiajs/react';
 import { toast } from '../lib/toast';
 import { DataTable, TableFooter, Td, Th, Tr, usePagination } from '../components/ui/table';
@@ -28,6 +29,7 @@ import {
     CardBody,
     CardFooter,
     ViewToggle,
+    useViewMode,
     FilterMenu,
     ClearFilters,
 } from '../components/ListKit';
@@ -68,6 +70,7 @@ interface ServerOption {
     name: string;
     host: string;
     is_local: boolean | null;
+    os_info?: string | null;
 }
 
 interface CertificateRenewal {
@@ -113,6 +116,17 @@ function serverLabel(serverId: number | null, servers: ServerOption[]): string {
     const server = servers.find((s) => s.id === serverId);
     if (!server) return 'Unknown server';
     return server.is_local ? server.name : `${server.name} (${server.host})`;
+}
+
+function CertificateServer({ item, servers }: { item: CertificateItem; servers: ServerOption[] }) {
+    return (
+        <ServerRef
+            server={servers.find((s) => s.id === item.server_id)}
+            fallback={serverLabel(item.server_id, servers)}
+        >
+            {serverLabel(item.server_id, servers)}
+        </ServerRef>
+    );
 }
 
 function CertificateMenu({
@@ -190,7 +204,7 @@ export default function Certificates({
     const [search, setSearch] = useState('');
     const [serverFilter, setServerFilter] = useState('all');
     const [renewFilter, setRenewFilter] = useState('all');
-    const [view, setView] = useState<'grid' | 'list'>('grid');
+    const [view, setView] = useViewMode('certificates', 'grid');
     const [sheetOpen, setSheetOpen] = useState(false);
     const [editing, setEditing] = useState<CertificateItem | null>(null);
     const [historyTarget, setHistoryTarget] = useState<CertificateItem | null>(null);
@@ -384,16 +398,14 @@ export default function Certificates({
                     placeholder="Search certificates, directories, or servers..."
                 />
                 <SearchSelect
+                    searchable
                     variant="toolbar"
                     aria-label="Filter by server"
                     searchPlaceholder="Search servers…"
                     active={serverFilter !== 'all'}
                     value={serverFilter}
                     onValueChange={setServerFilter}
-                    options={[
-                        { value: 'all', label: 'All servers' },
-                        ...servers.map((s) => ({ value: String(s.id), label: s.name })),
-                    ]}
+                    options={[{ value: 'all', label: 'All servers' }, ...servers.map(serverOption)]}
                 />
                 <FilterMenu
                     title="Auto-renew"
@@ -466,10 +478,9 @@ export default function Certificates({
                                         />
                                     </CardHeader>
 
-                                    <CardBody className="space-y-1.5">
+                                    <CardBody className="space-y-1.5 overflow-hidden">
                                         <div className="flex items-center gap-1.5">
-                                            <HardDrive className="size-3 shrink-0" />
-                                            <span className="truncate">{serverLabel(item.server_id, servers)}</span>
+                                            <CertificateServer item={item} servers={servers} />
                                         </div>
                                         <div className="flex items-center gap-1.5">
                                             <KeyRound className="size-3 shrink-0" />
@@ -514,7 +525,7 @@ export default function Certificates({
                                 <Th width={140} className="max-lg:hidden">
                                     Private key
                                 </Th>
-                                <Th align="right" width={80}>
+                                <Th align="right" width={64}>
                                     Actions
                                 </Th>
                             </>
@@ -549,7 +560,7 @@ export default function Certificates({
                                         {item.auto_renew && <Chip>Auto-renew</Chip>}
                                     </Td>
                                     <Td muted className="max-lg:hidden">
-                                        {serverLabel(item.server_id, servers)}
+                                        <CertificateServer item={item} servers={servers} />
                                     </Td>
                                     <Td muted className="max-lg:hidden">
                                         {item.has_private_key ? 'Encrypted key' : 'No key'}
@@ -627,6 +638,7 @@ export default function Certificates({
                                 hint="The certificate is installed on this server's proxy."
                             >
                                 <SearchSelect
+                                    searchable
                                     aria-label="Target server"
                                     searchPlaceholder="Search servers…"
                                     placeholder="Select target server"
@@ -638,8 +650,9 @@ export default function Certificates({
                                     options={[
                                         { value: 'none', label: 'No server (stored only)' },
                                         ...servers.map((srv) => ({
-                                            value: String(srv.id),
+                                            ...serverOption(srv),
                                             label: serverLabel(srv.id, servers),
+                                            detail: undefined,
                                         })),
                                     ]}
                                 />

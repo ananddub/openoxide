@@ -1,3 +1,4 @@
+import { RowMenu } from '../components/ListKit';
 import { Head, router, useForm, useHttp } from '@inertiajs/react';
 import { Eye, Filter, EyeOff, HardDrive, Loader2, MoreVertical, Plus, Search } from 'lucide-react';
 import { type FormEvent, useMemo, useState } from 'react';
@@ -16,6 +17,7 @@ import {
     CardFooter,
     TestStatusLabel,
     ViewToggle,
+    useViewMode,
     FilterMenu,
     ClearFilters,
     TEST_OPTIONS,
@@ -42,8 +44,6 @@ import {
     usePagination,
     CellTitle,
     CellIcon,
-    RowActions,
-    RowAction,
     Chip,
     TestBadge,
 } from '../components/ui/table';
@@ -146,23 +146,6 @@ function destinationLine(d: Destination): string {
     return [d.bucket, d.region, d.endpoint].filter(Boolean).join(' · ');
 }
 
-function TestButton({ status, onTest }: { status: TestStatus; onTest: () => void }) {
-    const isTesting = status === 'testing';
-    return (
-        <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            disabled={isTesting}
-            onClick={onTest}
-            title={testConnectionLabel(isTesting)}
-            className="size-7 shrink-0 rounded-md text-muted-foreground hover:text-foreground"
-        >
-            <TestConnectionIcon testing={isTesting} result={status} />
-        </Button>
-    );
-}
-
 function KebabMenu({ onTest, onEdit, onDelete }: { onTest: () => void; onEdit: () => void; onDelete: () => void }) {
     return (
         <DropdownMenu>
@@ -199,7 +182,7 @@ export default function Destinations({ destinations }: { destinations: Destinati
     const [search, setSearch] = useState('');
     const [providerFilter, setProviderFilter] = useState<ProviderFilter>('All');
     const [testFilter, setTestFilter] = useState('all');
-    const [view, setView] = useState<'grid' | 'list'>('grid');
+    const [view, setView] = useViewMode('destinations', 'grid');
     const [sheetOpen, setSheetOpen] = useState(false);
     const [editing, setEditing] = useState<Destination | null>(null);
     const [deleteTarget, setDeleteTarget] = useState<Destination | null>(null);
@@ -361,7 +344,11 @@ export default function Destinations({ destinations }: { destinations: Destinati
                 successMessage: 'S3 destination connection test passed!',
                 failureMessage: 'S3 connection test failed.',
                 fixedSuccessMessage: true,
-                onResult: ({ ok }) => setCardTestStatus((prev) => ({ ...prev, [d.id]: ok ? 'success' : 'failed' })),
+                onResult: ({ ok }) =>
+                    setCardTestStatus((prev) => ({
+                        ...prev,
+                        [d.id]: ok ? 'success' : 'failed',
+                    })),
             }),
         );
     };
@@ -399,6 +386,7 @@ export default function Destinations({ destinations }: { destinations: Destinati
                 action={
                     <div className="flex items-center gap-2">
                         <ToolbarMenu
+                            searchable={false}
                             icon={Filter}
                             title="Provider"
                             active={providerFilter !== 'All'}
@@ -487,7 +475,6 @@ export default function Destinations({ destinations }: { destinations: Destinati
                                         subtitle={providerLabel(d.provider)}
                                     >
                                         <div className="flex shrink-0 items-center gap-1">
-                                            <TestButton status={status} onTest={() => testSavedDestination(d)} />
                                             <KebabMenu
                                                 onTest={() => testSavedDestination(d)}
                                                 onEdit={() => openEdit(d)}
@@ -495,9 +482,7 @@ export default function Destinations({ destinations }: { destinations: Destinati
                                             />
                                         </div>
                                     </CardHeader>
-                                    <CardBody className="line-clamp-2 font-mono break-all">
-                                        {destinationLine(d)}
-                                    </CardBody>
+                                    <CardBody className="font-mono">{destinationLine(d)}</CardBody>
                                     <CardFooter at={d.updated_at ?? d.created_at}>
                                         <TestStatusLabel status={status} />
                                     </CardFooter>
@@ -515,7 +500,7 @@ export default function Destinations({ destinations }: { destinations: Destinati
                                     Provider
                                 </Th>
                                 <Th width={140}>Status</Th>
-                                <Th align="right" width={100}>
+                                <Th align="right" width={64}>
                                     Actions
                                 </Th>
                             </>
@@ -545,20 +530,20 @@ export default function Destinations({ destinations }: { destinations: Destinati
                                         <TestBadge status={status} />
                                     </Td>
                                     <Td align="right">
-                                        <RowActions>
-                                            <RowAction
-                                                label={testConnectionLabel(status === 'testing')}
+                                        <RowMenu
+                                            label="Destination"
+                                            onEdit={() => openEdit(d)}
+                                            onDelete={() => setDeleteTarget(d)}
+                                        >
+                                            <DropdownMenuItem
                                                 disabled={status === 'testing'}
                                                 onClick={() => testSavedDestination(d)}
+                                                className="gap-2 text-xs"
                                             >
-                                                <TestConnectionIcon testing={status === 'testing'} />
-                                            </RowAction>
-                                            <KebabMenu
-                                                onTest={() => testSavedDestination(d)}
-                                                onEdit={() => openEdit(d)}
-                                                onDelete={() => setDeleteTarget(d)}
-                                            />
-                                        </RowActions>
+                                                <TestConnectionIcon testing={status === 'testing'} />{' '}
+                                                {testConnectionLabel(status === 'testing')}
+                                            </DropdownMenuItem>
+                                        </RowMenu>
                                     </Td>
                                 </Tr>
                             );
@@ -598,6 +583,7 @@ export default function Destinations({ destinations }: { destinations: Destinati
                                         searchPlaceholder="Search providers…"
                                         value={data.provider}
                                         onValueChange={handleProviderChange}
+                                        searchable
                                         options={PROVIDERS.map((p) => ({
                                             value: p.id,
                                             label: p.name,

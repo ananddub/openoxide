@@ -184,7 +184,12 @@ function insertNode(nodes: TraefikFileTreeNode[], path: string, kind: EntryKind,
         children: [],
     };
     const next =
-        rest.length > 0 ? { ...node, children: insertNode(node.children, rest.join('/'), kind, relative_path) } : node;
+        rest.length > 0
+            ? {
+                  ...node,
+                  children: insertNode(node.children, rest.join('/'), kind, relative_path),
+              }
+            : node;
 
     return [...nodes.filter((other) => other !== existing), next].sort(
         (a, b) =>
@@ -201,7 +206,9 @@ function resolveEntry(
     let name = typed.trim();
     const segments = name.split('/');
     if (segments.some((segment) => !/^[\w-][\w.-]*$/.test(segment))) {
-        return { error: 'Use letters, numbers, dot, dash or underscore. Names cannot start with a dot.' };
+        return {
+            error: 'Use letters, numbers, dot, dash or underscore. Names cannot start with a dot.',
+        };
     }
     if (kind === 'file' && !/\.ya?ml$/.test(name)) {
         if (segments[segments.length - 1].includes('.')) return { error: 'Only .yml and .yaml files can be created.' };
@@ -510,7 +517,9 @@ function TraefikLogsModal({
             setIsStreaming(false);
         };
         stream.addEventListener('output', (event) => {
-            const { text } = JSON.parse((event as MessageEvent<string>).data) as { text: string };
+            const { text } = JSON.parse((event as MessageEvent<string>).data) as {
+                text: string;
+            };
             setOutput((previous) => previous + text);
         });
         stream.addEventListener('done', finish);
@@ -954,7 +963,11 @@ export default function Infra({
         };
 
         setIsSaving(true);
-        saveHttp.transform(() => ({ path, content, skip_validation: skipValidation }));
+        saveHttp.transform(() => ({
+            path,
+            content,
+            skip_validation: skipValidation,
+        }));
         saveHttp
             .put(`/infra/servers/${selectedServer.id}/files/content`, {
                 onSuccess: () => {
@@ -1180,6 +1193,7 @@ export default function Infra({
                         placeholder="Select server"
                         value={String(selectedServer.id)}
                         onValueChange={(val) => router.get('/infra', { server: val }, { preserveScroll: true })}
+                        searchable
                         options={servers.map((srv) => ({
                             value: String(srv.id),
                             label: srv.name,
@@ -1323,7 +1337,9 @@ export default function Infra({
                                                         <Checkbox
                                                             checked={file.skipValidation}
                                                             onCheckedChange={(checked) =>
-                                                                patchTab(file.id, { skipValidation: checked === true })
+                                                                patchTab(file.id, {
+                                                                    skipValidation: checked === true,
+                                                                })
                                                             }
                                                         />
                                                         Skip YAML validation

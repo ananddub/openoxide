@@ -572,40 +572,11 @@ export default function Settings({
                         }
                     />
 
-                    {/* Segmented Category Tabs matching openoxide AuditCategoryTabs */}
-                    <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
-                        <div className="flex h-9 max-w-full shrink-0 items-center gap-0.5 overflow-x-auto rounded-lg border bg-card p-0.5">
-                            {(
-                                [
-                                    ['all', 'All', Layers],
-                                    ['access', 'Access', ShieldCheck],
-                                    ['deployments', 'Deployments', Rocket],
-                                    ['infrastructure', 'Infrastructure', Server],
-                                    ['settings', 'Settings', ClipboardList],
-                                ] as const
-                            ).map(([id, label, CIcon]) => (
-                                <button
-                                    key={id}
-                                    type="button"
-                                    onClick={() => setCategory(id)}
-                                    className={`flex shrink-0 cursor-pointer items-center gap-1.5 self-stretch rounded-md px-2.5 text-[13px] font-medium transition-colors ${
-                                        category === id
-                                            ? 'bg-accent text-foreground'
-                                            : 'text-muted-foreground hover:text-foreground'
-                                    }`}
-                                >
-                                    <CIcon className="size-3.5" strokeWidth={1.7} />
-                                    {label}
-                                    <span className="font-mono text-[11px] opacity-70">{categoryCounts[id] ?? 0}</span>
-                                </button>
-                            ))}
-                        </div>
-                    </div>
-
                     <Toolbar
                         action={
                             <>
                                 <SearchSelect
+                                    searchable
                                     variant="toolbar"
                                     aria-label="Filter by actor"
                                     searchPlaceholder="Search actors…"
@@ -633,6 +604,25 @@ export default function Settings({
                     >
                         <ToolbarSearch value={search} onChange={setSearch} placeholder="Search events" />
                         <FilterMenu
+                            title="Category"
+                            value={category}
+                            onChange={setCategory}
+                            options={(
+                                [
+                                    ['all', 'All', Layers],
+                                    ['access', 'Access', ShieldCheck],
+                                    ['deployments', 'Deployments', Rocket],
+                                    ['infrastructure', 'Infrastructure', Server],
+                                    ['settings', 'Settings', ClipboardList],
+                                ] as const
+                            ).map(([value, label, CIcon]) => ({
+                                value: value as string,
+                                label: `${label} (${categoryCounts[value] ?? 0})`,
+                                icon: <CIcon className="size-4 shrink-0 text-muted-foreground" />,
+                            }))}
+                        />
+                        <FilterMenu
+                            searchable
                             title="Resource"
                             value={resource}
                             onChange={setResource}

@@ -1,3 +1,4 @@
+import { RowMenu } from '../components/ListKit';
 import { Head, router, useForm, useHttp } from '@inertiajs/react';
 import {
     Check,
@@ -29,6 +30,7 @@ import {
     CardFooter,
     TestStatusLabel,
     ViewToggle,
+    useViewMode,
     FilterMenu,
     ClearFilters,
     TEST_OPTIONS,
@@ -56,8 +58,6 @@ import {
     usePagination,
     CellTitle,
     CellIcon,
-    RowActions,
-    RowAction,
     Chip,
     TestBadge,
 } from '../components/ui/table';
@@ -94,7 +94,12 @@ const VAULT_PROVIDERS = [
         chip: 'HashiCorp Vault',
         brand: { slug: 'vault', mono: true, fallback: KeyRound },
     },
-    { id: 'DOPPLER', label: 'Doppler', chip: 'Doppler', brand: { slug: 'doppler', fallback: KeyRound } },
+    {
+        id: 'DOPPLER',
+        label: 'Doppler',
+        chip: 'Doppler',
+        brand: { slug: 'doppler', fallback: KeyRound },
+    },
     {
         id: 'INFISICAL',
         label: 'Infisical',
@@ -194,7 +199,7 @@ export default function Vault({ providers }: { providers: VaultProvider[] }) {
     const [search, setSearch] = useState('');
     const [typeFilter, setTypeFilter] = useState('All');
     const [testFilter, setTestFilter] = useState('all');
-    const [view, setView] = useState<'grid' | 'list'>('grid');
+    const [view, setView] = useViewMode('vault', 'grid');
     const [sheetOpen, setSheetOpen] = useState(false);
     const [editing, setEditing] = useState<VaultProvider | null>(null);
     const [deleteTarget, setDeleteTarget] = useState<VaultProvider | null>(null);
@@ -348,7 +353,11 @@ export default function Vault({ providers }: { providers: VaultProvider[] }) {
                 successMessage: `${p.name} reachable`,
                 failureMessage: 'Vault connection test failed.',
                 fixedSuccessMessage: true,
-                onResult: ({ ok }) => setCardTestStatus((prev) => ({ ...prev, [p.id]: ok ? 'success' : 'failed' })),
+                onResult: ({ ok }) =>
+                    setCardTestStatus((prev) => ({
+                        ...prev,
+                        [p.id]: ok ? 'success' : 'failed',
+                    })),
             }),
         );
     };
@@ -555,7 +564,7 @@ export default function Vault({ providers }: { providers: VaultProvider[] }) {
                                 </Th>
                                 <Th className="max-lg:hidden">Reference</Th>
                                 <Th width={130}>Status</Th>
-                                <Th align="right" width={160}>
+                                <Th align="right" width={64}>
                                     Actions
                                 </Th>
                             </>
@@ -588,35 +597,31 @@ export default function Vault({ providers }: { providers: VaultProvider[] }) {
                                         <TestBadge status={status} />
                                     </Td>
                                     <Td align="right">
-                                        <RowActions>
-                                            <RowAction
-                                                label={testConnectionLabel(status === 'testing')}
+                                        <RowMenu
+                                            label="Provider"
+                                            onEdit={() => openEdit(p)}
+                                            onDelete={() => setDeleteTarget(p)}
+                                        >
+                                            <DropdownMenuItem
                                                 disabled={status === 'testing'}
                                                 onClick={() => testSavedProvider(p)}
+                                                className="gap-2 text-xs"
                                             >
-                                                <TestConnectionIcon testing={status === 'testing'} />
-                                            </RowAction>
-                                            <RowAction
-                                                label="Copy reference syntax"
+                                                <TestConnectionIcon testing={status === 'testing'} />{' '}
+                                                {testConnectionLabel(status === 'testing')}
+                                            </DropdownMenuItem>
+                                            <DropdownMenuItem
                                                 onClick={() => handleCopySyntax(p)}
+                                                className="gap-2 text-xs"
                                             >
                                                 {copiedId === p.id ? (
                                                     <Check className="size-3.5 text-success" />
                                                 ) : (
                                                     <Copy className="size-3.5" />
-                                                )}
-                                            </RowAction>
-                                            <RowAction label="Edit provider" onClick={() => openEdit(p)}>
-                                                <Pencil className="size-3.5" />
-                                            </RowAction>
-                                            <RowAction
-                                                label="Delete provider"
-                                                danger
-                                                onClick={() => setDeleteTarget(p)}
-                                            >
-                                                <Trash2 className="size-3.5" />
-                                            </RowAction>
-                                        </RowActions>
+                                                )}{' '}
+                                                Copy reference syntax
+                                            </DropdownMenuItem>
+                                        </RowMenu>
                                     </Td>
                                 </Tr>
                             );
@@ -664,6 +669,7 @@ export default function Vault({ providers }: { providers: VaultProvider[] }) {
                                                 config_json: buildConfigJson(nextType, mount, extraFields),
                                             }))
                                         }
+                                        searchable
                                         options={VAULT_PROVIDERS.map((p) => ({
                                             value: p.id,
                                             label: p.label,

@@ -74,12 +74,48 @@ const DB_KINDS: {
     port: number;
     icon: ComponentType<{ className?: string }>;
 }[] = [
-    { id: 'postgres', label: 'PostgreSQL', image: 'postgres:17', port: 5432, icon: PostgresqlIcon },
-    { id: 'mysql', label: 'MySQL', image: 'mysql:8', port: 3306, icon: MysqlIcon },
-    { id: 'mariadb', label: 'MariaDB', image: 'mariadb:11', port: 3306, icon: MariadbIcon },
-    { id: 'mongodb', label: 'MongoDB', image: 'mongo:7', port: 27017, icon: MongodbIcon },
-    { id: 'redis', label: 'Redis', image: 'redis:7', port: 6379, icon: RedisIcon },
-    { id: 'libsql', label: 'LibSQL', image: 'ghcr.io/turso-labs/libsql:latest', port: 8080, icon: LibsqlIcon },
+    {
+        id: 'postgres',
+        label: 'PostgreSQL',
+        image: 'postgres:17',
+        port: 5432,
+        icon: PostgresqlIcon,
+    },
+    {
+        id: 'mysql',
+        label: 'MySQL',
+        image: 'mysql:8',
+        port: 3306,
+        icon: MysqlIcon,
+    },
+    {
+        id: 'mariadb',
+        label: 'MariaDB',
+        image: 'mariadb:11',
+        port: 3306,
+        icon: MariadbIcon,
+    },
+    {
+        id: 'mongodb',
+        label: 'MongoDB',
+        image: 'mongo:7',
+        port: 27017,
+        icon: MongodbIcon,
+    },
+    {
+        id: 'redis',
+        label: 'Redis',
+        image: 'redis:7',
+        port: 6379,
+        icon: RedisIcon,
+    },
+    {
+        id: 'libsql',
+        label: 'LibSQL',
+        image: 'ghcr.io/turso-labs/libsql:latest',
+        port: 8080,
+        icon: LibsqlIcon,
+    },
 ];
 
 export const RESOURCE_PRESETS = [
@@ -90,7 +126,11 @@ export const RESOURCE_PRESETS = [
 ] as const;
 
 const SIZES = [
-    ...RESOURCE_PRESETS.map((p) => ({ id: p.id, label: p.label, detail: `${p.cpu} vCPU · ${p.mem}` })),
+    ...RESOURCE_PRESETS.map((p) => ({
+        id: p.id,
+        label: p.label,
+        detail: `${p.cpu} vCPU · ${p.mem}`,
+    })),
     { id: 'default', label: 'No limits', detail: 'Server default' },
     { id: 'custom', label: 'Custom', detail: 'Set your own' },
 ];
@@ -110,7 +150,12 @@ export function Disclosure({ title, hint, children }: { title: string; hint: str
     );
 }
 
-type Server = Named & { host: string; status: string; os_info?: string | null; is_local?: boolean | null };
+type Server = Named & {
+    host: string;
+    status: string;
+    os_info?: string | null;
+    is_local?: boolean | null;
+};
 
 type CreateProps = {
     open: boolean;
@@ -125,7 +170,11 @@ export function CreateServiceSheet({
     environments,
     vaultProviders,
     ...props
-}: CreateProps & { kind: ServiceKind; environments: Named[]; vaultProviders: Named[] }) {
+}: CreateProps & {
+    kind: ServiceKind;
+    environments: Named[];
+    vaultProviders: Named[];
+}) {
     return kind === 'database' ? (
         <CreateDatabaseSheet {...props} environments={environments} vaultProviders={vaultProviders} />
     ) : (
@@ -150,6 +199,7 @@ function ServerSelect({
                 value={value}
                 onValueChange={onValueChange}
                 placeholder="No servers yet. Add one before deploying."
+                searchable
                 options={servers.map((s) => ({
                     value: String(s.id),
                     label: s.name,
@@ -170,7 +220,11 @@ function CreateSimpleSheet({
     onClose,
 }: CreateProps & { kind: keyof typeof SIMPLE_KINDS }) {
     const meta = SIMPLE_KINDS[kind];
-    const form = useForm({ server_id: defaultServerId(servers), name: '', description: '' });
+    const form = useForm({
+        server_id: defaultServerId(servers),
+        name: '',
+        description: '',
+    });
     const { data, setData } = form;
 
     const submit = (e: FormEvent) => {
@@ -334,12 +388,19 @@ function CreateDatabaseSheet({
             cpu_limit: preset?.cpu ?? (custom ? customCpu.trim() : ''),
             memory_limit: preset?.mem ?? (custom ? customMem.trim() : ''),
         }));
-        form.post(`/projects/${project.id}/services`, { preserveScroll: true, onSuccess: onClose });
+        form.post(`/projects/${project.id}/services`, {
+            preserveScroll: true,
+            onSuccess: onClose,
+        });
     };
 
     const steps = [
         { id: 'source', label: 'Engine', summary: engine?.label },
-        { id: 'runtime', label: 'Server and size', summary: `${server?.name ?? 'No server'} · ${size?.label}` },
+        {
+            id: 'runtime',
+            label: 'Server and size',
+            summary: `${server?.name ?? 'No server'} · ${size?.label}`,
+        },
         { id: 'details', label: 'Name and settings', summary: data.name },
     ];
 
@@ -536,7 +597,11 @@ function CreateDatabaseSheet({
                             searchPlaceholder="Search environments…"
                             value={data.environment_id}
                             onValueChange={(v) => setData('environment_id', v)}
-                            options={environments.map((env) => ({ value: String(env.id), label: env.name }))}
+                            searchable
+                            options={environments.map((env) => ({
+                                value: String(env.id),
+                                label: env.name,
+                            }))}
                         />
                         <Button type="submit" disabled={!canContinue || form.processing} className="min-w-32">
                             {!last ? 'Continue' : form.processing ? 'Creating…' : 'Create database'}

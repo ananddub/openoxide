@@ -1,3 +1,4 @@
+import { RowMenu } from '../components/ListKit';
 import { Head, router, useForm, useHttp } from '@inertiajs/react';
 import { Eye, EyeOff, Loader2, MoreVertical, Package, Plus, Search } from 'lucide-react';
 import { type FormEvent, useMemo, useState } from 'react';
@@ -15,13 +16,14 @@ import {
     CardFooter,
     TestStatusLabel,
     ViewToggle,
+    useViewMode,
     FilterMenu,
     ClearFilters,
     TEST_OPTIONS,
     testOutcome,
 } from '../components/ListKit';
 import { RegistryIcon } from '../components/shared/RegistryIcon';
-import { ServerOptionIcon } from '../components/OsLogo';
+import { ServerRef, serverOption } from '../components/shared/ResourceIcons';
 import { FormErrors } from '../components/shared/FormErrors';
 import { WizardField } from '../components/shared/StepTimeline';
 import { Button } from '../components/ui/button';
@@ -43,8 +45,6 @@ import {
     usePagination,
     CellTitle,
     CellIcon,
-    RowActions,
-    RowAction,
     TestBadge,
 } from '../components/ui/table';
 import { connectionTestFeedback, savedStatusToTestStatus, type TestStatus } from '../lib/connectionTest';
@@ -71,23 +71,6 @@ interface ServerOption {
     name: string;
     is_local: boolean | null;
     os_info?: string | null;
-}
-
-function TestButton({ status, onTest }: { status: TestStatus; onTest: () => void }) {
-    const isTesting = status === 'testing';
-    return (
-        <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            disabled={isTesting}
-            onClick={onTest}
-            title={testConnectionLabel(isTesting)}
-            className="size-7 shrink-0 rounded-md text-muted-foreground hover:text-foreground"
-        >
-            <TestConnectionIcon testing={isTesting} result={status} />
-        </Button>
-    );
 }
 
 function KebabMenu({ onTest, onEdit, onDelete }: { onTest: () => void; onEdit: () => void; onDelete: () => void }) {
@@ -126,7 +109,7 @@ export default function Registry({ registries, servers }: { registries: Registry
     const [search, setSearch] = useState('');
     const [serverFilter, setServerFilter] = useState('all');
     const [testFilter, setTestFilter] = useState('all');
-    const [view, setView] = useState<'grid' | 'list'>('grid');
+    const [view, setView] = useViewMode('registry', 'grid');
     const [sheetOpen, setSheetOpen] = useState(false);
     const [editing, setEditing] = useState<RegistryItem | null>(null);
     const [deleteTarget, setDeleteTarget] = useState<RegistryItem | null>(null);
@@ -155,8 +138,8 @@ export default function Registry({ registries, servers }: { registries: Registry
     const cardTestHttp = useHttp<Record<string, never>>({});
 
     const serverMap = useMemo(() => {
-        const m = new Map<number, string>();
-        for (const s of servers) m.set(s.id, s.name);
+        const m = new Map<number, ServerOption>();
+        for (const s of servers) m.set(s.id, s);
         return m;
     }, [servers]);
 
@@ -210,7 +193,10 @@ export default function Registry({ registries, servers }: { registries: Registry
 
     const submit = (e: FormEvent) => {
         e.preventDefault();
-        transform((form) => ({ ...form, server_id: form.server_id ? Number(form.server_id) : null }));
+        transform((form) => ({
+            ...form,
+            server_id: form.server_id ? Number(form.server_id) : null,
+        }));
         const options = {
             preserveScroll: true,
             onSuccess: () => {
@@ -256,7 +242,11 @@ export default function Registry({ registries, servers }: { registries: Registry
                 successMessage: 'Registry connection test passed',
                 failureMessage: 'Registry connection test failed.',
                 fixedSuccessMessage: true,
-                onResult: ({ ok }) => setCardTestStatus((prev) => ({ ...prev, [r.id]: ok ? 'success' : 'failed' })),
+                onResult: ({ ok }) =>
+                    setCardTestStatus((prev) => ({
+                        ...prev,
+                        [r.id]: ok ? 'success' : 'failed',
+                    })),
             }),
         );
     };
@@ -291,20 +281,14 @@ export default function Registry({ registries, servers }: { registries: Registry
             <Toolbar action={<ViewToggle view={view} onChange={setView} />}>
                 <ToolbarSearch value={search} onChange={setSearch} placeholder="Search Registries" />
                 <SearchSelect
+                    searchable
                     variant="toolbar"
                     aria-label="Filter by server"
                     searchPlaceholder="Search servers…"
                     active={serverFilter !== 'all'}
                     value={serverFilter}
                     onValueChange={setServerFilter}
-                    options={[
-                        { value: 'all', label: 'All servers' },
-                        ...servers.map((s) => ({
-                            value: String(s.id),
-                            label: s.name,
-                            icon: <ServerOptionIcon server={s} />,
-                        })),
-                    ]}
+                    options={[{ value: 'all', label: 'All servers' }, ...servers.map(serverOption)]}
                 />
                 <FilterMenu
                     title="Connection test"
@@ -363,9 +347,9 @@ export default function Registry({ registries, servers }: { registries: Registry
                     <ViewGrid>
                         {filtered.map((r) => {
                             const status = cardTestStatus[r.id] ?? savedStatusToTestStatus(r.last_test_status);
-                            const serverLabel = r.server_id
-                                ? serverMap.get(r.server_id) || `Server #${r.server_id}`
-                                : 'localhost';
+                            const registryServer = (r.server_id ? serverMap.get(r.server_id) : host) ?? null;
+                            const serverLabel =
+                                registryServer?.name ?? (r.server_id ? `Server #${r.server_id}` : 'localhost');
                             return (
                                 <ViewCard key={r.id}>
                                     <CardHeader
@@ -378,7 +362,6 @@ export default function Registry({ registries, servers }: { registries: Registry
                                         subtitle={r.username}
                                     >
                                         <div className="flex shrink-0 items-center gap-1">
-                                            <TestButton status={status} onTest={() => testSavedRegistry(r)} />
                                             <KebabMenu
                                                 onTest={() => testSavedRegistry(r)}
                                                 onEdit={() => openEdit(r)}
@@ -386,10 +369,12 @@ export default function Registry({ registries, servers }: { registries: Registry
                                             />
                                         </div>
                                     </CardHeader>
-                                    <CardBody className="line-clamp-2 font-mono break-all">{r.registry_url}</CardBody>
+                                    <CardBody className="font-mono">{r.registry_url}</CardBody>
                                     <CardFooter at={r.updated_at ?? r.created_at}>
                                         <TestStatusLabel status={status} />
-                                        <span className="truncate">· {serverLabel}</span>
+                                        <span className="flex min-w-0 items-center gap-1.5 truncate">
+                                            ·<ServerRef server={registryServer}>{serverLabel}</ServerRef>
+                                        </span>
                                     </CardFooter>
                                 </ViewCard>
                             );
@@ -406,7 +391,7 @@ export default function Registry({ registries, servers }: { registries: Registry
                                     Server
                                 </Th>
                                 <Th width={140}>Status</Th>
-                                <Th align="right" width={100}>
+                                <Th align="right" width={64}>
                                     Actions
                                 </Th>
                             </>
@@ -433,28 +418,30 @@ export default function Registry({ registries, servers }: { registries: Registry
                                         {r.username}
                                     </Td>
                                     <Td muted className="max-md:hidden">
-                                        {r.server_id
-                                            ? serverMap.get(r.server_id) || `Server #${r.server_id}`
-                                            : 'localhost'}
+                                        <ServerRef server={(r.server_id ? serverMap.get(r.server_id) : host) ?? null}>
+                                            {r.server_id
+                                                ? (serverMap.get(r.server_id)?.name ?? `Server #${r.server_id}`)
+                                                : 'localhost'}
+                                        </ServerRef>
                                     </Td>
                                     <Td>
                                         <TestBadge status={status} />
                                     </Td>
                                     <Td align="right">
-                                        <RowActions>
-                                            <RowAction
-                                                label={testConnectionLabel(status === 'testing')}
+                                        <RowMenu
+                                            label="Registry"
+                                            onEdit={() => openEdit(r)}
+                                            onDelete={() => setDeleteTarget(r)}
+                                        >
+                                            <DropdownMenuItem
                                                 disabled={status === 'testing'}
                                                 onClick={() => testSavedRegistry(r)}
+                                                className="gap-2 text-xs"
                                             >
-                                                <TestConnectionIcon testing={status === 'testing'} />
-                                            </RowAction>
-                                            <KebabMenu
-                                                onTest={() => testSavedRegistry(r)}
-                                                onEdit={() => openEdit(r)}
-                                                onDelete={() => setDeleteTarget(r)}
-                                            />
-                                        </RowActions>
+                                                <TestConnectionIcon testing={status === 'testing'} />{' '}
+                                                {testConnectionLabel(status === 'testing')}
+                                            </DropdownMenuItem>
+                                        </RowMenu>
                                     </Td>
                                 </Tr>
                             );
@@ -583,11 +570,8 @@ export default function Registry({ registries, servers }: { registries: Registry
                                         searchPlaceholder="Search servers…"
                                         value={data.server_id}
                                         onValueChange={(v) => setData('server_id', v)}
-                                        options={servers.map((s) => ({
-                                            value: String(s.id),
-                                            label: s.name,
-                                            icon: <ServerOptionIcon server={s} />,
-                                        }))}
+                                        searchable
+                                        options={servers.map(serverOption)}
                                     />
                                 </WizardField>
                             </div>

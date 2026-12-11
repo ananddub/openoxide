@@ -1,3 +1,5 @@
+import { RowMenu } from '../ListKit';
+import { DropdownMenuItem } from '../ui/dropdown';
 import { router } from '@inertiajs/react';
 import { Activity, History, Loader2, RefreshCw, Search, Trash2, Zap } from 'lucide-react';
 import { useState } from 'react';
@@ -134,7 +136,10 @@ export function DeploymentsTab({
                     onChange={setStatusFilter}
                     options={[
                         { value: 'all', label: 'All statuses' },
-                        ...Object.entries(TONE_STYLE).map(([value, tone]) => ({ value, label: tone.label })),
+                        ...Object.entries(TONE_STYLE).map(([value, tone]) => ({
+                            value,
+                            label: tone.label,
+                        })),
                     ]}
                 />
                 {(search || statusFilter !== 'all') && (
@@ -169,7 +174,7 @@ export function DeploymentsTab({
                             <Th width={150} align="right">
                                 When
                             </Th>
-                            <Th width={120} align="right">
+                            <Th width={64} align="right">
                                 Actions
                             </Th>
                         </>
@@ -224,20 +229,15 @@ export function DeploymentsTab({
                                 </Td>
                                 <Td align="right">
                                     {canRollBack(d) ? (
-                                        <Button
-                                            type="button"
-                                            variant="outline"
-                                            size="sm"
-                                            disabled={isDeploying || isProcessing}
-                                            aria-label={`Roll back to deployment #${d.id}`}
-                                            onClick={(e) => {
-                                                e.stopPropagation();
-                                                setRollbackTarget(d);
-                                            }}
-                                        >
-                                            <History className="size-3.5" />
-                                            Rollback
-                                        </Button>
+                                        <RowMenu label={`Deployment #${d.id}`}>
+                                            <DropdownMenuItem
+                                                disabled={isDeploying || isProcessing}
+                                                onClick={() => setRollbackTarget(d)}
+                                                className="gap-2 text-xs"
+                                            >
+                                                <History className="size-3.5" /> Roll back to this deployment
+                                            </DropdownMenuItem>
+                                        </RowMenu>
                                     ) : d.id === currentId ? (
                                         <span className="text-[11px] text-muted-foreground">Current</span>
                                     ) : null}

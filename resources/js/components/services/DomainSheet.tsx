@@ -254,6 +254,7 @@ function DomainForm({ service, servers, domain, defaultServiceName, onClose }: D
                         <span className="text-xs font-medium text-foreground">Compose Service Name</span>
                         {pickService ? (
                             <SearchSelect
+                                searchable
                                 aria-label="Compose service"
                                 searchPlaceholder="Search services…"
                                 placeholder="Select a service"
@@ -293,6 +294,7 @@ function DomainForm({ service, servers, domain, defaultServiceName, onClose }: D
                         <span className="text-xs font-medium text-foreground">Container Port</span>
                         {pickPort ? (
                             <SearchSelect
+                                searchable
                                 aria-label="Container port"
                                 searchPlaceholder="Search ports…"
                                 value={port}
@@ -357,15 +359,15 @@ function DomainForm({ service, servers, domain, defaultServiceName, onClose }: D
                     {domain && (
                         <Button
                             type="button"
-                            variant="ghost"
+                            variant="outline"
                             onClick={() => deleteDomain(domain.id, onClose)}
-                            className="h-8 gap-1.5 text-xs text-destructive hover:text-destructive"
+                            className="text-destructive hover:text-destructive"
                         >
-                            <Trash2 className="size-3.5" /> Delete
+                            <Trash2 className="size-4" /> Delete
                         </Button>
                     )}
                 </div>
-                <Button type="button" onClick={saveDomain} disabled={saving} className="h-8 px-4 text-xs">
+                <Button type="button" onClick={saveDomain} disabled={saving}>
                     {saving ? 'Saving…' : domain ? 'Save changes' : 'New Domain'}
                 </Button>
             </SheetFooter>

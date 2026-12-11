@@ -5,7 +5,7 @@ import { defaultServerId } from '../../lib/servers';
 import { cn } from '../../lib/utils';
 import { bundledTemplateLogo } from '../shared/ServiceIcon';
 import { StepTimeline, WizardField } from '../shared/StepTimeline';
-import { SearchInput, ToolbarButton, ViewToggle } from '../ListKit';
+import { SearchInput, ToolbarButton, ViewToggle, useViewMode } from '../ListKit';
 import { Button } from '../ui/button';
 import { SearchSelect } from '../ui/search-select';
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '../ui/sheet';
@@ -119,7 +119,7 @@ export function TemplateGallerySheet({
     const [loadingCatalog, setLoadingCatalog] = useState(false);
     const [catalogError, setCatalogError] = useState<string | null>(null);
     const [search, setSearch] = useState('');
-    const [view, setView] = useState<'grid' | 'list'>('grid');
+    const [view, setView] = useViewMode('templategallerysheet', 'grid');
 
     const [selected, setSelected] = useState<TemplateMeta | null>(null);
     const [showDetail, setShowDetail] = useState(false);
@@ -276,7 +276,11 @@ export function TemplateGallerySheet({
     const server = servers.find((s) => String(s.id) === serverId);
 
     const steps = [
-        { id: 'template', label: 'Template', summary: [selected?.name, selected?.version].filter(Boolean).join(' · ') },
+        {
+            id: 'template',
+            label: 'Template',
+            summary: [selected?.name, selected?.version].filter(Boolean).join(' · '),
+        },
         { id: 'server', label: 'Server', summary: server?.name ?? 'No server' },
         { id: 'details', label: 'Name and settings', summary: name },
     ];
@@ -383,7 +387,7 @@ export function TemplateGallerySheet({
                                                 {tpl.description}
                                             </p>
                                             {tpl.tags?.length > 0 && (
-                                                <div className="flex flex-wrap gap-1">
+                                                <div className="flex flex-nowrap gap-1 overflow-hidden">
                                                     {tpl.tags.slice(0, 3).map((tag) => (
                                                         <span
                                                             key={tag}
@@ -555,6 +559,7 @@ export function TemplateGallerySheet({
                                                     value={serverId}
                                                     onValueChange={setServerId}
                                                     placeholder="No servers yet. Add one before deploying."
+                                                    searchable
                                                     options={servers.map((s) => ({
                                                         value: String(s.id),
                                                         label: s.name,
@@ -665,6 +670,7 @@ export function TemplateGallerySheet({
                                                 searchPlaceholder="Search environments…"
                                                 value={environmentId}
                                                 onValueChange={setEnvironmentId}
+                                                searchable
                                                 options={environments.map((env) => ({
                                                     value: String(env.id),
                                                     label: env.name,

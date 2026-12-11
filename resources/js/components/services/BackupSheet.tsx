@@ -4,7 +4,6 @@ import { useState } from 'react';
 import { cronError } from '../../lib/cron';
 import { toast } from '../../lib/toast';
 import { cn } from '../../lib/utils';
-import { DestinationIcon } from '../shared/DestinationIcon';
 import { composeVolumes, pastedCompose } from '../shared/compose';
 import { CronScheduleInput } from '../shared/CronScheduleInput';
 import { Button } from '../ui/button';
@@ -18,6 +17,7 @@ import {
     type ServiceDetail,
     type ServiceMountItem,
 } from './types';
+import { destinationOption } from '../shared/ResourceIcons';
 
 const CUSTOM_VOLUME = '__custom__';
 
@@ -145,6 +145,7 @@ function BackupForm({ service, mounts, destinations, backup, onClose }: BackupFo
                 <div className="flex flex-col gap-1.5">
                     <span className="text-xs font-medium text-foreground">Volume / Mount</span>
                     <SearchSelect
+                        searchable
                         aria-label="Volume / Mount"
                         searchPlaceholder="Search volumes…"
                         value={volumeChoice}
@@ -166,17 +167,13 @@ function BackupForm({ service, mounts, destinations, backup, onClose }: BackupFo
                 <label className="flex flex-col gap-1.5">
                     <span className="text-xs font-medium text-foreground">S3 Destination</span>
                     <SearchSelect
+                        searchable
                         aria-label="S3 Destination"
                         searchPlaceholder="Search destinations…"
                         placeholder={destinations.length ? 'Select a destination' : 'No S3 destinations yet'}
                         value={destinationId}
                         onValueChange={setDestinationId}
-                        options={destinations.map((d) => ({
-                            value: String(d.id),
-                            label: d.name,
-                            detail: d.bucket,
-                            icon: <DestinationIcon provider={d.provider} />,
-                        }))}
+                        options={destinations.map(destinationOption)}
                     />
                 </label>
                 <div className="flex flex-col gap-1.5">
@@ -211,30 +208,29 @@ function BackupForm({ service, mounts, destinations, backup, onClose }: BackupFo
                 </label>
             </div>
             <SheetFooter className="justify-between">
-                <div className="flex items-center gap-1">
+                <div className="flex items-center gap-2">
                     {backup && (
                         <>
                             <Button
                                 type="button"
-                                variant="ghost"
+                                variant="outline"
                                 onClick={() => deleteBackup(backup.id, onClose)}
-                                className="h-8 gap-1.5 text-xs text-destructive hover:text-destructive"
+                                className="text-destructive hover:text-destructive"
                             >
-                                <Trash2 className="size-3.5" /> Delete
+                                <Trash2 className="size-4" /> Delete
                             </Button>
                             <Button
                                 type="button"
-                                variant="ghost"
+                                variant="outline"
                                 title="Runs the saved settings"
                                 onClick={() => runBackup(backup.id)}
-                                className="h-8 gap-1.5 text-xs"
                             >
-                                <Play className="size-3.5" /> Run now
+                                <Play className="size-4" /> Run now
                             </Button>
                         </>
                     )}
                 </div>
-                <Button type="button" onClick={save} disabled={saving} className="h-8 px-4 text-xs">
+                <Button type="button" onClick={save} disabled={saving}>
                     {saving ? 'Saving…' : backup ? 'Save changes' : 'Create Backup Rule'}
                 </Button>
             </SheetFooter>

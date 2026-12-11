@@ -2,9 +2,18 @@ import { Head } from '@inertiajs/react';
 import { Plus, Server } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { ServerOptionIcon } from '../components/OsLogo';
+import { serverOption } from '../components/shared/ResourceIcons';
 import { Button } from '../components/ui/button';
 import { SearchSelect } from '../components/ui/search-select';
-import { ClearFilters, FilterMenu, SectionHeader, Toolbar, ToolbarSearch, ViewToggle } from '../components/ListKit';
+import {
+    ClearFilters,
+    FilterMenu,
+    SectionHeader,
+    Toolbar,
+    ToolbarSearch,
+    ViewToggle,
+    useViewMode,
+} from '../components/ListKit';
 import { ScriptSchedules, type ScheduleTarget, type ScriptSchedule } from '../components/shared/ScriptSchedules';
 
 const STATE_OPTIONS = [
@@ -27,7 +36,7 @@ export default function Schedules({ schedules, servers }: { schedules: ScriptSch
     const [state, setState] = useState('all');
     const [run, setRun] = useState('all');
     const [search, setSearch] = useState('');
-    const [view, setView] = useState<'grid' | 'list'>('grid');
+    const [view, setView] = useViewMode('schedules', 'grid');
 
     const targetOptions = [
         { value: 'all', label: 'All targets' },
@@ -40,7 +49,7 @@ export default function Schedules({ schedules, servers }: { schedules: ScriptSch
                 <Server className="size-4 shrink-0 text-muted-foreground" />
             ),
         },
-        ...remotes.map((s) => ({ value: `server:${s.id}`, label: s.name, icon: <ServerOptionIcon server={s} /> })),
+        ...remotes.map((s) => ({ ...serverOption(s), value: `server:${s.id}`, detail: undefined })),
     ];
 
     const visible = useMemo(() => {
@@ -94,6 +103,7 @@ export default function Schedules({ schedules, servers }: { schedules: ScriptSch
                                 searchPlaceholder="Search targets…"
                                 active={target !== 'all'}
                                 value={target}
+                                searchable
                                 options={targetOptions}
                                 onValueChange={setTarget}
                             />

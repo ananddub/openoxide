@@ -78,6 +78,7 @@ export function GeneralTab({
                     </div>
                     {servers.length > 0 && (
                         <SearchSelect
+                            searchable
                             aria-label="Server"
                             className="w-52"
                             searchPlaceholder="Search servers…"

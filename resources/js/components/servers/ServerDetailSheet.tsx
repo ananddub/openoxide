@@ -128,7 +128,7 @@ export function ServerDetailSheet({
 
                     {!server.is_local && (
                         <SheetFooter className="justify-between">
-                            <Button type="button" variant="ghost" className="text-danger" onClick={onDelete}>
+                            <Button type="button" variant="outline" className="text-danger" onClick={onDelete}>
                                 <Trash2 className="size-3.5" />
                                 Delete
                             </Button>

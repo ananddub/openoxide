@@ -1,5 +1,6 @@
+import { RowMenu } from '../ListKit';
 import { router } from '@inertiajs/react';
-import { HardDrive, Pause, Play, Plus, Power, RefreshCw, RotateCcw, Search, Trash2 } from 'lucide-react';
+import { ArrowRight, HardDrive, Pause, Play, Plus, Power, RefreshCw, RotateCcw, Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { describeCron } from '../../lib/cron';
 import { cn } from '../../lib/utils';
@@ -15,49 +16,32 @@ import {
     CardFooter,
     ViewGrid,
     ViewToggle,
+    useViewMode,
 } from '../ListKit';
 import { DropdownMenuItem } from '../ui/dropdown';
 import { BackupSheet, deleteBackup, runBackup } from './BackupSheet';
 import { ListEmpty } from './SettingsSheet';
 import { Button } from '../ui/button';
 import { type DestinationItem, type ServiceBackupItem, type ServiceDetail, type ServiceMountItem } from './types';
-import {
-    DataTable,
-    PaginationFooter,
-    Th,
-    Tr,
-    Td,
-    usePagination,
-    CellTitle,
-    CellIcon,
-    RowActions,
-    StatusBadge,
-} from '../ui/table';
+import { DataTable, PaginationFooter, Th, Tr, Td, usePagination, CellTitle, CellIcon, StatusBadge } from '../ui/table';
+
+const destinationLabel = (b: ServiceBackupItem, destinations: DestinationItem[]) => {
+    const dest = destinations.find((d) => d.id === b.destination_id);
+    const prefix = b.prefix || 'volume-backups/';
+
+    return dest ? `${dest.name} / ${prefix}` : prefix;
+};
 
 const backupPath = (b: ServiceBackupItem) => `${b.volume_name} → ${b.prefix || 'volume-backups/'}`;
 
 function StatusChip({ enabled }: { enabled: boolean }) {
     return (
-        <span
-            className={cn(
-                'shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-medium',
-                enabled
-                    ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
-                    : 'bg-foreground/[0.05] text-muted-foreground',
-            )}
-        >
-            {enabled ? 'Active' : 'Paused'}
-        </span>
-    );
-}
-
-function ScheduleChip({ cron }: { cron: string }) {
-    return (
-        <span
-            title={`Cron: ${cron} (UTC)`}
-            className="shrink-0 rounded-md bg-foreground/[0.05] px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground"
-        >
-            {describeCron(cron) ?? cron}
+        <span className="flex shrink-0 items-center gap-1.5">
+            <span
+                aria-hidden
+                className={cn('size-1.5 rounded-full', enabled ? 'bg-emerald-500' : 'bg-muted-foreground/40')}
+            />
+            <span className="font-medium text-foreground">{enabled ? 'Active' : 'Paused'}</span>
         </span>
     );
 }
@@ -70,7 +54,9 @@ function LastRun({ backup }: { backup: ServiceBackupItem }) {
 
     return (
         <span title={backup.last_output ?? undefined}>
-            <StatusBadge tone={tone}>Last run: {backup.last_status}</StatusBadge>
+            <StatusBadge tone={tone}>
+                {backup.last_status === 'succeeded' ? 'Last run ok' : `Last run ${backup.last_status}`}
+            </StatusBadge>
         </span>
     );
 }
@@ -95,7 +81,7 @@ export function BackupsTab({
     destinations: DestinationItem[];
 }) {
     const [query, setQuery] = useState('');
-    const [view, setView] = useState<'grid' | 'list'>('grid');
+    const [view, setView] = useViewMode('backupstab', 'grid');
     const [sheetOpen, setSheetOpen] = useState(false);
 
     const q = query.trim().toLowerCase();
@@ -115,55 +101,31 @@ export function BackupsTab({
 
     const pagination = usePagination(visible, 'service-backups');
 
-    const backupActions = (b: ServiceBackupItem) => (
+    const backupItems = (b: ServiceBackupItem) => (
         <>
-            <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                title="Run backup now"
-                onClick={() => runBackup(b.id)}
-                className="h-8 gap-1.5 text-xs text-muted-foreground hover:text-foreground"
-            >
-                <Play className="size-3.5" /> Run
-            </Button>
-            <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                title="Restore last backup"
+            <DropdownMenuItem onClick={() => runBackup(b.id)} className="gap-2 text-xs">
+                <Play className="size-3.5" /> Run now
+            </DropdownMenuItem>
+            <DropdownMenuItem
                 disabled={!b.last_object_key}
                 onClick={() => {
                     if (confirm(`Overwrite "${b.volume_name}" with the last backup?`)) {
                         router.post(`/service-backups/${b.id}/restores`, {}, { preserveScroll: true });
                     }
                 }}
-                className="size-8 text-muted-foreground hover:text-foreground"
+                className="gap-2 text-xs"
             >
-                <RotateCcw className="size-4" />
-            </Button>
-            <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                title={b.enabled ? 'Pause rule' : 'Resume rule'}
+                <RotateCcw className="size-3.5" /> Restore last backup
+            </DropdownMenuItem>
+            <DropdownMenuItem
                 onClick={() =>
                     router.patch(`/service-backups/${b.id}/enabled`, { enabled: !b.enabled }, { preserveScroll: true })
                 }
-                className="size-8 text-muted-foreground hover:text-foreground"
+                className="gap-2 text-xs"
             >
-                {b.enabled ? <Pause className="size-4" /> : <Power className="size-4" />}
-            </Button>
-            <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                title="Delete backup rule"
-                onClick={() => deleteBackup(b.id)}
-                className="size-8 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-            >
-                <Trash2 className="size-4" />
-            </Button>
+                {b.enabled ? <Pause className="size-3.5" /> : <Power className="size-3.5" />}
+                {b.enabled ? 'Pause rule' : 'Resume rule'}
+            </DropdownMenuItem>
         </>
     );
 
@@ -217,49 +179,35 @@ export function BackupsTab({
                 <ViewGrid>
                     {visible.map((b) => (
                         <ViewCard key={b.id} className={b.enabled ? undefined : 'opacity-70'}>
-                            <CardHeader icon={<BackupTile />} title={b.name}>
+                            <CardHeader
+                                icon={<BackupTile />}
+                                title={b.name}
+                                subtitle={
+                                    <span title={`Cron: ${b.cron_expression} (UTC)`}>
+                                        {describeCron(b.cron_expression) ?? b.cron_expression}
+                                    </span>
+                                }
+                            >
                                 <CardMenu label={b.name} onDelete={() => deleteBackup(b.id)}>
-                                    <DropdownMenuItem onClick={() => runBackup(b.id)} className="gap-2 text-xs">
-                                        <Play className="size-3.5" /> Run now
-                                    </DropdownMenuItem>
-                                    <DropdownMenuItem
-                                        disabled={!b.last_object_key}
-                                        onClick={() => {
-                                            if (confirm(`Overwrite "${b.volume_name}" with the last backup?`)) {
-                                                router.post(
-                                                    `/service-backups/${b.id}/restores`,
-                                                    {},
-                                                    { preserveScroll: true },
-                                                );
-                                            }
-                                        }}
-                                        className="gap-2 text-xs"
-                                    >
-                                        <RotateCcw className="size-3.5" /> Restore last backup
-                                    </DropdownMenuItem>
-                                    <DropdownMenuItem
-                                        onClick={() =>
-                                            router.patch(
-                                                `/service-backups/${b.id}/enabled`,
-                                                { enabled: !b.enabled },
-                                                { preserveScroll: true },
-                                            )
-                                        }
-                                        className="gap-2 text-xs"
-                                    >
-                                        {b.enabled ? <Pause className="size-3.5" /> : <Power className="size-3.5" />}
-                                        {b.enabled ? 'Pause rule' : 'Resume rule'}
-                                    </DropdownMenuItem>
+                                    {backupItems(b)}
                                 </CardMenu>
                             </CardHeader>
-                            <CardBody>
-                                <code className="block truncate rounded-md bg-foreground/[0.04] px-2 py-1 font-mono text-[11px] text-primary">
-                                    {backupPath(b)}
-                                </code>
+                            <CardBody className="overflow-visible">
+                                <div className="flex min-w-0 items-center gap-2 text-xs">
+                                    <span title={b.volume_name} className="min-w-0 truncate font-mono text-foreground">
+                                        {b.volume_name}
+                                    </span>
+                                    <ArrowRight className="size-3 shrink-0 text-muted-foreground/60" />
+                                    <span
+                                        title={destinationLabel(b, destinations)}
+                                        className="min-w-0 truncate text-muted-foreground"
+                                    >
+                                        {destinationLabel(b, destinations)}
+                                    </span>
+                                </div>
                             </CardBody>
                             <CardFooter at={b.updated_at ?? b.created_at}>
                                 <StatusChip enabled={b.enabled} />
-                                <ScheduleChip cron={b.cron_expression} />
                                 <LastRun backup={b} />
                             </CardFooter>
                         </ViewCard>
@@ -276,7 +224,7 @@ export function BackupsTab({
                                 Schedule
                             </Th>
                             <Th width={110}>State</Th>
-                            <Th align="right" width={140}>
+                            <Th align="right" width={64}>
                                 Actions
                             </Th>
                         </>
@@ -310,7 +258,9 @@ export function BackupsTab({
                                 <LastRun backup={b} />
                             </Td>
                             <Td align="right">
-                                <RowActions>{backupActions(b)}</RowActions>
+                                <RowMenu label={b.name} onDelete={() => deleteBackup(b.id)}>
+                                    {backupItems(b)}
+                                </RowMenu>
                             </Td>
                         </Tr>
                     ))}

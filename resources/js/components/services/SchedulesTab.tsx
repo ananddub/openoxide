@@ -1,5 +1,6 @@
+import { RowMenu } from '../ListKit';
 import { router } from '@inertiajs/react';
-import { Ban, Calendar, History, Pause, Play, Plus, Power, RefreshCw, Search, Trash2 } from 'lucide-react';
+import { Ban, Calendar, History, Pause, Play, Plus, Power, RefreshCw, Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { describeCron } from '../../lib/cron';
 import { cn } from '../../lib/utils';
@@ -15,6 +16,7 @@ import {
     CardMenu,
     ViewGrid,
     ViewToggle,
+    useViewMode,
     FilterMenu,
     ClearFilters,
 } from '../ListKit';
@@ -24,49 +26,16 @@ import { ListEmpty } from './SettingsSheet';
 import { Button } from '../ui/button';
 import { DropdownMenuItem } from '../ui/dropdown';
 import { type ScheduleItem, type ServiceDetail } from './types';
-import {
-    DataTable,
-    PaginationFooter,
-    Th,
-    Tr,
-    Td,
-    usePagination,
-    CellTitle,
-    CellIcon,
-    RowActions,
-    StatusBadge,
-} from '../ui/table';
+import { DataTable, PaginationFooter, Th, Tr, Td, usePagination, CellTitle, CellIcon, StatusBadge } from '../ui/table';
 
 function StatusChip({ enabled }: { enabled: boolean }) {
     return (
-        <span
-            className={cn(
-                'shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-medium',
-                enabled
-                    ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
-                    : 'bg-foreground/[0.05] text-muted-foreground',
-            )}
-        >
-            {enabled ? 'Active' : 'Paused'}
-        </span>
-    );
-}
-
-function TextChip({ expression }: { expression: string }) {
-    return (
-        <span className="shrink-0 rounded-md bg-foreground/[0.05] px-1.5 py-0.5 font-mono text-[10px] font-medium text-muted-foreground">
-            {expression}
-        </span>
-    );
-}
-
-function ScheduleChip({ cron }: { cron: string }) {
-    return (
-        <span
-            title={`Cron: ${cron} (UTC)`}
-            className="shrink-0 rounded-md bg-foreground/[0.05] px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground"
-        >
-            {describeCron(cron) ?? cron}
+        <span className="flex shrink-0 items-center gap-1.5">
+            <span
+                aria-hidden
+                className={cn('size-1.5 rounded-full', enabled ? 'bg-emerald-500' : 'bg-muted-foreground/40')}
+            />
+            <span className="font-medium text-foreground">{enabled ? 'Active' : 'Paused'}</span>
         </span>
     );
 }
@@ -82,7 +51,7 @@ function JobTile() {
 export function SchedulesTab({ service, schedules }: { service: ServiceDetail; schedules: ScheduleItem[] }) {
     const [query, setQuery] = useState('');
     const [stateFilter, setStateFilter] = useState('all');
-    const [view, setView] = useState<'grid' | 'list'>('grid');
+    const [view, setView] = useViewMode('schedulestab', 'grid');
     const [sheetOpen, setSheetOpen] = useState(false);
     const [historyId, setHistoryId] = useState<number | null>(null);
 
@@ -103,46 +72,21 @@ export function SchedulesTab({ service, schedules }: { service: ServiceDetail; s
 
     const pagination = usePagination(visible, 'service-schedules');
 
-    const jobActions = (job: ScheduleItem) => (
+    const jobItems = (job: ScheduleItem) => (
         <>
             {isScheduleActive(job.last_status) ? (
-                <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    title="Cancel run"
-                    onClick={() => cancelSchedule(job.id)}
-                    className="h-8 gap-1.5 text-xs text-destructive"
-                >
-                    <Ban className="size-3.5" /> Cancel
-                </Button>
+                <DropdownMenuItem onClick={() => cancelSchedule(job.id)} className="gap-2 text-xs">
+                    <Ban className="size-3.5" /> Cancel run
+                </DropdownMenuItem>
             ) : (
-                <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    title="Run now"
-                    onClick={() => runSchedule(service.id, job.id)}
-                    className="h-8 gap-1.5 text-xs text-muted-foreground hover:text-foreground"
-                >
-                    <Play className="size-3.5" /> Run
-                </Button>
+                <DropdownMenuItem onClick={() => runSchedule(service.id, job.id)} className="gap-2 text-xs">
+                    <Play className="size-3.5" /> Run now
+                </DropdownMenuItem>
             )}
-            <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                title="Run history"
-                onClick={() => setHistoryId(job.id)}
-                className="size-8 text-muted-foreground hover:text-foreground"
-            >
-                <History className="size-4" />
-            </Button>
-            <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                title={job.enabled ? 'Pause job' : 'Resume job'}
+            <DropdownMenuItem onClick={() => setHistoryId(job.id)} className="gap-2 text-xs">
+                <History className="size-3.5" /> Run history
+            </DropdownMenuItem>
+            <DropdownMenuItem
                 onClick={() =>
                     router.patch(
                         `/services/${service.id}/schedules/${job.id}/enabled`,
@@ -150,20 +94,11 @@ export function SchedulesTab({ service, schedules }: { service: ServiceDetail; s
                         { preserveScroll: true },
                     )
                 }
-                className="size-8 text-muted-foreground hover:text-foreground"
+                className="gap-2 text-xs"
             >
-                {job.enabled ? <Pause className="size-4" /> : <Power className="size-4" />}
-            </Button>
-            <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                title="Delete job"
-                onClick={() => deleteSchedule(service.id, job.id)}
-                className="size-8 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-            >
-                <Trash2 className="size-4" />
-            </Button>
+                {job.enabled ? <Pause className="size-3.5" /> : <Power className="size-3.5" />}
+                {job.enabled ? 'Pause job' : 'Resume job'}
+            </DropdownMenuItem>
         </>
     );
 
@@ -234,50 +169,30 @@ export function SchedulesTab({ service, schedules }: { service: ServiceDetail; s
                 <ViewGrid>
                     {visible.map((job) => (
                         <ViewCard key={job.id} className={job.enabled ? undefined : 'opacity-70'}>
-                            <CardHeader icon={<JobTile />} title={job.name}>
+                            <CardHeader
+                                icon={<JobTile />}
+                                title={job.name}
+                                subtitle={
+                                    <span title={`Cron: ${job.cron_expression} (UTC)`}>
+                                        {describeCron(job.cron_expression) ?? job.cron_expression}
+                                    </span>
+                                }
+                            >
                                 <CardMenu label={job.name} onDelete={() => deleteSchedule(service.id, job.id)}>
-                                    {isScheduleActive(job.last_status) ? (
-                                        <DropdownMenuItem
-                                            onClick={() => cancelSchedule(job.id)}
-                                            className="gap-2 text-xs"
-                                        >
-                                            <Ban className="size-3.5" /> Cancel run
-                                        </DropdownMenuItem>
-                                    ) : (
-                                        <DropdownMenuItem
-                                            onClick={() => runSchedule(service.id, job.id)}
-                                            className="gap-2 text-xs"
-                                        >
-                                            <Play className="size-3.5" /> Run now
-                                        </DropdownMenuItem>
-                                    )}
-                                    <DropdownMenuItem onClick={() => setHistoryId(job.id)} className="gap-2 text-xs">
-                                        <History className="size-3.5" /> Run history
-                                    </DropdownMenuItem>
-                                    <DropdownMenuItem
-                                        onClick={() =>
-                                            router.patch(
-                                                `/services/${service.id}/schedules/${job.id}/enabled`,
-                                                { enabled: !job.enabled },
-                                                { preserveScroll: true },
-                                            )
-                                        }
-                                        className="gap-2 text-xs"
-                                    >
-                                        {job.enabled ? <Pause className="size-3.5" /> : <Power className="size-3.5" />}
-                                        {job.enabled ? 'Pause job' : 'Resume job'}
-                                    </DropdownMenuItem>
+                                    {jobItems(job)}
                                 </CardMenu>
                             </CardHeader>
-                            <CardBody>
-                                <code className="block truncate rounded-md bg-foreground/[0.04] px-2 py-1 font-mono text-[11px] text-primary">
-                                    {job.command}
-                                </code>
+                            <CardBody className="overflow-visible">
+                                <span title={job.command} className="block truncate font-mono text-[11px]">
+                                    <span className="select-none text-muted-foreground/50">$ </span>
+                                    <span className="text-foreground/80">{job.command}</span>
+                                </span>
                             </CardBody>
                             <CardFooter at={job.updated_at ?? job.created_at}>
                                 <StatusChip enabled={job.enabled} />
-                                <ScheduleChip cron={job.cron_expression} />
-                                <TextChip expression={job.service_name ?? 'server host'} />
+                                <span title="Runs in" className="min-w-0 truncate">
+                                    {job.service_name ?? 'server host'}
+                                </span>
                             </CardFooter>
                         </ViewCard>
                     ))}
@@ -292,7 +207,7 @@ export function SchedulesTab({ service, schedules }: { service: ServiceDetail; s
                                 Schedule
                             </Th>
                             <Th width={110}>State</Th>
-                            <Th align="right" width={140}>
+                            <Th align="right" width={64}>
                                 Actions
                             </Th>
                         </>
@@ -324,7 +239,9 @@ export function SchedulesTab({ service, schedules }: { service: ServiceDetail; s
                                 </StatusBadge>
                             </Td>
                             <Td align="right">
-                                <RowActions>{jobActions(job)}</RowActions>
+                                <RowMenu label={job.name} onDelete={() => deleteSchedule(service.id, job.id)}>
+                                    {jobItems(job)}
+                                </RowMenu>
                             </Td>
                         </Tr>
                     ))}

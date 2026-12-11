@@ -1,5 +1,6 @@
+import { RowMenu } from '../components/ListKit';
 import { Head, router, useForm } from '@inertiajs/react';
-import { Folder, Loader2, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Folder, Loader2, Plus } from 'lucide-react';
 import { type FormEvent, useMemo, useState } from 'react';
 import { DataTable, TableFooter, Td, Th, Tr, usePagination } from '../components/ui/table';
 import {
@@ -10,6 +11,7 @@ import {
     ToolbarSearch,
     ViewGrid,
     ViewToggle,
+    useViewMode,
     FilterMenu,
     ClearFilters,
 } from '../components/ListKit';
@@ -18,7 +20,7 @@ import { TagBadge } from '../components/shared/TagBadge';
 import { TagSelector, type TagItem } from '../components/shared/TagSelector';
 import { Button } from '../components/ui/button';
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '../components/ui/sheet';
-import { RowActions, RowAction } from '../components/ui/table';
+import {} from '../components/ui/table';
 
 interface Project {
     id: number;
@@ -37,7 +39,7 @@ export default function Projects({ projects, tags }: { projects: Project[]; tags
     const [search, setSearch] = useState('');
     const [serviceFilter, setServiceFilter] = useState('all');
     const [selectedFilterTags, setSelectedFilterTags] = useState<string[]>([]);
-    const [view, setView] = useState<'grid' | 'list'>('grid');
+    const [view, setView] = useViewMode('projects', 'grid');
     const [createOpen, setCreateOpen] = useState(false);
     const [editing, setEditing] = useState<Project | null>(null);
     const [deleteTarget, setDeleteTarget] = useState<Project | null>(null);
@@ -195,7 +197,7 @@ export default function Projects({ projects, tags }: { projects: Project[]; tags
                                 <Th first>Project</Th>
                                 <Th className="max-md:hidden">Tags</Th>
                                 <Th align="right">Services</Th>
-                                <Th align="right" width={96}>
+                                <Th align="right" width={64}>
                                     Actions
                                 </Th>
                             </>
@@ -239,14 +241,11 @@ export default function Projects({ projects, tags }: { projects: Project[]; tags
                                     {project.services_count ?? 0}
                                 </Td>
                                 <Td align="right">
-                                    <RowActions>
-                                        <RowAction label="Edit project" onClick={() => openEdit(project)}>
-                                            <Pencil className="size-3.5" />
-                                        </RowAction>
-                                        <RowAction label="Delete" danger onClick={() => setDeleteTarget(project)}>
-                                            <Trash2 className="size-3.5" />
-                                        </RowAction>
-                                    </RowActions>
+                                    <RowMenu
+                                        label="Project"
+                                        onEdit={() => openEdit(project)}
+                                        onDelete={() => setDeleteTarget(project)}
+                                    />
                                 </Td>
                             </Tr>
                         ))}

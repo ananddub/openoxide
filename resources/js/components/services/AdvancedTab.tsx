@@ -430,6 +430,7 @@ export function AdvancedTab({
                             <div className="grid gap-4 sm:grid-cols-2">
                                 <SheetField label="Target server">
                                     <SearchSelect
+                                        searchable
                                         aria-label="Target server"
                                         searchPlaceholder="Search servers…"
                                         value={serverId}
@@ -451,6 +452,7 @@ export function AdvancedTab({
                                 </SheetField>
                                 <SheetField label="Environment">
                                     <SearchSelect
+                                        searchable
                                         aria-label="Environment"
                                         searchPlaceholder="Search environments…"
                                         value={envId}

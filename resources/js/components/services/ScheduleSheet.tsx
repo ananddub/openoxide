@@ -122,30 +122,29 @@ function ScheduleForm({ service, schedule, defaultServiceName, onClose }: Schedu
                 </label>
             </div>
             <SheetFooter className="justify-between">
-                <div className="flex items-center gap-1">
+                <div className="flex items-center gap-2">
                     {schedule && (
                         <>
                             <Button
                                 type="button"
-                                variant="ghost"
+                                variant="outline"
                                 onClick={() => deleteSchedule(service.id, schedule.id, onClose)}
-                                className="h-8 gap-1.5 text-xs text-destructive hover:text-destructive"
+                                className="text-destructive hover:text-destructive"
                             >
-                                <Trash2 className="size-3.5" /> Delete
+                                <Trash2 className="size-4" /> Delete
                             </Button>
                             <Button
                                 type="button"
-                                variant="ghost"
+                                variant="outline"
                                 title="Runs the saved settings"
                                 onClick={() => runSchedule(service.id, schedule.id)}
-                                className="h-8 gap-1.5 text-xs"
                             >
-                                <Play className="size-3.5" /> Run now
+                                <Play className="size-4" /> Run now
                             </Button>
                         </>
                     )}
                 </div>
-                <Button type="button" onClick={save} disabled={saving} className="h-8 px-4 text-xs">
+                <Button type="button" onClick={save} disabled={saving}>
                     {saving ? 'Saving…' : schedule ? 'Save changes' : 'Create Cron Job'}
                 </Button>
             </SheetFooter>

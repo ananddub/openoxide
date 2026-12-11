@@ -44,6 +44,7 @@ export function ContainerSelect({
     return (
         <>
             <SearchSelect
+                searchable
                 aria-label="Container"
                 className="bg-background"
                 searchPlaceholder="Search containers…"

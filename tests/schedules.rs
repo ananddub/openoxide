@@ -568,7 +568,7 @@ fn the_schedules_page_only_calls_routes_that_exist() {
     let page = include_str!("../resources/js/components/shared/ScriptSchedules.tsx");
 
     assert!(!page.contains("/toggle"));
-    assert_eq!(page.matches("/enabled`").count(), 2);
+    assert_eq!(page.matches("/enabled`").count(), 1);
 }
 
 async fn user(email: &str) -> laravel::Result<User> {

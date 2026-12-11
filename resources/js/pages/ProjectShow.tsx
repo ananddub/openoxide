@@ -36,6 +36,7 @@ import { setPageContext } from '../lib/pageContextNav';
 import { ServiceIcon } from '../components/shared/ServiceIcon';
 import { GitSourceFields } from '../components/shared/GitSourceFields';
 import { DockerIcon } from '../components/icons/BrandLogos';
+import { registryOption, serverOption } from '../components/shared/ResourceIcons';
 
 type ServiceKind = 'app' | 'compose' | 'database';
 
@@ -92,6 +93,7 @@ interface ServerItem {
     name: string;
     host: string;
     status: string;
+    os_info?: string | null;
 }
 
 interface GitProviderItem {
@@ -184,7 +186,9 @@ export default function ProjectShow({
     vaultProviders,
 }: ProjectShowProps) {
     useEffect(() => {
-        setPageContext({ breadcrumbs: [{ label: 'Projects', href: '/projects' }, { label: project.name }] });
+        setPageContext({
+            breadcrumbs: [{ label: 'Projects', href: '/projects' }, { label: project.name }],
+        });
         return () => setPageContext(null);
     }, [project.name]);
 
@@ -286,7 +290,7 @@ export default function ProjectShow({
             {feeds}
             <div className="flex w-full flex-col gap-6">
                 {/* SectionHeader matching openoxide */}
-                <div className="-mx-4 flex flex-col gap-3 px-4 pb-1 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex flex-col gap-3 pb-1 sm:flex-row sm:items-center sm:justify-between">
                     <div className="min-w-0">
                         <div className="flex items-center gap-2">
                             <h1 className="truncate text-lg font-semibold tracking-tight text-foreground">
@@ -355,6 +359,7 @@ export default function ProjectShow({
                 <div className="flex w-full flex-wrap items-center gap-3">
                     <div className="flex shrink-0 items-center gap-1.5">
                         <SearchSelect
+                            searchable
                             variant="toolbar"
                             aria-label="Environment"
                             active
@@ -714,19 +719,21 @@ function EditServiceSheet({
                                 searchPlaceholder="Search environments…"
                                 value={form.data.environment_id || 'none'}
                                 onValueChange={(v) => form.setData('environment_id', v === 'none' ? '' : v)}
-                                options={environments.map((ev) => ({ value: String(ev.id), label: ev.name }))}
+                                searchable
+                                options={environments.map((ev) => ({
+                                    value: String(ev.id),
+                                    label: ev.name,
+                                }))}
                             />
                         </WizardField>
                         <WizardField label="Server">
                             <SearchSelect
+                                searchable
                                 aria-label="Server"
                                 searchPlaceholder="Search servers…"
                                 value={form.data.server_id}
                                 onValueChange={(v) => form.setData('server_id', v)}
-                                options={[
-                                    { value: 'none', label: 'No server' },
-                                    ...servers.map((s) => ({ value: String(s.id), label: s.name })),
-                                ]}
+                                options={[{ value: 'none', label: 'No server' }, ...servers.map(serverOption)]}
                             />
                         </WizardField>
                     </div>
@@ -846,13 +853,14 @@ function EditServiceSheet({
                             <div className="grid grid-cols-2 gap-3">
                                 <WizardField label="Registry">
                                     <SearchSelect
+                                        searchable
                                         aria-label="Registry"
                                         searchPlaceholder="Search registries…"
                                         value={form.data.registry_id || 'none'}
                                         onValueChange={(v) => form.setData('registry_id', v === 'none' ? '' : v)}
                                         options={[
                                             { value: 'none', label: 'Default' },
-                                            ...registries.map((r) => ({ value: String(r.id), label: r.name })),
+                                            ...registries.map(registryOption),
                                         ]}
                                     />
                                 </WizardField>

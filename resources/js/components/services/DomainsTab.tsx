@@ -1,3 +1,4 @@
+import { RowMenu } from '../ListKit';
 import { router } from '@inertiajs/react';
 import {
     ArrowUpDown,
@@ -28,6 +29,7 @@ import {
     ToolbarSearch,
     ViewCard,
     ViewToggle,
+    useViewMode,
 } from '../ListKit';
 import { deleteDomain, type DomainValidation, DomainSheet } from './DomainSheet';
 import { csrfToken } from '../../lib/csrfToken';
@@ -43,18 +45,7 @@ import {
 } from '../ui/dropdown';
 import { type ServerItem, type ServiceDetail, type ServiceDomainItem } from './types';
 import { copyText } from '../../lib/clipboard';
-import {
-    DataTable,
-    PaginationFooter,
-    Th,
-    Tr,
-    Td,
-    usePagination,
-    CellTitle,
-    CellIcon,
-    RowActions,
-    RowAction,
-} from '../ui/table';
+import { DataTable, PaginationFooter, Th, Tr, Td, usePagination, CellTitle, CellIcon } from '../ui/table';
 
 type TlsFilter = 'all' | 'https' | 'http';
 
@@ -206,12 +197,26 @@ function DomainCardItem({
                 </DropdownMenu>
             </CardHeader>
 
-            <CardBody className="flex flex-wrap items-center gap-1.5">
-                <DomainChips domain={domain} />
-            </CardBody>
+            <CardBody>{domain.https ? certLabel(domain.certificate_type) : 'No TLS certificate'}</CardBody>
 
             <CardFooter at={domain.updated_at ?? domain.created_at}>
-                <span className="font-mono">port {domain.port || 80}</span>
+                <span className="flex shrink-0 items-center gap-1.5">
+                    <span
+                        aria-hidden
+                        className={cn(
+                            'size-1.5 rounded-full',
+                            domain.https ? 'bg-emerald-500' : 'bg-muted-foreground/40',
+                        )}
+                    />
+                    <span className="font-medium text-foreground">{domain.https ? 'HTTPS' : 'HTTP'}</span>
+                </span>
+                <span aria-hidden className="text-muted-foreground/40">
+                    ·
+                </span>
+                <span title={domain.service_name ?? undefined} className="min-w-0 truncate">
+                    {domain.service_name ?? 'No service'}
+                </span>
+                <span className="shrink-0 font-mono">:{domain.port || 80}</span>
             </CardFooter>
         </ViewCard>
     );
@@ -228,7 +233,7 @@ export function DomainsTab({
 }) {
     const [query, setQuery] = useState('');
     const [tls, setTls] = useState<TlsFilter>('all');
-    const [view, setView] = useState<'grid' | 'list'>('grid');
+    const [view, setView] = useViewMode('domainstab', 'grid');
     const [sheetOpen, setSheetOpen] = useState(false);
     const [editing, setEditing] = useState<ServiceDomainItem | null>(null);
     const [validating, setValidating] = useState<Record<number, boolean>>({});
@@ -402,7 +407,7 @@ export function DomainsTab({
                                     Port
                                 </Th>
                                 <Th>Routing</Th>
-                                <Th align="right" width={130}>
+                                <Th align="right" width={64}>
                                     Actions
                                 </Th>
                             </>
@@ -438,42 +443,38 @@ export function DomainsTab({
                                     {d.port || 80}
                                 </Td>
                                 <Td>
-                                    <div className="flex flex-wrap items-center gap-1.5">
+                                    <div className="flex items-center gap-1.5 overflow-hidden">
                                         <DomainChips domain={d} />
                                         {validations[d.id] && <ValidationBadge validation={validations[d.id]} />}
                                     </div>
                                 </Td>
                                 <Td align="right">
-                                    <RowActions>
-                                        <RowAction
-                                            label={validating[d.id] ? 'Validating…' : 'Validate'}
+                                    <RowMenu
+                                        label={d.host}
+                                        onEdit={() => openEdit(d)}
+                                        onDelete={() => deleteDomain(d.id)}
+                                    >
+                                        <DropdownMenuItem
                                             disabled={validating[d.id]}
-                                            onClick={(e) => {
-                                                e.stopPropagation();
-                                                void validateDomain(d);
-                                            }}
+                                            onClick={() => void validateDomain(d)}
+                                            className="gap-2 text-xs"
                                         >
                                             {validating[d.id] ? (
                                                 <Loader2 className="size-3.5 animate-spin" />
                                             ) : (
                                                 <ShieldCheck className="size-3.5" />
                                             )}
-                                        </RowAction>
-                                        <RowAction
-                                            label="Open URL"
+                                            {validating[d.id] ? 'Validating…' : 'Validate'}
+                                        </DropdownMenuItem>
+                                        <DropdownMenuItem
                                             onClick={() =>
                                                 window.open(buildDomainUrl(d), '_blank', 'noopener,noreferrer')
                                             }
+                                            className="gap-2 text-xs"
                                         >
-                                            <ExternalLink className="size-3.5" />
-                                        </RowAction>
-                                        <RowAction label="Edit" onClick={() => openEdit(d)}>
-                                            <Edit2 className="size-3.5" />
-                                        </RowAction>
-                                        <RowAction label="Delete" danger onClick={() => deleteDomain(d.id)}>
-                                            <Trash2 className="size-3.5" />
-                                        </RowAction>
-                                    </RowActions>
+                                            <ExternalLink className="size-3.5" /> Open URL
+                                        </DropdownMenuItem>
+                                    </RowMenu>
                                 </Td>
                             </Tr>
                         ))}
