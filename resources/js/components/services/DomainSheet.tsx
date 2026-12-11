@@ -1,5 +1,5 @@
 import { router } from '@inertiajs/react';
-import { CheckCircle2, Loader2, ShieldCheck, Trash2, TriangleAlert, Wand2 } from 'lucide-react';
+import { CheckCircle2, KeyRound, Loader2, LockOpen, ShieldCheck, Trash2, TriangleAlert, Wand2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { csrfToken } from '../../lib/csrfToken';
 import { toast } from '../../lib/toast';
@@ -8,7 +8,6 @@ import { parseComposeServiceNames, pastedCompose } from '../shared/compose';
 import { Button } from '../ui/button';
 import { Checkbox } from '../ui/checkbox';
 import { SearchSelect } from '../ui/search-select';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '../ui/sheet';
 import { INPUT_CLS, type ServerItem, type ServiceDetail, type ServiceDomainItem } from './types';
 
@@ -184,7 +183,7 @@ function DomainForm({ service, servers, domain, defaultServiceName, onClose }: D
     return (
         <>
             <SheetHeader>
-                <SheetTitle>{domain ? 'Edit Domain' : 'Add Domain'}</SheetTitle>
+                <SheetTitle>{domain ? 'Edit Domain' : 'New Domain'}</SheetTitle>
                 <SheetDescription>Configure hostname, path routing and TLS termination.</SheetDescription>
             </SheetHeader>
             <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-6 py-6">
@@ -319,22 +318,28 @@ function DomainForm({ service, servers, domain, defaultServiceName, onClose }: D
                 </div>
                 <label className="flex flex-col gap-1.5">
                     <span className="text-xs font-medium text-foreground">TLS Certificate</span>
-                    <Select value={certType} onValueChange={(v) => v && setCertType(v)}>
-                        <SelectTrigger className="h-9 bg-background">
-                            <SelectValue>
-                                {certType === 'letsencrypt'
-                                    ? "Let's Encrypt"
-                                    : certType === 'custom'
-                                      ? 'Custom resolver'
-                                      : 'None'}
-                            </SelectValue>
-                        </SelectTrigger>
-                        <SelectContent>
-                            <SelectItem value="letsencrypt">Let's Encrypt</SelectItem>
-                            <SelectItem value="custom">Custom resolver</SelectItem>
-                            <SelectItem value="none">None</SelectItem>
-                        </SelectContent>
-                    </Select>
+                    <SearchSelect
+                        aria-label="TLS Certificate"
+                        value={certType}
+                        onValueChange={setCertType}
+                        options={[
+                            {
+                                value: 'letsencrypt',
+                                label: "Let's Encrypt",
+                                icon: <ShieldCheck className="size-4 shrink-0 text-emerald-600" />,
+                            },
+                            {
+                                value: 'custom',
+                                label: 'Custom resolver',
+                                icon: <KeyRound className="size-4 shrink-0 text-muted-foreground" />,
+                            },
+                            {
+                                value: 'none',
+                                label: 'None',
+                                icon: <LockOpen className="size-4 shrink-0 text-muted-foreground" />,
+                            },
+                        ]}
+                    />
                 </label>
                 <div className="flex flex-col gap-2.5 pt-1">
                     <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-foreground">
@@ -361,7 +366,7 @@ function DomainForm({ service, servers, domain, defaultServiceName, onClose }: D
                     )}
                 </div>
                 <Button type="button" onClick={saveDomain} disabled={saving} className="h-8 px-4 text-xs">
-                    {saving ? 'Saving…' : domain ? 'Save changes' : 'Add Domain'}
+                    {saving ? 'Saving…' : domain ? 'Save changes' : 'New Domain'}
                 </Button>
             </SheetFooter>
         </>

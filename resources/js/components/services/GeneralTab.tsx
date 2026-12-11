@@ -1,3 +1,4 @@
+import { ServerOptionIcon } from '../OsLogo';
 import { router } from '@inertiajs/react';
 import { FileCode2, Server } from 'lucide-react';
 import { useMemo, useState } from 'react';
@@ -93,7 +94,7 @@ export function GeneralTab({
                                 value: String(s.id),
                                 label: s.name,
                                 detail: s.host,
-                                icon: <Server className="size-4 shrink-0 text-muted-foreground" />,
+                                icon: <ServerOptionIcon server={s} />,
                             }))}
                         />
                     )}

@@ -86,6 +86,7 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
             id: s.id,
             name: s.name,
             host: s.host,
+            os_info: s.os_info,
             is_local: s.is_local,
         })
         .collect();

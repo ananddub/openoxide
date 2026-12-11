@@ -2,7 +2,9 @@ import { router, useForm } from '@inertiajs/react';
 import { Ban, Clock, History, Pause, Pencil, Play, Plus, Server, Trash2 } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
 import { cronError, describeCron } from '../../lib/cron';
-import { ConfirmDialog, ListRegion } from '../ListKit';
+import { CardBody, CardFooter, CardHeader, CardMenu, ConfirmDialog, ListRegion, ViewCard, ViewGrid } from '../ListKit';
+import { DropdownMenuItem } from '../ui/dropdown';
+import { ServerOptionIcon } from '../OsLogo';
 import { Button } from '../ui/button';
 import { Checkbox } from '../ui/checkbox';
 import { SearchSelect } from '../ui/search-select';
@@ -42,6 +44,7 @@ export interface ScheduleTarget {
     id: number;
     name: string;
     is_local: boolean;
+    os_info?: string | null;
 }
 
 const INPUT_CLS =
@@ -49,7 +52,11 @@ const INPUT_CLS =
 const TEXTAREA_CLS =
     'flex w-full rounded-md border border-input bg-card px-3 py-2 font-mono text-xs text-foreground shadow-[0_1px_1px_rgba(0,0,0,0.02)] transition-colors duration-150 outline-none placeholder:text-muted-foreground focus:border-foreground/40 focus:ring-2 focus:ring-ring/30';
 
-const LAST_RUN_TONE = { succeeded: 'success', failed: 'danger', running: 'info' } as const;
+const LAST_RUN_TONE = {
+    succeeded: 'success',
+    failed: 'danger',
+    running: 'info',
+} as const;
 
 /**
  * Cron scripts of the panel host or of one server (Dokploy's `dokploy-server` and `server`
@@ -62,6 +69,7 @@ export function ScriptSchedules({
     header,
     servers,
     defaultServerId = null,
+    view = 'list',
 }: {
     schedules: ScriptSchedule[];
     createUrl: string;
@@ -71,6 +79,8 @@ export function ScriptSchedules({
     /** When given, the sidepanel lets the user pick where the script runs (the host or a server). */
     servers?: ScheduleTarget[];
     defaultServerId?: number | null;
+    /** Layout of the schedules when `header` is given. */
+    view?: 'grid' | 'list';
 }) {
     const host = servers?.find((s) => s.is_local);
     const hostValue = 'host';
@@ -90,7 +100,7 @@ export function ScriptSchedules({
 
     const targetLabel = (value: string) => {
         const server = servers?.find((s) => `server:${s.id}` === value);
-        return server ? server.name : `${host?.name ?? 'Host'} (Panel)`;
+        return server ? server.name : `${host?.name ?? 'localhost'} (Panel)`;
     };
 
     const serverName = (id: number | null | undefined) => servers?.find((s) => s.id === id)?.name ?? 'Server';
@@ -174,6 +184,97 @@ export function ScriptSchedules({
                     title="No schedules found"
                     hint="Run backups, cleanups, or maintenance scripts on a cron schedule."
                 />
+            ) : view === 'grid' ? (
+                <ViewGrid>
+                    {schedules.map((item) => {
+                        const target = item.scope === 'server' ? serverName(item.server_id) : 'localhost';
+                        const running = isScheduleActive(item.last_status);
+                        const dot = !item.enabled
+                            ? 'bg-muted-foreground/40'
+                            : item.last_status === 'failed'
+                              ? 'bg-red-500'
+                              : 'bg-emerald-500';
+                        return (
+                            <ViewCard key={item.id}>
+                                <CardHeader
+                                    icon={
+                                        <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-foreground/[0.05] text-foreground">
+                                            <Clock className="size-5" />
+                                        </span>
+                                    }
+                                    title={item.name}
+                                    subtitle={`${describeCron(item.cron_expression) ?? item.cron_expression} · ${target}`}
+                                >
+                                    <CardMenu
+                                        label="Schedule"
+                                        onEdit={() => openEdit(item)}
+                                        onDelete={() => setDeleteTarget(item)}
+                                    >
+                                        {running ? (
+                                            <DropdownMenuItem
+                                                onClick={() => cancelSchedule(item.id)}
+                                                className="gap-2 text-xs"
+                                            >
+                                                <Ban className="size-3.5" /> Cancel run
+                                            </DropdownMenuItem>
+                                        ) : (
+                                            <DropdownMenuItem
+                                                onClick={() =>
+                                                    router.post(
+                                                        `/schedules/${item.id}/run`,
+                                                        {},
+                                                        { preserveScroll: true },
+                                                    )
+                                                }
+                                                className="gap-2 text-xs"
+                                            >
+                                                <Play className="size-3.5" /> Run now
+                                            </DropdownMenuItem>
+                                        )}
+                                        <DropdownMenuItem
+                                            onClick={() =>
+                                                router.patch(
+                                                    `/schedules/${item.id}/enabled`,
+                                                    { enabled: !item.enabled },
+                                                    { preserveScroll: true },
+                                                )
+                                            }
+                                            className="gap-2 text-xs"
+                                        >
+                                            <Pause className="size-3.5" /> {item.enabled ? 'Pause' : 'Enable'}
+                                        </DropdownMenuItem>
+                                        <DropdownMenuItem
+                                            onClick={() => setHistoryId(item.id)}
+                                            className="gap-2 text-xs"
+                                        >
+                                            <History className="size-3.5" /> Run history
+                                        </DropdownMenuItem>
+                                    </CardMenu>
+                                </CardHeader>
+                                <CardBody>
+                                    <div className="rounded-md border border-border/60 bg-muted/40 px-2.5 py-2">
+                                        <pre
+                                            title={item.script?.trim() || undefined}
+                                            className="line-clamp-2 font-mono text-[11px] leading-relaxed break-words whitespace-pre-wrap text-foreground/80"
+                                        >
+                                            <span aria-hidden className="mr-1.5 select-none text-muted-foreground/60">
+                                                $
+                                            </span>
+                                            {item.script?.trim() || 'No script'}
+                                        </pre>
+                                    </div>
+                                </CardBody>
+                                <CardFooter at={item.last_run_at} emptyLabel="Never run">
+                                    <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${dot}`} />
+                                    <span className="truncate">
+                                        {item.enabled ? 'Active' : 'Paused'}
+                                        {item.last_status && <span className="capitalize"> · {item.last_status}</span>}
+                                    </span>
+                                </CardFooter>
+                            </ViewCard>
+                        );
+                    })}
+                </ViewGrid>
             ) : (
                 <DataTable
                     storageKey="schedules"
@@ -210,7 +311,7 @@ export function ScriptSchedules({
                                     </span>
                                 </Td>
                                 <Td className="max-md:hidden">
-                                    <Chip>{item.scope === 'server' ? serverName(item.server_id) : 'Host'}</Chip>
+                                    <Chip>{item.scope === 'server' ? serverName(item.server_id) : 'localhost'}</Chip>
                                 </Td>
                                 <Td>
                                     <span className="flex items-center gap-1.5">
@@ -330,14 +431,18 @@ export function ScriptSchedules({
                                         {
                                             value: hostValue,
                                             label: targetLabel(hostValue),
-                                            icon: <Server className="size-4 shrink-0 text-muted-foreground" />,
+                                            icon: host ? (
+                                                <ServerOptionIcon server={host} />
+                                            ) : (
+                                                <Server className="size-4 shrink-0 text-muted-foreground" />
+                                            ),
                                         },
                                         ...servers
                                             .filter((s) => !s.is_local)
                                             .map((s) => ({
                                                 value: `server:${s.id}`,
                                                 label: targetLabel(`server:${s.id}`),
-                                                icon: <Server className="size-4 shrink-0 text-muted-foreground" />,
+                                                icon: <ServerOptionIcon server={s} />,
                                             })),
                                     ]}
                                 />

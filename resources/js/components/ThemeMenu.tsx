@@ -7,26 +7,26 @@ type PaletteOption = { id: string; name: string; swatches: string[]; only?: Mode
 
 // Swatches are each palette's dark background, border and accent (css/palettes.css).
 const PALETTES: PaletteOption[] = [
-    { id: 'default', name: 'OpenOxide', swatches: ['#000000', '#ffffff17', '#ededed'] },
-    { id: 'charcoal', name: 'Panel Charcoal', swatches: ['#181818', '#2e2e31', '#3d6cf0'] },
-    { id: 'github', name: 'GitHub', swatches: ['#0d1117', '#3d444d', '#1f6feb'] },
-    { id: 'github-dimmed', name: 'GitHub Dimmed', swatches: ['#212830', '#3d444d', '#316dca'], only: 'dark' },
-    { id: 'geist', name: 'Geist', swatches: ['oklch(0 0 0)', 'oklch(0.39 0 0)', 'oklch(0.946 0 0)'] },
+    { id: 'default', name: 'Obsidian', swatches: ['#000000', '#ffffff17', '#ededed'] },
+    { id: 'charcoal', name: 'Graphite', swatches: ['#181818', '#2e2e31', '#3d6cf0'] },
+    { id: 'github', name: 'Midnight', swatches: ['#0d1117', '#3d444d', '#1f6feb'] },
+    { id: 'github-dimmed', name: 'Dusk', swatches: ['#212830', '#3d444d', '#316dca'], only: 'dark' },
+    { id: 'geist', name: 'Monochrome', swatches: ['oklch(0 0 0)', 'oklch(0.39 0 0)', 'oklch(0.946 0 0)'] },
     {
         id: 'cloudflare',
-        name: 'Cloudflare',
+        name: 'Azure',
         swatches: ['oklch(10% 0 0)', 'oklch(32% 0 0)', 'oklch(0.5772 0.2324 260)'],
     },
-    { id: 'catppuccin', name: 'Catppuccin', swatches: ['#1e1e2e', '#313244', '#cba6f7'] },
-    { id: 'rose-pine', name: 'Rosé Pine', swatches: ['#191724', '#403d52', '#c4a7e7'] },
-    { id: 'dracula', name: 'Dracula', swatches: ['#282a36', '#44475a', '#bd93f9'] },
-    { id: 'supabase', name: 'Supabase', swatches: ['#121212', '#2e2e2e', '#3ecf8e'] },
-    { id: 'linear', name: 'Linear', swatches: ['#08090a', '#23252a', '#5e6ad2'] },
-    { id: 'laravel', name: 'Laravel', swatches: ['#09090b', '#27272a', '#f53003'] },
-    { id: 'stripe', name: 'Stripe', swatches: ['#0a1624', '#223750', '#665efd'] },
-    { id: 'raycast', name: 'Raycast', swatches: ['#07080a', '#25272b', '#ff6363'] },
-    { id: 'railway', name: 'Railway', swatches: ['#13111c', '#2e2a3d', '#b57bee'] },
-    { id: 'sentry', name: 'Sentry', swatches: ['#1f1633', '#3d2f5c', '#6a5fc1'] },
+    { id: 'catppuccin', name: 'Mocha', swatches: ['#1e1e2e', '#313244', '#cba6f7'] },
+    { id: 'rose-pine', name: 'Twilight', swatches: ['#191724', '#403d52', '#c4a7e7'] },
+    { id: 'dracula', name: 'Amethyst', swatches: ['#282a36', '#44475a', '#bd93f9'] },
+    { id: 'supabase', name: 'Emerald', swatches: ['#121212', '#2e2e2e', '#3ecf8e'] },
+    { id: 'linear', name: 'Indigo', swatches: ['#08090a', '#23252a', '#5e6ad2'] },
+    { id: 'laravel', name: 'Ember', swatches: ['#09090b', '#27272a', '#f53003'] },
+    { id: 'stripe', name: 'Navy', swatches: ['#0a1624', '#223750', '#665efd'] },
+    { id: 'raycast', name: 'Coral', swatches: ['#07080a', '#25272b', '#ff6363'] },
+    { id: 'railway', name: 'Orchid', swatches: ['#13111c', '#2e2a3d', '#b57bee'] },
+    { id: 'sentry', name: 'Aubergine', swatches: ['#1f1633', '#3d2f5c', '#6a5fc1'] },
 ];
 
 const PALETTE_KEY = 'theme-palette';

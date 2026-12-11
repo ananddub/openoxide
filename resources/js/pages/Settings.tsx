@@ -621,7 +621,6 @@ export default function Settings({
                                     icon={Clock}
                                     title="Period"
                                     active={period !== 'all'}
-                                    label={PERIOD_LABELS[period]}
                                     value={period}
                                     onChange={setPeriod}
                                     options={Object.entries(PERIOD_LABELS).map(([value, label]) => ({
@@ -639,7 +638,14 @@ export default function Settings({
                             onChange={setResource}
                             options={[
                                 { value: 'all', label: 'All resources' },
-                                ...resourceTypes.map((type) => ({ value: type, label: resourceMeta(type).label })),
+                                ...resourceTypes.map((type) => {
+                                    const { label, icon: ResourceIcon } = resourceMeta(type);
+                                    return {
+                                        value: type,
+                                        label,
+                                        icon: <ResourceIcon className="size-4 shrink-0 text-muted-foreground" />,
+                                    };
+                                }),
                             ]}
                         />
                         {(search ||

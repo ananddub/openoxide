@@ -29,9 +29,20 @@ const SYSTEMS = [
     { match: ['linux'], Icon: LinuxIcon },
 ];
 
-export function OsLogo({ osInfo, title }: { osInfo?: string | null; title?: string }) {
+function systemIcon(osInfo?: string | null) {
     const info = (osInfo ?? '').toLowerCase();
-    const Icon = SYSTEMS.find((system) => system.match.some((name) => info.includes(name)))?.Icon;
+    return SYSTEMS.find((system) => system.match.some((name) => info.includes(name)))?.Icon;
+}
+
+/** Bare icon for server pickers: detected OS logo, else a generic server. */
+export function ServerOptionIcon({ server }: { server: { os_info?: string | null } }) {
+    const Icon = systemIcon(server.os_info);
+    if (Icon) return <Icon className="size-4 shrink-0" />;
+    return <ServerIcon className="size-4 shrink-0 text-muted-foreground" />;
+}
+
+export function OsLogo({ osInfo, title }: { osInfo?: string | null; title?: string }) {
+    const Icon = systemIcon(osInfo);
 
     return (
         <div

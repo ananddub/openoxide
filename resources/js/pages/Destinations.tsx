@@ -1,5 +1,5 @@
 import { Head, router, useForm, useHttp } from '@inertiajs/react';
-import { Eye, Filter, EyeOff, HardDrive, Loader2, MoreHorizontal, Plus, Search } from 'lucide-react';
+import { Eye, Filter, EyeOff, HardDrive, Loader2, MoreVertical, Plus, Search } from 'lucide-react';
 import { type FormEvent, useMemo, useState } from 'react';
 import { toast } from '../lib/toast';
 import {
@@ -10,6 +10,11 @@ import {
     ToolbarMenu,
     ToolbarSearch,
     ViewGrid,
+    ViewCard,
+    CardHeader,
+    CardBody,
+    CardFooter,
+    TestStatusLabel,
     ViewToggle,
     FilterMenu,
     ClearFilters,
@@ -26,9 +31,7 @@ import {
     DropdownMenuSeparator,
     DropdownMenuTrigger,
 } from '../components/ui/dropdown';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select';
 import { DestinationIcon } from '../components/shared/DestinationIcon';
-import { IconLabel } from '../components/shared/BrandIcon';
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '../components/ui/sheet';
 import {
     DataTable,
@@ -44,17 +47,13 @@ import {
     Chip,
     TestBadge,
 } from '../components/ui/table';
-import {
-    connectionTestFeedback,
-    savedStatusToTestStatus,
-    statusDotClass,
-    type TestStatus,
-} from '../lib/connectionTest';
+import { connectionTestFeedback, savedStatusToTestStatus, type TestStatus } from '../lib/connectionTest';
 import {
     TestConnectionButton,
     TestConnectionIcon,
     testConnectionLabel,
 } from '../components/shared/TestConnectionButton';
+import { SearchSelect } from '../components/ui/search-select';
 
 interface Destination {
     id: number;
@@ -66,6 +65,8 @@ interface Destination {
     access_key: string;
     last_test_status?: string | null;
     last_tested_at?: string | null;
+    created_at?: string;
+    updated_at?: string;
 }
 
 const PROVIDERS = [
@@ -127,6 +128,13 @@ const PROVIDER_LABELS: Record<string, string> = {
 
 const PROVIDER_FILTERS = ['All', 'AWS S3', 'Cloudflare R2', 'MinIO', 'S3 Compatible'] as const;
 
+const FILTER_BRANDS: Record<string, string> = {
+    'AWS S3': 'aws',
+    'Cloudflare R2': 'r2',
+    MinIO: 'minio',
+    'S3 Compatible': 'custom',
+};
+
 type ProviderFilter = (typeof PROVIDER_FILTERS)[number];
 
 function providerLabel(provider?: string): string {
@@ -167,7 +175,7 @@ function KebabMenu({ onTest, onEdit, onDelete }: { onTest: () => void; onEdit: (
                         className="size-7 shrink-0 rounded-md text-muted-foreground hover:bg-muted/80 hover:text-foreground focus-visible:ring-0"
                         aria-label="Destination actions"
                     >
-                        <MoreHorizontal className="size-4" />
+                        <MoreVertical className="size-4" />
                     </Button>
                 }
             />
@@ -394,12 +402,12 @@ export default function Destinations({ destinations }: { destinations: Destinati
                             icon={Filter}
                             title="Provider"
                             active={providerFilter !== 'All'}
-                            label={providerFilter === 'All' ? 'All Providers' : providerFilter}
                             value={providerFilter}
                             onChange={setProviderFilter}
                             options={PROVIDER_FILTERS.map((f) => ({
                                 value: f,
                                 label: f === 'All' ? 'All Providers' : f,
+                                icon: f === 'All' ? undefined : <DestinationIcon provider={FILTER_BRANDS[f]} />,
                             }))}
                         />
                         <ViewToggle view={view} onChange={setView} />
@@ -468,34 +476,16 @@ export default function Destinations({ destinations }: { destinations: Destinati
                         {filtered.map((d) => {
                             const status = cardTestStatus[d.id] ?? savedStatusToTestStatus(d.last_test_status);
                             return (
-                                <div
-                                    key={d.id}
-                                    className="group flex min-h-[88px] flex-col justify-between gap-3 rounded-lg border bg-card p-4 transition-colors hover:bg-accent/30"
-                                >
-                                    <div className="flex min-w-0 items-start gap-3">
-                                        <div className="relative shrink-0">
-                                            <div className="flex size-9 items-center justify-center rounded-lg bg-foreground/[0.05] text-foreground">
-                                                <HardDrive className="size-4" />
+                                <ViewCard key={d.id}>
+                                    <CardHeader
+                                        icon={
+                                            <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-foreground/[0.05] text-foreground">
+                                                <DestinationIcon provider={d.provider} className="size-5" />
                                             </div>
-                                            <span
-                                                aria-hidden
-                                                className={`absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-background ${statusDotClass(status)}`}
-                                            />
-                                        </div>
-                                        <div className="min-w-0 flex-1">
-                                            <span className="block truncate text-sm font-medium text-foreground">
-                                                {d.name}
-                                            </span>
-                                            <p className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
-                                                {destinationLine(d)}
-                                            </p>
-                                        </div>
-                                    </div>
-
-                                    <div className="flex items-center justify-between gap-2">
-                                        <span className="shrink-0 rounded bg-muted/50 px-1.5 py-0.5 font-mono text-[10px] font-medium text-muted-foreground">
-                                            {providerLabel(d.provider)}
-                                        </span>
+                                        }
+                                        title={d.name}
+                                        subtitle={providerLabel(d.provider)}
+                                    >
                                         <div className="flex shrink-0 items-center gap-1">
                                             <TestButton status={status} onTest={() => testSavedDestination(d)} />
                                             <KebabMenu
@@ -504,8 +494,14 @@ export default function Destinations({ destinations }: { destinations: Destinati
                                                 onDelete={() => setDeleteTarget(d)}
                                             />
                                         </div>
-                                    </div>
-                                </div>
+                                    </CardHeader>
+                                    <CardBody className="line-clamp-2 font-mono break-all">
+                                        {destinationLine(d)}
+                                    </CardBody>
+                                    <CardFooter at={d.updated_at ?? d.created_at}>
+                                        <TestStatusLabel status={status} />
+                                    </CardFooter>
+                                </ViewCard>
                             );
                         })}
                     </ViewGrid>
@@ -534,7 +530,7 @@ export default function Destinations({ destinations }: { destinations: Destinati
                                         <CellTitle
                                             icon={
                                                 <CellIcon>
-                                                    <HardDrive className="size-4" />
+                                                    <DestinationIcon provider={d.provider} />
                                                 </CellIcon>
                                             }
                                             title={d.name}
@@ -597,29 +593,17 @@ export default function Destinations({ destinations }: { destinations: Destinati
                         <div className="flex-1 overflow-y-auto px-6 py-6">
                             <div className="flex flex-col gap-5">
                                 <WizardField label="Provider" hint="Where the backups live.">
-                                    <Select
+                                    <SearchSelect
+                                        aria-label="Provider"
+                                        searchPlaceholder="Search providers…"
                                         value={data.provider}
-                                        onValueChange={(v) => handleProviderChange(v ?? 'aws')}
-                                    >
-                                        <SelectTrigger className="h-9 w-full rounded-md bg-background">
-                                            <SelectValue>
-                                                <IconLabel
-                                                    icon={<DestinationIcon provider={selectedProviderMeta.id} />}
-                                                >
-                                                    {selectedProviderMeta.name}
-                                                </IconLabel>
-                                            </SelectValue>
-                                        </SelectTrigger>
-                                        <SelectContent className="bg-card">
-                                            {PROVIDERS.map((p) => (
-                                                <SelectItem key={p.id} value={p.id}>
-                                                    <IconLabel icon={<DestinationIcon provider={p.id} />}>
-                                                        {p.name}
-                                                    </IconLabel>
-                                                </SelectItem>
-                                            ))}
-                                        </SelectContent>
-                                    </Select>
+                                        onValueChange={handleProviderChange}
+                                        options={PROVIDERS.map((p) => ({
+                                            value: p.id,
+                                            label: p.name,
+                                            icon: <DestinationIcon provider={p.id} />,
+                                        }))}
+                                    />
                                 </WizardField>
 
                                 <WizardField label="Name" htmlFor="dest-name" required>

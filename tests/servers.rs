@@ -418,7 +418,7 @@ async fn the_host_takes_the_users_own_key_and_nothing_in_use_can_be_deleted(app:
         .first_or_fail()
         .await?;
     let form = [
-        ("name", "Host"),
+        ("name", "localhost"),
         ("host", "ignored"),
         ("port", "2222"),
         ("username", "root"),
@@ -442,7 +442,7 @@ async fn the_host_takes_the_users_own_key_and_nothing_in_use_can_be_deleted(app:
     app.patch(format!("/servers/{}", host.id))
         .acting_as(&user)
         .form([
-            ("name", "Host"),
+            ("name", "localhost"),
             ("host", "ignored"),
             ("port", "2222"),
             ("username", "deploy"),

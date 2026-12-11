@@ -103,10 +103,10 @@ export function ArchitectureTab({
         );
         if (service.kind === 'app') config('build', 'Build');
         if (service.kind !== 'database') {
-            actions.push({ icon: 'domain', label: 'Add Domain', onClick: () => addDomain(target) });
-            actions.push({ icon: 'schedule', label: 'Add Schedule', onClick: () => addSchedule(target) });
+            actions.push({ icon: 'domain', label: 'New Domain', onClick: () => addDomain(target) });
+            actions.push({ icon: 'schedule', label: 'New Schedule', onClick: () => addSchedule(target) });
         }
-        actions.push({ icon: 'backup', label: 'Add Backup', onClick: addBackup });
+        actions.push({ icon: 'backup', label: 'New Backup', onClick: addBackup });
         return actions;
     };
 

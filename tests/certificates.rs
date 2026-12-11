@@ -74,16 +74,16 @@ async fn user_can_manage_certificates(app: Application) -> laravel::Result<()> {
         .equals("certificates.0.has_private_key", true)
         .missing("certificates.0.private_key_encrypted")
         .missing("certificates.0.private_key")
-        .equals("servers.0.name", "Host")
-        .equals("servers.0.is_local", true)
-        .equals("servers.1.id", server.id);
+        .equals("servers.0.id", server.id)
+        .equals("servers.1.name", "localhost")
+        .equals("servers.1.is_local", true);
 
     app.get("/certificates")
         .acting_as(&other)
         .await
         .assert_inertia()
         .equals("certificates", json!([]))
-        .equals("servers.0.name", "Host")
+        .equals("servers.0.name", "localhost")
         .missing("servers.1");
 
     // Update without replacing private key preserves the existing encrypted key.

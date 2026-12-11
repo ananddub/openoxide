@@ -68,6 +68,8 @@ fn to_view(p: GitProvider) -> GitProviderView {
         client_id: get("client_id"),
         username: get("username"),
         workspace: get("workspace"),
+        created_at: p.created_at,
+        updated_at: p.updated_at,
     }
 }
 

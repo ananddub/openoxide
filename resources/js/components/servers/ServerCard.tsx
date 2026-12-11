@@ -1,7 +1,8 @@
-import { Ellipsis, Loader2 } from 'lucide-react';
+import { MoreVertical, Loader2 } from 'lucide-react';
 import type { MouseEvent } from 'react';
 import { cn } from '../../lib/utils';
 import type { AgentStatus } from '../../types/agent';
+import { CARD_SURFACE, CardBody, CardFooter, CardHeader } from '../ListKit';
 import { OsLogo } from '../OsLogo';
 import { UsageRing } from '../shared/UsageRing';
 
@@ -18,6 +19,8 @@ export interface ServerCardData {
     agent_status?: AgentStatus;
     cpu_percent: number | null;
     memory_percent: number | null;
+    created_at?: string;
+    updated_at?: string;
 }
 
 export const STATUS_STYLE: Record<ServerCardData['status'], string> = {
@@ -71,62 +74,51 @@ export function ServerCard({
     const transport = server.agent_version ? `agent ${server.agent_status ?? 'disconnected'}` : 'SSH';
 
     return (
-        <div
-            onClick={onOpen}
-            onContextMenu={onContextMenu}
-            className="group flex min-w-0 cursor-pointer flex-col gap-3 rounded-xl border bg-card p-4 transition-colors duration-200 hover:border-primary/30"
-        >
-            <div className="flex min-w-0 items-center gap-3">
-                {/* OsLogo is boxed for the table and detail sheet; the card shows it bare, like ServiceIcon. */}
-                <div className="shrink-0 *:size-9 *:border-0 *:bg-transparent [&_img]:size-7 [&_svg]:size-7">
-                    <OsLogo osInfo={server.os_info} title={system} />
-                </div>
-                <div className="min-w-0 flex-1">
-                    <h3
-                        className="truncate text-xs leading-snug font-bold text-foreground transition-colors group-hover:text-primary"
-                        title={server.name}
-                    >
-                        <button type="button" className="max-w-full cursor-pointer truncate align-bottom">
-                            {server.name}
-                        </button>
-                    </h3>
-                    <p
-                        className="truncate font-mono text-[10px] tracking-wider text-muted-foreground"
-                        title={server.is_local ? system : address}
-                    >
+        <div onClick={onOpen} onContextMenu={onContextMenu} className={cn(CARD_SURFACE, 'cursor-pointer')}>
+            <CardHeader
+                icon={
+                    /* OsLogo is boxed for the table and detail sheet; the card shows it bare, like ServiceIcon. */
+                    <div className="shrink-0 *:size-9 *:border-0 *:bg-transparent [&_img]:size-7 [&_svg]:size-7">
+                        <OsLogo osInfo={server.os_info} title={system} />
+                    </div>
+                }
+                title={<span title={server.name}>{server.name}</span>}
+                subtitle={
+                    <span className="font-mono" title={server.is_local ? system : address}>
                         {server.is_local ? 'This machine' : server.host}
-                    </p>
-                </div>
+                    </span>
+                }
+            >
                 <div className="flex shrink-0 items-start gap-2">
                     <Usage label="CPU" name="CPU" percent={server.cpu_percent} />
                     <Usage label="RAM" name="Memory" percent={server.memory_percent} />
+                    <button
+                        type="button"
+                        onClick={onContextMenu}
+                        className="z-10 -mr-1.5 -mt-1 flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none"
+                        aria-label={`Actions for ${server.name}`}
+                        title="Actions"
+                    >
+                        <MoreVertical className="size-4" />
+                    </button>
                 </div>
-            </div>
+            </CardHeader>
 
-            <div className="flex items-center justify-between gap-2 border-t border-border pt-2.5">
-                <span className="flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground">
-                    {settingUp ? (
-                        <Loader2 className="size-3 shrink-0 animate-spin" />
-                    ) : (
-                        <span className={cn('size-1.5 shrink-0 rounded-full', STATUS_DOT[server.status])} />
-                    )}
-                    <span className="truncate">
-                        <span className="font-medium text-foreground">
-                            {settingUp ? 'Setting up' : STATUS_LABEL[server.status]}
-                        </span>{' '}
-                        · {transport}
-                    </span>
+            <CardBody className="line-clamp-2">{system}</CardBody>
+
+            <CardFooter at={server.updated_at ?? server.created_at}>
+                {settingUp ? (
+                    <Loader2 className="size-3 shrink-0 animate-spin" />
+                ) : (
+                    <span className={cn('size-1.5 shrink-0 rounded-full', STATUS_DOT[server.status])} />
+                )}
+                <span className="truncate">
+                    <span className="font-medium text-foreground">
+                        {settingUp ? 'Setting up' : STATUS_LABEL[server.status]}
+                    </span>{' '}
+                    · {transport}
                 </span>
-                <button
-                    type="button"
-                    onClick={onContextMenu}
-                    className="-my-1 -mr-1 flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none"
-                    aria-label={`Actions for ${server.name}`}
-                    title="Actions"
-                >
-                    <Ellipsis className="size-3.5" />
-                </button>
-            </div>
+            </CardFooter>
         </div>
     );
 }

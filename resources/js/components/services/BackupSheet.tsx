@@ -129,7 +129,7 @@ function BackupForm({ service, mounts, destinations, backup, onClose }: BackupFo
     return (
         <>
             <SheetHeader>
-                <SheetTitle>{backup ? 'Edit Volume Backup' : 'Add Volume Backup'}</SheetTitle>
+                <SheetTitle>{backup ? 'Edit Volume Backup' : 'New Volume Backup'}</SheetTitle>
                 <SheetDescription>Configure an automated S3 volume snapshot schedule.</SheetDescription>
             </SheetHeader>
             <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-6 py-6">

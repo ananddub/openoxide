@@ -23,6 +23,7 @@ export function SearchSelect({
     disabled,
     variant = 'field',
     active = false,
+    triggerIcon,
     'aria-label': ariaLabel,
 }: {
     options: SearchSelectOption[];
@@ -36,6 +37,8 @@ export function SearchSelect({
     /** `toolbar` matches ToolbarButton: compact pill for list toolbars. */
     variant?: 'field' | 'toolbar';
     active?: boolean;
+    /** Toolbar only: leading icon shown while the selected option has none of its own. */
+    triggerIcon?: ReactNode;
     'aria-label'?: string;
 }) {
     const selected = options.find((o) => o.value === value) ?? null;
@@ -65,6 +68,9 @@ export function SearchSelect({
             >
                 {toolbar ? (
                     <>
+                        {(selected?.icon ?? triggerIcon) && (
+                            <span className="flex shrink-0 text-muted-foreground">{selected?.icon ?? triggerIcon}</span>
+                        )}
                         <span className="max-w-48 truncate">{selected?.label ?? placeholder}</span>
                         <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
                     </>

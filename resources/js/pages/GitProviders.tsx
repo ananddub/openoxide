@@ -27,6 +27,11 @@ import {
     Toolbar,
     ToolbarSearch,
     ViewGrid,
+    ViewCard,
+    CardHeader,
+    CardBody,
+    CardFooter,
+    CardMenu,
     ViewToggle,
     FilterMenu,
     ClearFilters,
@@ -80,6 +85,8 @@ interface GitProviderItem {
     internal_url?: string | null;
     group_name?: string | null;
     stored_secrets: string[];
+    created_at?: string;
+    updated_at?: string;
 }
 
 const INPUT_CLASS =
@@ -512,7 +519,7 @@ export default function GitProviders({
                             render={
                                 <Button className="h-9 gap-1.5 px-3 text-sm font-medium">
                                     <Plus className="size-3.5" />
-                                    New provider
+                                    New Provider
                                     <ChevronDown className="size-3.5 opacity-60" />
                                 </Button>
                             }
@@ -549,7 +556,11 @@ export default function GitProviders({
                             onChange={setTypeFilter}
                             options={[
                                 { value: 'All', label: 'All Providers' },
-                                ...KINDS.map((k) => ({ value: k as string, label: GIT_PROVIDER_LABELS[k] })),
+                                ...KINDS.map((k) => ({
+                                    value: k as string,
+                                    label: GIT_PROVIDER_LABELS[k],
+                                    icon: <GitProviderIcon kind={k} className="size-4" />,
+                                })),
                             ]}
                         />
                         <ViewToggle view={view} onChange={setView} />
@@ -614,96 +625,59 @@ export default function GitProviders({
                         {filtered.map((p) => {
                             const testing = testingId === p.id;
                             return (
-                                <div
-                                    key={p.id}
-                                    className="group flex min-h-[112px] flex-col justify-between gap-3 rounded-lg border bg-card p-4 transition-colors hover:bg-accent/40"
-                                >
-                                    <div className="flex items-start justify-between gap-2.5">
-                                        <div className="flex min-w-0 items-center gap-3">
+                                <ViewCard key={p.id}>
+                                    <CardHeader
+                                        icon={
                                             <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-foreground/[0.05] text-foreground">
                                                 <GitProviderIcon kind={p.provider_type} className="size-4.5" />
                                             </div>
-                                            <div className="min-w-0 flex-1">
-                                                <h3 className="truncate text-sm font-semibold text-foreground">
-                                                    {p.name}
-                                                </h3>
-                                                <p className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
-                                                    {hostLine(p)}
-                                                </p>
-                                            </div>
-                                        </div>
-                                        <div className="flex shrink-0 items-center gap-1">
+                                        }
+                                        title={p.name}
+                                        subtitle={GIT_PROVIDER_LABELS[p.provider_type] || p.provider_type}
+                                    >
+                                        <CardMenu
+                                            label={p.name}
+                                            onEdit={() => openEdit(p)}
+                                            onDelete={() => setDeleteTarget(p)}
+                                        >
                                             {canAuthorize(p) && (
-                                                <a
-                                                    href={authorizeUrl(p)}
-                                                    title="Authorize / Connect OAuth"
-                                                    aria-label="Authorize / Connect OAuth"
-                                                    className="flex size-7 items-center justify-center rounded-lg text-muted-foreground hover:text-foreground"
+                                                <DropdownMenuItem
+                                                    onClick={() => (window.location.href = authorizeUrl(p))}
+                                                    className="gap-2 text-xs"
                                                 >
-                                                    <KeyRound className="size-3.5" />
-                                                </a>
+                                                    <KeyRound className="size-3.5" /> Authorize / Connect
+                                                </DropdownMenuItem>
                                             )}
                                             {p.install_url && (
-                                                <a
-                                                    href={p.install_url}
-                                                    target="_blank"
-                                                    rel="noreferrer"
-                                                    title="Install GitHub App"
-                                                    aria-label="Install GitHub App"
-                                                    className="flex size-7 items-center justify-center rounded-lg text-muted-foreground hover:text-foreground"
+                                                <DropdownMenuItem
+                                                    onClick={() => window.open(p.install_url!, '_blank', 'noreferrer')}
+                                                    className="gap-2 text-xs"
                                                 >
-                                                    <ExternalLink className="size-3.5" />
-                                                </a>
+                                                    <ExternalLink className="size-3.5" /> Install GitHub App
+                                                </DropdownMenuItem>
                                             )}
-                                            <Button
-                                                type="button"
-                                                variant="ghost"
-                                                size="icon"
-                                                title={testConnectionLabel(testing)}
+                                            <DropdownMenuItem
                                                 disabled={testing}
                                                 onClick={() => handleTest(p)}
-                                                className="size-7 rounded-lg text-muted-foreground hover:text-foreground"
+                                                className="gap-2 text-xs"
                                             >
-                                                <TestConnectionIcon testing={testing} />
-                                            </Button>
-                                            <Button
-                                                type="button"
-                                                variant="ghost"
-                                                size="icon"
-                                                title="Edit provider"
-                                                onClick={() => openEdit(p)}
-                                                className="size-7 rounded-lg text-muted-foreground hover:text-foreground"
-                                            >
-                                                <Pencil className="size-3.5" />
-                                            </Button>
-                                            <Button
-                                                type="button"
-                                                variant="ghost"
-                                                size="icon"
-                                                title="Delete provider"
-                                                onClick={() => setDeleteTarget(p)}
-                                                className="size-7 rounded-lg text-muted-foreground hover:text-danger"
-                                            >
-                                                <Trash2 className="size-3.5" />
-                                            </Button>
-                                        </div>
-                                    </div>
-
-                                    <div className="flex flex-wrap items-center gap-1.5">
-                                        <span className="shrink-0 rounded-md bg-foreground/[0.05] px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-                                            {GIT_PROVIDER_LABELS[p.provider_type] || p.provider_type}
-                                        </span>
+                                                <TestConnectionIcon testing={testing} /> {testConnectionLabel(testing)}
+                                            </DropdownMenuItem>
+                                        </CardMenu>
+                                    </CardHeader>
+                                    <CardBody className="truncate font-mono">{hostLine(p)}</CardBody>
+                                    <CardFooter at={p.updated_at ?? p.created_at}>
                                         {connectionState(p).ok ? (
-                                            <span className="flex shrink-0 items-center gap-1 rounded-md bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-400">
+                                            <span className="flex items-center gap-1 text-emerald-700 dark:text-emerald-400">
                                                 <CheckCircle2 className="size-3" /> Connected
                                             </span>
                                         ) : (
-                                            <span className="flex shrink-0 items-center gap-1 rounded-md bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-600 dark:text-amber-400">
+                                            <span className="flex items-center gap-1 text-amber-600 dark:text-amber-400">
                                                 <AlertCircle className="size-3" /> {connectionState(p).label}
                                             </span>
                                         )}
-                                    </div>
-                                </div>
+                                    </CardFooter>
+                                </ViewCard>
                             );
                         })}
                     </ViewGrid>

@@ -1,3 +1,4 @@
+use laravel::time::Timestamp;
 use laravel::validation::Sometimes;
 use serde::Serialize;
 
@@ -25,6 +26,8 @@ pub struct GitProviderView {
     pub ssh_key_id: Option<u64>,
     /// Names of the secrets that are saved; their values never leave the server.
     pub stored_secrets: Vec<&'static str>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 }
 
 /// A managed key a provider can clone with; the private half never leaves the server.

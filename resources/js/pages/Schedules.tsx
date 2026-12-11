@@ -1,9 +1,10 @@
 import { Head } from '@inertiajs/react';
-import { Plus } from 'lucide-react';
+import { Plus, Server } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { ServerOptionIcon } from '../components/OsLogo';
 import { Button } from '../components/ui/button';
 import { SearchSelect } from '../components/ui/search-select';
-import { ClearFilters, FilterMenu, SectionHeader, Toolbar, ToolbarSearch } from '../components/ListKit';
+import { ClearFilters, FilterMenu, SectionHeader, Toolbar, ToolbarSearch, ViewToggle } from '../components/ListKit';
 import { ScriptSchedules, type ScheduleTarget, type ScriptSchedule } from '../components/shared/ScriptSchedules';
 
 const STATE_OPTIONS = [
@@ -20,16 +21,26 @@ const RUN_OPTIONS = [
 ];
 
 export default function Schedules({ schedules, servers }: { schedules: ScriptSchedule[]; servers: ScheduleTarget[] }) {
+    const host = servers.find((s) => s.is_local);
     const remotes = servers.filter((s) => !s.is_local);
     const [target, setTarget] = useState('all');
     const [state, setState] = useState('all');
     const [run, setRun] = useState('all');
     const [search, setSearch] = useState('');
+    const [view, setView] = useState<'grid' | 'list'>('grid');
 
     const targetOptions = [
         { value: 'all', label: 'All targets' },
-        { value: 'host', label: 'Host' },
-        ...remotes.map((s) => ({ value: `server:${s.id}`, label: s.name })),
+        {
+            value: 'host',
+            label: 'localhost',
+            icon: host ? (
+                <ServerOptionIcon server={host} />
+            ) : (
+                <Server className="size-4 shrink-0 text-muted-foreground" />
+            ),
+        },
+        ...remotes.map((s) => ({ value: `server:${s.id}`, label: s.name, icon: <ServerOptionIcon server={s} /> })),
     ];
 
     const visible = useMemo(() => {
@@ -62,6 +73,7 @@ export default function Schedules({ schedules, servers }: { schedules: ScriptSch
                 createUrl="/schedules"
                 servers={servers}
                 defaultServerId={selectedServerId}
+                view={view}
                 header={(openCreate) => (
                     <>
                         <SectionHeader
@@ -74,7 +86,7 @@ export default function Schedules({ schedules, servers }: { schedules: ScriptSch
                                 </Button>
                             }
                         />
-                        <Toolbar>
+                        <Toolbar action={<ViewToggle view={view} onChange={setView} />}>
                             <ToolbarSearch value={search} onChange={setSearch} placeholder="Search Schedules" />
                             <SearchSelect
                                 variant="toolbar"

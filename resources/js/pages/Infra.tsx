@@ -34,6 +34,7 @@ import { Button } from '../components/ui/button';
 import { Checkbox } from '../components/ui/checkbox';
 import { SearchSelect } from '../components/ui/search-select';
 import { codeExtensions } from '../lib/codemirror';
+import { ServerOptionIcon } from '../components/OsLogo';
 
 type ProxyStatus = 'not_installed' | 'running' | 'stopped' | 'error';
 
@@ -42,6 +43,8 @@ interface ServerItem {
     name: string;
     host: string;
     port: number;
+    os_info?: string | null;
+    is_local?: boolean | null;
     status: 'pending' | 'online' | 'offline';
     proxy_status: ProxyStatus;
     proxy_acme_email: string | null;
@@ -1181,7 +1184,7 @@ export default function Infra({
                             value: String(srv.id),
                             label: srv.name,
                             detail: srv.host,
-                            icon: <ServerIcon className="size-3.5 text-muted-foreground" />,
+                            icon: <ServerOptionIcon server={srv} />,
                         }))}
                     />
 

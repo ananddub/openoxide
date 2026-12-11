@@ -3,10 +3,11 @@ import { toast } from '../lib/toast';
 import { DataTable, TableFooter, Td, Th, Tr, usePagination } from '../components/ui/table';
 import {
     Clock3,
+    FileKey,
     HardDrive,
     KeyRound,
     Loader2,
-    MoreHorizontal,
+    MoreVertical,
     Pencil,
     Plus,
     RefreshCw,
@@ -22,6 +23,10 @@ import {
     Toolbar,
     ToolbarSearch,
     ViewGrid,
+    ViewCard,
+    CardHeader,
+    CardBody,
+    CardFooter,
     ViewToggle,
     FilterMenu,
     ClearFilters,
@@ -37,7 +42,6 @@ import {
     DropdownMenuTrigger,
 } from '../components/ui/dropdown';
 import { SearchSelect } from '../components/ui/search-select';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select';
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '../components/ui/sheet';
 import { PaginationFooter, CellTitle, CellIcon, RowActions, Chip, StatusBadge } from '../components/ui/table';
 
@@ -134,7 +138,7 @@ function CertificateMenu({
                     />
                 }
             >
-                <MoreHorizontal className="size-4" />
+                <MoreVertical className="size-4" />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-48">
                 {item.server_id && (
@@ -368,7 +372,7 @@ export default function Certificates({
                 action={
                     <Button type="button" size="sm" onClick={openCreate} className="h-9 gap-1.5 px-3.5 text-xs">
                         <Plus className="size-3.5" />
-                        Save certificate
+                        New Certificate
                     </Button>
                 }
             />
@@ -435,7 +439,7 @@ export default function Certificates({
                         {certificates.length === 0 && (
                             <Button type="button" size="sm" onClick={openCreate} className="mt-1 gap-1.5 text-xs">
                                 <Plus className="size-3.5" />
-                                Save certificate
+                                New Certificate
                             </Button>
                         )}
                     </div>
@@ -444,35 +448,41 @@ export default function Certificates({
                         {filtered.map((item) => {
                             const count = certificateChainCount(item.certificate_data);
                             return (
-                                <div
-                                    key={item.id}
-                                    className="group flex flex-col justify-between gap-4 rounded-xl border border-border bg-card p-4 transition-colors hover:border-border/80"
-                                    style={{ boxShadow: 'var(--card-shadow)' }}
-                                >
-                                    <div className="flex items-start justify-between gap-2">
-                                        <div className="flex min-w-0 items-start gap-3">
+                                <ViewCard key={item.id}>
+                                    <CardHeader
+                                        icon={
                                             <div className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-border bg-muted/40 text-primary">
                                                 <ShieldCheck className="size-4" />
                                             </div>
-                                            <div className="min-w-0">
-                                                <p className="truncate text-sm font-semibold text-foreground">
-                                                    {item.name}
-                                                </p>
-                                                <p className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
-                                                    {item.certificate_path}
-                                                </p>
-                                            </div>
-                                        </div>
+                                        }
+                                        title={item.name}
+                                        subtitle={<span className="font-mono">{item.certificate_path}</span>}
+                                    >
                                         <CertificateMenu
                                             item={item}
                                             onEdit={openEdit}
                                             onHistory={openHistory}
                                             onDelete={setDeleteTarget}
                                         />
-                                    </div>
+                                    </CardHeader>
 
-                                    <div className="flex flex-wrap items-center gap-1.5">
-                                        <span className="rounded-md bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                                    <CardBody className="space-y-1.5">
+                                        <div className="flex items-center gap-1.5">
+                                            <HardDrive className="size-3 shrink-0" />
+                                            <span className="truncate">{serverLabel(item.server_id, servers)}</span>
+                                        </div>
+                                        <div className="flex items-center gap-1.5">
+                                            <KeyRound className="size-3 shrink-0" />
+                                            <span className="truncate">
+                                                {item.has_private_key
+                                                    ? 'Encrypted private key stored'
+                                                    : 'No private key'}
+                                            </span>
+                                        </div>
+                                    </CardBody>
+
+                                    <CardFooter at={item.updated_at ?? item.created_at}>
+                                        <span className="truncate">
                                             {item.source === 'self_signed'
                                                 ? 'Self-signed'
                                                 : count > 1
@@ -481,28 +491,13 @@ export default function Certificates({
                                         </span>
                                         <InstallState item={item} />
                                         {item.auto_renew && (
-                                            <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-400">
-                                                <RefreshCw className="size-2.5" />
-                                                Auto-renew
-                                            </span>
+                                            <RefreshCw
+                                                className="size-3 shrink-0 text-emerald-600"
+                                                aria-label="Auto-renew"
+                                            />
                                         )}
-                                    </div>
-
-                                    <div className="space-y-1.5 border-t border-border/60 pt-3 text-[11px] text-muted-foreground">
-                                        <div className="flex items-center gap-1.5 truncate">
-                                            <HardDrive className="size-3 shrink-0" />
-                                            <span className="truncate">{serverLabel(item.server_id, servers)}</span>
-                                        </div>
-                                        <div className="flex items-center gap-1.5">
-                                            <KeyRound className="size-3 shrink-0" />
-                                            <span>
-                                                {item.has_private_key
-                                                    ? 'Encrypted private key stored'
-                                                    : 'No private key'}
-                                            </span>
-                                        </div>
-                                    </div>
-                                </div>
+                                    </CardFooter>
+                                </ViewCard>
                             );
                         })}
                     </ViewGrid>
@@ -579,7 +574,7 @@ export default function Certificates({
             <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
                 <SheetContent className="flex flex-col p-0 sm:max-w-lg">
                     <SheetHeader className="border-b border-border px-6 py-4">
-                        <SheetTitle>{editing ? 'Edit certificate' : 'Save certificate'}</SheetTitle>
+                        <SheetTitle>{editing ? 'Edit Certificate' : 'New Certificate'}</SheetTitle>
                         <SheetDescription>
                             {selfSigned
                                 ? 'A key pair is generated for the domains you list.'
@@ -655,26 +650,25 @@ export default function Certificates({
 
                             {!editing && (
                                 <WizardField label="Source">
-                                    <Select
+                                    <SearchSelect
+                                        aria-label="Source"
                                         value={form.data.source}
                                         onValueChange={(val) =>
                                             form.setData('source', val === 'self_signed' ? 'self_signed' : 'custom')
                                         }
-                                    >
-                                        <SelectTrigger className="h-9 bg-background text-xs">
-                                            <SelectValue>
-                                                {selfSigned ? 'Generate self-signed' : 'Upload PEM pair'}
-                                            </SelectValue>
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            <SelectItem value="custom" className="text-xs">
-                                                Upload PEM pair
-                                            </SelectItem>
-                                            <SelectItem value="self_signed" className="text-xs">
-                                                Generate self-signed
-                                            </SelectItem>
-                                        </SelectContent>
-                                    </Select>
+                                        options={[
+                                            {
+                                                value: 'custom',
+                                                label: 'Upload PEM pair',
+                                                icon: <FileKey className="size-4 shrink-0 text-muted-foreground" />,
+                                            },
+                                            {
+                                                value: 'self_signed',
+                                                label: 'Generate self-signed',
+                                                icon: <ShieldCheck className="size-4 shrink-0 text-muted-foreground" />,
+                                            },
+                                        ]}
+                                    />
                                 </WizardField>
                             )}
 

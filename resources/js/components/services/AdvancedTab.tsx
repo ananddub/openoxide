@@ -1,3 +1,4 @@
+import { ServerOptionIcon } from '../OsLogo';
 import { router } from '@inertiajs/react';
 import {
     Activity,
@@ -22,7 +23,6 @@ import { FormErrors } from '../shared/FormErrors';
 import { Button } from '../ui/button';
 import { Checkbox } from '../ui/checkbox';
 import { SearchSelect } from '../ui/search-select';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import { SettingsSheet, SheetField, SheetGroup } from './SettingsSheet';
 import {
     baseUpdatePayload,
@@ -69,20 +69,7 @@ function OptionSelect({
     onChange: (value: string) => void;
     options: { value: string; label: string }[];
 }) {
-    return (
-        <Select value={value} onValueChange={(v) => v && onChange(v)}>
-            <SelectTrigger className="h-9 bg-background">
-                <SelectValue>{options.find((o) => o.value === value)?.label ?? value}</SelectValue>
-            </SelectTrigger>
-            <SelectContent>
-                {options.map((o) => (
-                    <SelectItem key={o.value} value={o.value}>
-                        {o.label}
-                    </SelectItem>
-                ))}
-            </SelectContent>
-        </Select>
-    );
+    return <SearchSelect value={value} onValueChange={onChange} options={options} />;
 }
 
 export function AdvancedTab({
@@ -457,7 +444,7 @@ export function AdvancedTab({
                                                 value: String(s.id),
                                                 label: s.name,
                                                 detail: s.host,
-                                                icon: <Server className="size-4 shrink-0 text-muted-foreground" />,
+                                                icon: <ServerOptionIcon server={s} />,
                                             })),
                                         ]}
                                     />
@@ -494,7 +481,7 @@ export function AdvancedTab({
                         }
                     >
                         <FormErrors errors={errors} />
-                        <SheetGroup title="Add Port Mapping">
+                        <SheetGroup title="New Port Mapping">
                             <div className="grid grid-cols-2 gap-3">
                                 <SheetField label="Published Port">
                                     <input
@@ -515,15 +502,15 @@ export function AdvancedTab({
                                     />
                                 </SheetField>
                                 <SheetField label="Protocol">
-                                    <Select value={protocol} onValueChange={(v) => v && setProtocol(v)}>
-                                        <SelectTrigger className="h-9 bg-background">
-                                            <SelectValue />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            <SelectItem value="TCP">TCP</SelectItem>
-                                            <SelectItem value="UDP">UDP</SelectItem>
-                                        </SelectContent>
-                                    </Select>
+                                    <SearchSelect
+                                        aria-label="Protocol"
+                                        value={protocol}
+                                        onValueChange={setProtocol}
+                                        options={[
+                                            { value: 'TCP', label: 'TCP' },
+                                            { value: 'UDP', label: 'UDP' },
+                                        ]}
+                                    />
                                 </SheetField>
                             </div>
                             <Button
@@ -532,7 +519,7 @@ export function AdvancedTab({
                                 disabled={savingPort}
                                 className="mt-2 h-8 w-fit gap-1.5 text-xs"
                             >
-                                <Plus className="size-3.5" /> Add Port
+                                <Plus className="size-3.5" /> New Port
                             </Button>
                         </SheetGroup>
 
@@ -586,7 +573,7 @@ export function AdvancedTab({
                     }
                 >
                     <FormErrors errors={errors} />
-                    <SheetGroup title="Add Mount">
+                    <SheetGroup title="New Mount">
                         <div className="flex flex-col gap-3">
                             {!isCompose && (
                                 <SheetField label="Mount Type">
@@ -663,7 +650,7 @@ export function AdvancedTab({
                                 disabled={savingMount}
                                 className="h-8 w-fit gap-1.5 text-xs"
                             >
-                                <Plus className="size-3.5" /> Add Mount
+                                <Plus className="size-3.5" /> New Mount
                             </Button>
                         </div>
                     </SheetGroup>
@@ -723,7 +710,7 @@ export function AdvancedTab({
                         }
                     >
                         <FormErrors errors={errors} />
-                        <SheetGroup title="Add Redirect Rule">
+                        <SheetGroup title="New Redirect Rule">
                             <div className="flex flex-col gap-3">
                                 <SheetField label="Regex Pattern">
                                     <input
@@ -751,7 +738,7 @@ export function AdvancedTab({
                                     disabled={savingRedirect}
                                     className="h-8 w-fit gap-1.5 text-xs"
                                 >
-                                    <Plus className="size-3.5" /> Add Redirect
+                                    <Plus className="size-3.5" /> New Redirect
                                 </Button>
                             </div>
                         </SheetGroup>
@@ -805,7 +792,7 @@ export function AdvancedTab({
                         }
                     >
                         <FormErrors errors={errors} />
-                        <SheetGroup title="Add user">
+                        <SheetGroup title="New User">
                             <div className="grid gap-3 sm:grid-cols-2">
                                 <SheetField label="Username">
                                     <input
@@ -831,7 +818,7 @@ export function AdvancedTab({
                                 disabled={savingRuntime}
                                 className="h-8 w-fit gap-1.5 text-xs"
                             >
-                                <Plus className="size-3.5" /> Add User
+                                <Plus className="size-3.5" /> New User
                             </Button>
                         </SheetGroup>
                         <SheetGroup title="Users">

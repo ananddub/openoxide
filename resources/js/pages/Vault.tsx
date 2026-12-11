@@ -6,7 +6,7 @@ import {
     EyeOff,
     KeyRound,
     Loader2,
-    MoreHorizontal,
+    MoreVertical,
     Pencil,
     Plus,
     Search,
@@ -23,6 +23,11 @@ import {
     ToolbarMenu,
     ToolbarSearch,
     ViewGrid,
+    ViewCard,
+    CardHeader,
+    CardBody,
+    CardFooter,
+    TestStatusLabel,
     ViewToggle,
     FilterMenu,
     ClearFilters,
@@ -39,8 +44,7 @@ import {
     DropdownMenuSeparator,
     DropdownMenuTrigger,
 } from '../components/ui/dropdown';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select';
-import { type Brand, BrandIcon, IconLabel } from '../components/shared/BrandIcon';
+import { type Brand, BrandIcon } from '../components/shared/BrandIcon';
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '../components/ui/sheet';
 import { copyText } from '../lib/clipboard';
 import {
@@ -68,6 +72,7 @@ import {
     TestConnectionIcon,
     testConnectionLabel,
 } from '../components/shared/TestConnectionButton';
+import { SearchSelect } from '../components/ui/search-select';
 
 interface VaultProvider {
     id: number;
@@ -78,6 +83,8 @@ interface VaultProvider {
     config_json?: string | null;
     last_test_status?: string | null;
     last_tested_at?: string | null;
+    created_at?: string;
+    updated_at?: string;
 }
 
 const VAULT_PROVIDERS = [
@@ -159,6 +166,10 @@ const VAULT_FIELD_DEFINITIONS: Record<string, Array<[string, string, string]>> =
         ['apiUrl', 'API URL (optional)', 'https://api.scaleway.com'],
     ],
 };
+
+function getProviderBrand(type: string): Brand {
+    return (VAULT_PROVIDERS.find((p) => p.id === type.toUpperCase()) ?? VAULT_PROVIDERS[0]).brand;
+}
 
 function getProviderLabel(type: string): string {
     const found = VAULT_PROVIDERS.find((p) => p.id === type.toUpperCase());
@@ -361,7 +372,7 @@ export default function Vault({ providers }: { providers: VaultProvider[] }) {
                 action={
                     <Button onClick={openCreate} className="h-9 gap-1.5">
                         <Plus className="size-3.5" />
-                        Add Vault Provider
+                        New Vault Provider
                     </Button>
                 }
             />
@@ -373,12 +384,15 @@ export default function Vault({ providers }: { providers: VaultProvider[] }) {
                             icon={Filter}
                             title="Provider"
                             active={typeFilter !== 'All'}
-                            label={typeFilter === 'All' ? 'All Providers' : getProviderLabel(typeFilter)}
                             value={typeFilter}
                             onChange={setTypeFilter}
                             options={[
                                 { value: 'All', label: 'All Providers' },
-                                ...VAULT_PROVIDERS.map((p) => ({ value: p.id, label: p.chip })),
+                                ...VAULT_PROVIDERS.map((p) => ({
+                                    value: p.id,
+                                    label: p.chip,
+                                    icon: <BrandIcon brand={p.brand} />,
+                                })),
                             ]}
                         />
                         <ViewToggle view={view} onChange={setView} />
@@ -416,7 +430,7 @@ export default function Vault({ providers }: { providers: VaultProvider[] }) {
                         </p>
                         <Button onClick={openCreate} className="mt-4 h-9 gap-1.5 text-xs font-semibold">
                             <Plus className="size-3.5" />
-                            Add Vault Provider
+                            New Vault Provider
                         </Button>
                     </div>
                 ) : filtered.length === 0 ? (
@@ -448,31 +462,29 @@ export default function Vault({ providers }: { providers: VaultProvider[] }) {
                             const isTesting = status === 'testing';
                             const copied = copiedId === p.id;
                             return (
-                                <div
-                                    key={p.id}
-                                    className="group flex min-h-[124px] flex-col justify-between gap-3.5 rounded-lg border bg-card p-4 transition-colors hover:bg-accent/60"
-                                >
-                                    <div className="flex items-start justify-between gap-2.5">
-                                        <div className="flex min-w-0 items-center gap-3">
+                                <ViewCard key={p.id}>
+                                    <CardHeader
+                                        icon={
                                             <div className="relative shrink-0">
-                                                <span className="flex size-8 items-center justify-center rounded-lg bg-foreground/[0.05] text-foreground">
-                                                    <KeyRound className="size-4" />
+                                                <span className="flex size-9 items-center justify-center rounded-lg bg-foreground/[0.05] text-foreground">
+                                                    <BrandIcon
+                                                        brand={getProviderBrand(p.provider_type)}
+                                                        className="size-5"
+                                                    />
                                                 </span>
                                                 <span
                                                     aria-hidden
                                                     className={`absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-background ${statusDotClass(status)}`}
                                                 />
                                             </div>
-                                            <div className="flex min-w-0 flex-col">
-                                                <h3 className="truncate text-sm font-semibold text-foreground">
-                                                    {p.name}
-                                                </h3>
-                                                <span className="mt-0.5 truncate font-mono text-xs text-muted-foreground">
-                                                    {p.api_url || 'Provider default endpoint'}
-                                                </span>
-                                            </div>
-                                        </div>
-
+                                        }
+                                        title={p.name}
+                                        subtitle={
+                                            <span className="font-mono">
+                                                {p.api_url || 'Provider default endpoint'}
+                                            </span>
+                                        }
+                                    >
                                         <DropdownMenu>
                                             <DropdownMenuTrigger
                                                 render={
@@ -483,7 +495,7 @@ export default function Vault({ providers }: { providers: VaultProvider[] }) {
                                                         aria-label={`Vault provider ${p.name} actions`}
                                                         className="size-7 rounded-md text-muted-foreground hover:bg-muted/80 hover:text-foreground focus-visible:ring-0"
                                                     >
-                                                        <MoreHorizontal className="size-4" />
+                                                        <MoreVertical className="size-4" />
                                                     </Button>
                                                 }
                                             />
@@ -515,24 +527,20 @@ export default function Vault({ providers }: { providers: VaultProvider[] }) {
                                                 </DropdownMenuItem>
                                             </DropdownMenuContent>
                                         </DropdownMenu>
-                                    </div>
-
-                                    <div className="flex flex-col gap-2">
-                                        <code className="truncate rounded-md bg-foreground/[0.04] px-2 py-1 font-mono text-[11px] text-primary">
+                                    </CardHeader>
+                                    <CardBody>
+                                        <code className="block truncate rounded-md bg-foreground/[0.04] px-2 py-1 font-mono text-[11px] text-primary">
                                             {vaultReferenceSyntax(p.name)}
                                         </code>
-                                        <div className="flex flex-wrap items-center gap-1.5">
-                                            <span className="rounded-md bg-foreground/[0.05] px-1.5 py-0.5 text-[10px] font-medium tracking-wide text-muted-foreground uppercase">
-                                                {getProviderLabel(p.provider_type)}
-                                            </span>
-                                            {p.namespace && (
-                                                <span className="rounded-md bg-foreground/[0.05] px-1.5 py-0.5 font-mono text-[10px] font-medium text-muted-foreground">
-                                                    ns: {p.namespace}
-                                                </span>
-                                            )}
-                                        </div>
-                                    </div>
-                                </div>
+                                    </CardBody>
+                                    <CardFooter at={p.updated_at ?? p.created_at}>
+                                        <TestStatusLabel status={status} />
+                                        <span className="truncate">
+                                            · {getProviderLabel(p.provider_type)}
+                                            {p.namespace ? ` · ns: ${p.namespace}` : ''}
+                                        </span>
+                                    </CardFooter>
+                                </ViewCard>
                             );
                         })}
                     </ViewGrid>
@@ -562,7 +570,7 @@ export default function Vault({ providers }: { providers: VaultProvider[] }) {
                                         <CellTitle
                                             icon={
                                                 <CellIcon>
-                                                    <KeyRound className="size-4" />
+                                                    <BrandIcon brand={getProviderBrand(p.provider_type)} />
                                                 </CellIcon>
                                             }
                                             title={p.name}
@@ -630,7 +638,7 @@ export default function Vault({ providers }: { providers: VaultProvider[] }) {
             >
                 <SheetContent side="right">
                     <SheetHeader>
-                        <SheetTitle>{editing ? 'Edit Vault Provider' : 'Add Vault Provider'}</SheetTitle>
+                        <SheetTitle>{editing ? 'Edit Vault Provider' : 'New Vault Provider'}</SheetTitle>
                         <SheetDescription>
                             Connect an external secret store and inject secrets into deployments.
                         </SheetDescription>
@@ -645,45 +653,23 @@ export default function Vault({ providers }: { providers: VaultProvider[] }) {
                         <div className="flex-1 overflow-y-auto px-6 py-6">
                             <div className="flex flex-col gap-5">
                                 <WizardField label="Provider Type" required>
-                                    <Select
+                                    <SearchSelect
+                                        aria-label="Provider Type"
+                                        searchPlaceholder="Search providers…"
                                         value={data.provider_type}
-                                        onValueChange={(v) => {
-                                            const nextType = v ?? 'HASHICORP';
+                                        onValueChange={(nextType) =>
                                             setData((prev) => ({
                                                 ...prev,
                                                 provider_type: nextType,
                                                 config_json: buildConfigJson(nextType, mount, extraFields),
-                                            }));
-                                        }}
-                                    >
-                                        <SelectTrigger className="h-9 w-full rounded-md bg-background">
-                                            <SelectValue>
-                                                {(() => {
-                                                    const p = VAULT_PROVIDERS.find((v) => v.id === data.provider_type);
-                                                    return (
-                                                        <IconLabel
-                                                            icon={
-                                                                <BrandIcon
-                                                                    brand={p?.brand ?? VAULT_PROVIDERS[0].brand}
-                                                                />
-                                                            }
-                                                        >
-                                                            {p?.label ?? data.provider_type}
-                                                        </IconLabel>
-                                                    );
-                                                })()}
-                                            </SelectValue>
-                                        </SelectTrigger>
-                                        <SelectContent className="bg-card">
-                                            {VAULT_PROVIDERS.map((p) => (
-                                                <SelectItem key={p.id} value={p.id}>
-                                                    <IconLabel icon={<BrandIcon brand={p.brand} />}>
-                                                        {p.label}
-                                                    </IconLabel>
-                                                </SelectItem>
-                                            ))}
-                                        </SelectContent>
-                                    </Select>
+                                            }))
+                                        }
+                                        options={VAULT_PROVIDERS.map((p) => ({
+                                            value: p.id,
+                                            label: p.label,
+                                            icon: <BrandIcon brand={p.brand} />,
+                                        }))}
+                                    />
                                 </WizardField>
 
                                 <WizardField label="Name" htmlFor="vault-name" required>

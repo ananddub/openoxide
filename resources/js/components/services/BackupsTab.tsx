@@ -3,7 +3,20 @@ import { HardDrive, Pause, Play, Plus, Power, RefreshCw, RotateCcw, Search, Tras
 import { useMemo, useState } from 'react';
 import { describeCron } from '../../lib/cron';
 import { cn } from '../../lib/utils';
-import { RowTile, SectionHeader, Toolbar, ToolbarSearch, ViewCard, ViewGrid, ViewToggle } from '../ListKit';
+import {
+    CardMenu,
+    RowTile,
+    SectionHeader,
+    Toolbar,
+    ToolbarSearch,
+    ViewCard,
+    CardHeader,
+    CardBody,
+    CardFooter,
+    ViewGrid,
+    ViewToggle,
+} from '../ListKit';
+import { DropdownMenuItem } from '../ui/dropdown';
 import { BackupSheet, deleteBackup, runBackup } from './BackupSheet';
 import { ListEmpty } from './SettingsSheet';
 import { Button } from '../ui/button';
@@ -157,7 +170,7 @@ export function BackupsTab({
     const createButton = (
         <Button type="button" onClick={() => setSheetOpen(true)} className="h-9 gap-1.5">
             <Plus className="size-3.5" />
-            Add Volume Backup
+            New Volume Backup
         </Button>
     );
 
@@ -204,23 +217,51 @@ export function BackupsTab({
                 <ViewGrid>
                     {visible.map((b) => (
                         <ViewCard key={b.id} className={b.enabled ? undefined : 'opacity-70'}>
-                            <div className="flex items-start justify-between gap-2.5">
-                                <div className="flex min-w-0 items-center gap-3">
-                                    <BackupTile />
-                                    <h3 className="truncate text-sm font-semibold text-foreground">{b.name}</h3>
-                                </div>
-                                {backupActions(b)}
-                            </div>
-                            <div className="flex flex-col gap-2">
-                                <code className="truncate rounded-md bg-foreground/[0.04] px-2 py-1 font-mono text-[11px] text-primary">
+                            <CardHeader icon={<BackupTile />} title={b.name}>
+                                <CardMenu label={b.name} onDelete={() => deleteBackup(b.id)}>
+                                    <DropdownMenuItem onClick={() => runBackup(b.id)} className="gap-2 text-xs">
+                                        <Play className="size-3.5" /> Run now
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem
+                                        disabled={!b.last_object_key}
+                                        onClick={() => {
+                                            if (confirm(`Overwrite "${b.volume_name}" with the last backup?`)) {
+                                                router.post(
+                                                    `/service-backups/${b.id}/restores`,
+                                                    {},
+                                                    { preserveScroll: true },
+                                                );
+                                            }
+                                        }}
+                                        className="gap-2 text-xs"
+                                    >
+                                        <RotateCcw className="size-3.5" /> Restore last backup
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem
+                                        onClick={() =>
+                                            router.patch(
+                                                `/service-backups/${b.id}/enabled`,
+                                                { enabled: !b.enabled },
+                                                { preserveScroll: true },
+                                            )
+                                        }
+                                        className="gap-2 text-xs"
+                                    >
+                                        {b.enabled ? <Pause className="size-3.5" /> : <Power className="size-3.5" />}
+                                        {b.enabled ? 'Pause rule' : 'Resume rule'}
+                                    </DropdownMenuItem>
+                                </CardMenu>
+                            </CardHeader>
+                            <CardBody>
+                                <code className="block truncate rounded-md bg-foreground/[0.04] px-2 py-1 font-mono text-[11px] text-primary">
                                     {backupPath(b)}
                                 </code>
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                    <StatusChip enabled={b.enabled} />
-                                    <ScheduleChip cron={b.cron_expression} />
-                                    <LastRun backup={b} />
-                                </div>
-                            </div>
+                            </CardBody>
+                            <CardFooter at={b.updated_at ?? b.created_at}>
+                                <StatusChip enabled={b.enabled} />
+                                <ScheduleChip cron={b.cron_expression} />
+                                <LastRun backup={b} />
+                            </CardFooter>
                         </ViewCard>
                     ))}
                 </ViewGrid>

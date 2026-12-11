@@ -1,5 +1,5 @@
 import { Head, router, useForm, useHttp } from '@inertiajs/react';
-import { Eye, EyeOff, Loader2, MoreHorizontal, Package, Plus, Search, Server } from 'lucide-react';
+import { Eye, EyeOff, Loader2, MoreVertical, Package, Plus, Search } from 'lucide-react';
 import { type FormEvent, useMemo, useState } from 'react';
 import { toast } from '../lib/toast';
 import {
@@ -9,12 +9,19 @@ import {
     Toolbar,
     ToolbarSearch,
     ViewGrid,
+    ViewCard,
+    CardHeader,
+    CardBody,
+    CardFooter,
+    TestStatusLabel,
     ViewToggle,
     FilterMenu,
     ClearFilters,
     TEST_OPTIONS,
     testOutcome,
 } from '../components/ListKit';
+import { RegistryIcon } from '../components/shared/RegistryIcon';
+import { ServerOptionIcon } from '../components/OsLogo';
 import { FormErrors } from '../components/shared/FormErrors';
 import { WizardField } from '../components/shared/StepTimeline';
 import { Button } from '../components/ui/button';
@@ -40,12 +47,7 @@ import {
     RowAction,
     TestBadge,
 } from '../components/ui/table';
-import {
-    connectionTestFeedback,
-    savedStatusToTestStatus,
-    statusDotClass,
-    type TestStatus,
-} from '../lib/connectionTest';
+import { connectionTestFeedback, savedStatusToTestStatus, type TestStatus } from '../lib/connectionTest';
 import {
     TestConnectionButton,
     TestConnectionIcon,
@@ -60,12 +62,15 @@ interface RegistryItem {
     username: string;
     last_test_status?: string | null;
     last_tested_at?: string | null;
+    created_at?: string;
+    updated_at?: string;
 }
 
 interface ServerOption {
     id: number;
     name: string;
     is_local: boolean | null;
+    os_info?: string | null;
 }
 
 function TestButton({ status, onTest }: { status: TestStatus; onTest: () => void }) {
@@ -97,7 +102,7 @@ function KebabMenu({ onTest, onEdit, onDelete }: { onTest: () => void; onEdit: (
                         className="size-7 shrink-0 rounded-md text-muted-foreground hover:bg-muted/80 hover:text-foreground focus-visible:ring-0"
                         aria-label="Registry actions"
                     >
-                        <MoreHorizontal className="size-4" />
+                        <MoreVertical className="size-4" />
                     </Button>
                 }
             />
@@ -294,7 +299,11 @@ export default function Registry({ registries, servers }: { registries: Registry
                     onValueChange={setServerFilter}
                     options={[
                         { value: 'all', label: 'All servers' },
-                        ...servers.map((s) => ({ value: String(s.id), label: s.name })),
+                        ...servers.map((s) => ({
+                            value: String(s.id),
+                            label: s.name,
+                            icon: <ServerOptionIcon server={s} />,
+                        })),
                     ]}
                 />
                 <FilterMenu
@@ -356,36 +365,18 @@ export default function Registry({ registries, servers }: { registries: Registry
                             const status = cardTestStatus[r.id] ?? savedStatusToTestStatus(r.last_test_status);
                             const serverLabel = r.server_id
                                 ? serverMap.get(r.server_id) || `Server #${r.server_id}`
-                                : 'Host';
+                                : 'localhost';
                             return (
-                                <div
-                                    key={r.id}
-                                    className="group flex min-h-[88px] flex-col justify-between gap-3 rounded-lg border bg-card p-4 transition-colors hover:bg-accent/30"
-                                >
-                                    <div className="flex min-w-0 items-start gap-3">
-                                        <div className="relative shrink-0">
-                                            <div className="flex size-9 items-center justify-center rounded-lg bg-foreground/[0.05] text-foreground">
-                                                <Package className="size-4" />
+                                <ViewCard key={r.id}>
+                                    <CardHeader
+                                        icon={
+                                            <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-foreground/[0.05] text-foreground">
+                                                <RegistryIcon url={r.registry_url} className="size-5" />
                                             </div>
-                                            <span
-                                                aria-hidden
-                                                className={`absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-background ${statusDotClass(status)}`}
-                                            />
-                                        </div>
-                                        <div className="min-w-0 flex-1">
-                                            <span className="block truncate text-sm font-medium text-foreground">
-                                                {r.name}
-                                            </span>
-                                            <p className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
-                                                {r.registry_url} · {r.username}
-                                            </p>
-                                        </div>
-                                    </div>
-
-                                    <div className="flex items-center justify-between gap-2">
-                                        <span className="shrink-0 rounded bg-muted/50 px-1.5 py-0.5 font-mono text-[10px] font-medium text-muted-foreground">
-                                            {serverLabel}
-                                        </span>
+                                        }
+                                        title={r.name}
+                                        subtitle={r.username}
+                                    >
                                         <div className="flex shrink-0 items-center gap-1">
                                             <TestButton status={status} onTest={() => testSavedRegistry(r)} />
                                             <KebabMenu
@@ -394,8 +385,13 @@ export default function Registry({ registries, servers }: { registries: Registry
                                                 onDelete={() => setDeleteTarget(r)}
                                             />
                                         </div>
-                                    </div>
-                                </div>
+                                    </CardHeader>
+                                    <CardBody className="line-clamp-2 font-mono break-all">{r.registry_url}</CardBody>
+                                    <CardFooter at={r.updated_at ?? r.created_at}>
+                                        <TestStatusLabel status={status} />
+                                        <span className="truncate">· {serverLabel}</span>
+                                    </CardFooter>
+                                </ViewCard>
                             );
                         })}
                     </ViewGrid>
@@ -425,7 +421,7 @@ export default function Registry({ registries, servers }: { registries: Registry
                                         <CellTitle
                                             icon={
                                                 <CellIcon>
-                                                    <Package className="size-4" />
+                                                    <RegistryIcon url={r.registry_url} />
                                                 </CellIcon>
                                             }
                                             title={r.name}
@@ -437,7 +433,9 @@ export default function Registry({ registries, servers }: { registries: Registry
                                         {r.username}
                                     </Td>
                                     <Td muted className="max-md:hidden">
-                                        {r.server_id ? serverMap.get(r.server_id) || `Server #${r.server_id}` : 'Host'}
+                                        {r.server_id
+                                            ? serverMap.get(r.server_id) || `Server #${r.server_id}`
+                                            : 'localhost'}
                                     </Td>
                                     <Td>
                                         <TestBadge status={status} />
@@ -588,7 +586,7 @@ export default function Registry({ registries, servers }: { registries: Registry
                                         options={servers.map((s) => ({
                                             value: String(s.id),
                                             label: s.name,
-                                            icon: <Server className="size-4 shrink-0 text-muted-foreground" />,
+                                            icon: <ServerOptionIcon server={s} />,
                                         }))}
                                     />
                                 </WizardField>

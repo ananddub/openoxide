@@ -1,8 +1,11 @@
 import { Dialog as DialogPrimitive } from '@base-ui/react/dialog';
-import { Check, ChevronDown, LayoutGrid, List, Search, X, type LucideIcon } from 'lucide-react';
+import { ChevronDown, LayoutGrid, List, MoreVertical, Pencil, Search, Trash2, X, type LucideIcon } from 'lucide-react';
 import { useEffect, useRef, type ComponentProps, type ReactNode } from 'react';
+import { statusDotClass, testStatusLabel } from '../lib/connectionTest';
+import { formatWhen, fullDate } from '../lib/deployment-format';
 import { cn } from '../lib/utils';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from './ui/dropdown';
+import { SearchSelect, type SearchSelectOption } from './ui/search-select';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from './ui/sheet';
 
 export function SectionHeader({
@@ -17,7 +20,7 @@ export function SectionHeader({
     children?: ReactNode;
 }) {
     return (
-        <div className="-mx-4 flex shrink-0 items-end justify-between gap-4 border-b border-border px-4 pb-4">
+        <div className="-mx-4 flex shrink-0 items-end justify-between gap-4 px-4 pb-1">
             <div className="min-w-0">
                 <div className="flex min-w-0 items-center gap-2.5">
                     <h3 className="text-2xl font-semibold tracking-[-0.02em] text-foreground">{title}</h3>
@@ -50,7 +53,12 @@ export function ToolbarButton({
     active = false,
     className,
     ...props
-}: ComponentProps<'button'> & { icon?: LucideIcon; label?: ReactNode; menu?: boolean; active?: boolean }) {
+}: ComponentProps<'button'> & {
+    icon?: LucideIcon;
+    label?: ReactNode;
+    menu?: boolean;
+    active?: boolean;
+}) {
     return (
         <button
             type="button"
@@ -69,10 +77,23 @@ export function ToolbarButton({
     );
 }
 
-/** Titlebar dropdown: icon + current value, menu of choices with a check on the selected one. */
+/** Toolbar search field: same 32px height, hairline border and 13px text as ToolbarButton. */
+export function SearchInput({ className, ...props }: ComponentProps<'input'>) {
+    return (
+        <div className={cn('relative w-full', className)}>
+            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+            <input
+                type="search"
+                {...props}
+                className="flex h-8 w-full rounded-lg border-[0.5px] border-border bg-card pr-3 pl-8 text-[13px] font-medium tracking-[-0.01em] text-foreground transition-colors duration-150 outline-none placeholder:text-muted-foreground hover:border-foreground/25 focus:border-foreground/30"
+            />
+        </div>
+    );
+}
+
+/** Titlebar dropdown: the shared searchable SearchSelect popover, styled as a toolbar button. */
 export function ToolbarMenu<T extends string>({
-    icon,
-    label,
+    icon: Icon,
     value,
     options,
     onChange,
@@ -80,30 +101,27 @@ export function ToolbarMenu<T extends string>({
     title,
 }: {
     icon?: LucideIcon;
-    label: ReactNode;
     value: T;
-    options: ReadonlyArray<{ value: T; label: ReactNode }>;
+    options: ReadonlyArray<SearchSelectOption & { value: T }>;
     onChange: (value: T) => void;
     active?: boolean;
-    title?: string;
+    title: string;
 }) {
     return (
-        <DropdownMenu>
-            <DropdownMenuTrigger render={<ToolbarButton icon={icon} label={label} menu active={active} />} />
-            <DropdownMenuContent align="start" className="min-w-44">
-                {title && <div className="px-2 py-1 text-[11.5px] font-medium text-muted-foreground">{title}</div>}
-                {options.map((option) => (
-                    <DropdownMenuItem key={option.value} onClick={() => onChange(option.value)}>
-                        {option.label}
-                        {option.value === value && <Check className="ml-auto size-3.5" />}
-                    </DropdownMenuItem>
-                ))}
-            </DropdownMenuContent>
-        </DropdownMenu>
+        <SearchSelect
+            variant="toolbar"
+            aria-label={title}
+            searchPlaceholder={`Search ${title.toLowerCase()}…`}
+            triggerIcon={Icon && <Icon className="size-3.5" />}
+            active={active}
+            value={value}
+            options={[...options]}
+            onValueChange={(next) => onChange(next as T)}
+        />
     );
 }
 
-/** Toolbar filter dropdown. The first option is the unfiltered one. */
+/** Toolbar filter dropdown: searchable, same popover as every SearchSelect. The first option is the unfiltered one. */
 export function FilterMenu<T extends string>({
     title,
     value,
@@ -112,17 +130,18 @@ export function FilterMenu<T extends string>({
 }: {
     title: string;
     value: T;
-    options: ReadonlyArray<{ value: T; label: string }>;
+    options: ReadonlyArray<SearchSelectOption & { value: T }>;
     onChange: (value: T) => void;
 }) {
     return (
-        <ToolbarMenu
-            title={title}
+        <SearchSelect
+            variant="toolbar"
+            aria-label={title}
+            searchPlaceholder={`Search ${title.toLowerCase()}…`}
             active={value !== options[0].value}
-            label={options.find((option) => option.value === value)?.label ?? options[0].label}
             value={value}
-            options={options}
-            onChange={onChange}
+            options={[...options]}
+            onValueChange={(next) => onChange(next as T)}
         />
     );
 }
@@ -312,25 +331,93 @@ export function RowTile({ children, className }: { children: ReactNode; classNam
     );
 }
 
-/** Grid card — the row's counterpart. */
+/** Shared grid-card surface: rounded, hairline border, no shadow, border-only hover. */
+export const CARD_SURFACE =
+    'group relative flex w-full min-w-0 flex-col overflow-hidden rounded-xl border border-border/70 bg-card/60 transition-colors hover:border-foreground/25';
+
+/** Grid card — the row's counterpart. Compose with CardHeader, CardBody and CardFooter. */
 export function ViewCard({ children, className }: { children: ReactNode; className?: string }) {
+    return <div className={cn(CARD_SURFACE, className)}>{children}</div>;
+}
+
+/** Card header: tile/avatar, title + subtitle, and an optional trailing slot (usually CardMenu). */
+export function CardHeader({
+    icon,
+    title,
+    subtitle,
+    children,
+    className,
+}: {
+    icon?: ReactNode;
+    title: ReactNode;
+    subtitle?: ReactNode;
+    children?: ReactNode;
+    className?: string;
+}) {
     return (
-        <div
-            className={cn(
-                'group flex min-h-[124px] flex-col justify-between gap-3.5 rounded-lg border border-border bg-card p-4 transition-colors hover:bg-accent/30',
-                className,
-            )}
-        >
+        <div className={cn('flex items-start justify-between gap-2.5 p-4 pb-2', className)}>
+            <div className="flex min-w-0 flex-1 items-center gap-3">
+                {icon}
+                <div className="min-w-0">
+                    <h3 className="truncate text-sm font-medium text-foreground">{title}</h3>
+                    {subtitle && <p className="mt-0.5 truncate text-xs text-muted-foreground">{subtitle}</p>}
+                </div>
+            </div>
             {children}
         </div>
     );
 }
 
+/** Card body: short description or mono metadata; grows so the footer sits at the bottom. */
+export function CardBody({ children, className }: { children?: ReactNode; className?: string }) {
+    return <div className={cn('flex-1 px-4 pb-3 text-xs text-muted-foreground', className)}>{children}</div>;
+}
+
+/** Card footer strip: status/count on the left, relative timestamp on the right. */
+export function CardFooter({
+    children,
+    at,
+    emptyLabel,
+    className,
+}: {
+    children?: ReactNode;
+    at?: string | null;
+    /** Shown in place of the timestamp when `at` is empty. */
+    emptyLabel?: string;
+    className?: string;
+}) {
+    return (
+        <div
+            className={cn(
+                'flex items-center justify-between gap-2 whitespace-nowrap border-t border-border/60 bg-muted/20 px-4 py-2 text-[11px] text-muted-foreground',
+                className,
+            )}
+        >
+            <div className="flex min-w-0 flex-1 flex-nowrap items-center gap-1.5 overflow-hidden whitespace-nowrap">
+                {children}
+            </div>
+            {at || !emptyLabel ? (
+                <CardUpdated at={at} />
+            ) : (
+                <span className="ml-auto shrink-0 text-[11px] text-muted-foreground/70">{emptyLabel}</span>
+            )}
+        </div>
+    );
+}
+
+/** Footer status: coloured dot plus the connection-test outcome. */
+export function TestStatusLabel({ status }: { status: Parameters<typeof statusDotClass>[0] }) {
+    return (
+        <>
+            <span aria-hidden className={cn('size-1.5 shrink-0 rounded-full', statusDotClass(status))} />
+            <span className="truncate">{testStatusLabel(status)}</span>
+        </>
+    );
+}
+
 export function ViewGrid({ children }: { children: ReactNode }) {
     return (
-        <div className="grid w-full grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
-            {children}
-        </div>
+        <div className="grid w-full grid-cols-[repeat(auto-fill,minmax(min(100%,16rem),1fr))] gap-4">{children}</div>
     );
 }
 
@@ -401,5 +488,65 @@ export function ConfirmDialog({
                 </DialogPrimitive.Popup>
             </DialogPrimitive.Portal>
         </DialogPrimitive.Root>
+    );
+}
+
+/** 3-dot card menu. Edit/Delete are built in; `children` adds extra DropdownMenuItems above them. */
+export function CardMenu({
+    label,
+    onEdit,
+    onDelete,
+    children,
+    className,
+}: {
+    label: string;
+    onEdit?: () => void;
+    onDelete?: () => void;
+    children?: ReactNode;
+    className?: string;
+}) {
+    return (
+        <div className={cn('relative z-10 -mr-1.5 -mt-1 shrink-0', className)} onClick={(e) => e.stopPropagation()}>
+            <DropdownMenu>
+                <DropdownMenuTrigger
+                    render={
+                        <button
+                            type="button"
+                            aria-label={`${label} actions`}
+                            className="flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40"
+                        >
+                            <MoreVertical className="size-4" />
+                        </button>
+                    }
+                />
+                <DropdownMenuContent align="end" className="w-40">
+                    {children}
+                    {onEdit && (
+                        <DropdownMenuItem onClick={onEdit} className="gap-2 text-xs">
+                            <Pencil className="size-3.5" /> Edit
+                        </DropdownMenuItem>
+                    )}
+                    {onDelete && (
+                        <DropdownMenuItem onClick={onDelete} variant="destructive" className="gap-2 text-xs">
+                            <Trash2 className="size-3.5" /> Delete
+                        </DropdownMenuItem>
+                    )}
+                </DropdownMenuContent>
+            </DropdownMenu>
+        </div>
+    );
+}
+
+/** Relative last-updated time, pinned bottom-right of a grid card. */
+export function CardUpdated({ at, className }: { at?: string | null; className?: string }) {
+    if (!at) return null;
+    return (
+        <time
+            dateTime={at}
+            title={`Updated ${fullDate(at)}`}
+            className={cn('pointer-events-auto ml-auto shrink-0 text-[11px] text-muted-foreground', className)}
+        >
+            {formatWhen(at)}
+        </time>
     );
 }

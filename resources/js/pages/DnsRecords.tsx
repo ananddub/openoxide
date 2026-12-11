@@ -207,7 +207,7 @@ export default function DnsRecords({
                         </Button>
                         <Button onClick={() => open(null)} className="h-9 gap-1.5">
                             <Plus className="size-3.5" />
-                            Add Record
+                            New Record
                         </Button>
                     </>
                 }
@@ -236,13 +236,7 @@ export default function DnsRecords({
                         ]}
                     />
                 )}
-                <ToolbarMenu
-                    title="Sort by"
-                    label={SORTS.find((s) => s.value === sort)?.label}
-                    value={sort}
-                    onChange={setSort}
-                    options={SORTS}
-                />
+                <ToolbarMenu title="Sort by" value={sort} onChange={setSort} options={SORTS} />
                 {chosen.length > 0 && (
                     <ToolbarButton
                         icon={Trash2}
@@ -377,7 +371,7 @@ export default function DnsRecords({
             <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
                 <SheetContent side="right">
                     <SheetHeader>
-                        <SheetTitle>{editing ? 'Edit Record' : 'Add Record'}</SheetTitle>
+                        <SheetTitle>{editing ? 'Edit Record' : 'New Record'}</SheetTitle>
                         <SheetDescription>{zone.name}</SheetDescription>
                     </SheetHeader>
 

@@ -61,3 +61,10 @@ export function statusDotClass(status: TestStatus): string {
     if (status === 'failed') return 'bg-rose-500';
     return 'bg-zinc-400/80 dark:bg-zinc-500';
 }
+
+export function testStatusLabel(status: TestStatus): string {
+    if (status === 'testing') return 'Testing';
+    if (status === 'success') return 'Connected';
+    if (status === 'failed') return 'Failed';
+    return 'Not tested';
+}

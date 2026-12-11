@@ -1,24 +1,17 @@
 import { router } from '@inertiajs/react';
-import {
-    ChevronLeft,
-    ExternalLink,
-    LayoutGrid,
-    List as ListIcon,
-    Loader2,
-    RefreshCw,
-    Rocket,
-    Search,
-} from 'lucide-react';
+import { ChevronLeft, ExternalLink, Loader2, RefreshCw, Rocket, Search } from 'lucide-react';
 import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { defaultServerId } from '../../lib/servers';
 import { cn } from '../../lib/utils';
 import { bundledTemplateLogo } from '../shared/ServiceIcon';
 import { StepTimeline, WizardField } from '../shared/StepTimeline';
+import { SearchInput, ToolbarButton, ViewToggle } from '../ListKit';
 import { Button } from '../ui/button';
 import { SearchSelect } from '../ui/search-select';
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '../ui/sheet';
 import { YamlCodeEditor } from '../YamlCodeEditor';
 import { Disclosure } from './CreateServiceSheet';
+import { ServerOptionIcon } from '../OsLogo';
 
 export interface TemplateMeta {
     id: string;
@@ -40,6 +33,8 @@ interface ServerOption {
     name: string;
     host: string;
     status: string;
+    os_info?: string | null;
+    is_local?: boolean | null;
 }
 
 const INPUT_CLS =
@@ -324,55 +319,21 @@ export function TemplateGallerySheet({
                     >
                         <div className="flex min-h-0 flex-1 flex-col gap-4">
                             <div className="flex items-center gap-2">
-                                <div className="relative flex-1">
-                                    <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground/70" />
-                                    <input
-                                        placeholder="Search templates..."
-                                        value={search}
-                                        onChange={(e) => setSearch(e.target.value)}
-                                        className="flex h-9 w-full rounded-lg border border-border bg-card pr-3 pl-9 text-sm text-foreground placeholder:text-muted-foreground/60 focus:border-foreground/30 focus:outline-none"
-                                    />
-                                </div>
-                                <Button
-                                    type="button"
-                                    variant="outline"
-                                    size="icon"
+                                <SearchInput
+                                    className="flex-1"
+                                    placeholder="Search templates..."
+                                    value={search}
+                                    onChange={(e) => setSearch(e.target.value)}
+                                />
+                                <ToolbarButton
+                                    icon={RefreshCw}
                                     onClick={() => void loadCatalog(true)}
                                     disabled={loadingCatalog}
                                     title="Refresh templates"
                                     aria-label="Refresh templates"
-                                    className="size-9"
-                                >
-                                    <RefreshCw className={cn('size-3.5', loadingCatalog && 'animate-spin')} />
-                                </Button>
-                                <div className="flex items-center rounded-lg border border-border bg-card p-0.5">
-                                    <button
-                                        type="button"
-                                        onClick={() => setView('grid')}
-                                        aria-label="Grid view"
-                                        className={cn(
-                                            'rounded-md p-1.5 transition-colors',
-                                            view === 'grid'
-                                                ? 'bg-muted text-foreground'
-                                                : 'text-muted-foreground hover:text-foreground',
-                                        )}
-                                    >
-                                        <LayoutGrid className="size-3.5" />
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={() => setView('list')}
-                                        aria-label="List view"
-                                        className={cn(
-                                            'rounded-md p-1.5 transition-colors',
-                                            view === 'list'
-                                                ? 'bg-muted text-foreground'
-                                                : 'text-muted-foreground hover:text-foreground',
-                                        )}
-                                    >
-                                        <ListIcon className="size-3.5" />
-                                    </button>
-                                </div>
+                                    className={cn('px-2.5', loadingCatalog && '[&_svg]:animate-spin')}
+                                />
+                                <ViewToggle view={view} onChange={setView} />
                             </div>
 
                             {loadingCatalog ? (
@@ -598,6 +559,7 @@ export function TemplateGallerySheet({
                                                         value: String(s.id),
                                                         label: s.name,
                                                         detail: s.host,
+                                                        icon: <ServerOptionIcon server={s} />,
                                                     }))}
                                                 />
                                             </WizardField>

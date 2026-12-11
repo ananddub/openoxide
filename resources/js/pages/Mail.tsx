@@ -1,5 +1,5 @@
 import { Head, router, useForm, useHttp } from '@inertiajs/react';
-import { Check, Eye, EyeOff, Mail as MailIcon, Mails, MoreHorizontal, Plus, RefreshCw, X } from 'lucide-react';
+import { Check, Eye, EyeOff, Mail as MailIcon, Mails, MoreVertical, Plus, RefreshCw, X } from 'lucide-react';
 import { type FormEvent, useMemo, useState } from 'react';
 import {
     ConfirmDialog,
@@ -8,6 +8,11 @@ import {
     Toolbar,
     ToolbarSearch,
     ViewGrid,
+    ViewCard,
+    CardHeader,
+    CardBody,
+    CardFooter,
+    CardMenu,
     ViewToggle,
     FilterMenu,
     ClearFilters,
@@ -25,8 +30,7 @@ import {
     DropdownMenuSeparator,
     DropdownMenuTrigger,
 } from '../components/ui/dropdown';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select';
-import { type Brand, BrandIcon, IconLabel } from '../components/shared/BrandIcon';
+import { type Brand, BrandIcon } from '../components/shared/BrandIcon';
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '../components/ui/sheet';
 import {
     DataTable,
@@ -53,6 +57,7 @@ import {
     TestConnectionIcon,
     testConnectionLabel,
 } from '../components/shared/TestConnectionButton';
+import { SearchSelect } from '../components/ui/search-select';
 
 interface MailProviderItem {
     id: number;
@@ -68,6 +73,8 @@ interface MailProviderItem {
     is_default: boolean;
     last_test_status?: string | null;
     last_tested_at?: string | null;
+    created_at?: string;
+    updated_at?: string;
 }
 
 function statusTitle(status: TestStatus): string {
@@ -104,7 +111,7 @@ const KIND_BRANDS: Record<string, Brand> = {
 const kindBrand = (kind: string): Brand => KIND_BRANDS[kind] ?? { fallback: Mails };
 
 export default function Mail({ providers }: { providers: MailProviderItem[] }) {
-    const [view, setView] = useState<'list' | 'grid'>('list');
+    const [view, setView] = useState<'list' | 'grid'>('grid');
     const [search, setSearch] = useState('');
     const [kindFilter, setKindFilter] = useState<string>('all');
     const [testFilter, setTestFilter] = useState('all');
@@ -246,7 +253,7 @@ export default function Mail({ providers }: { providers: MailProviderItem[] }) {
                     action={
                         <Button onClick={openCreate} className="h-9 gap-1.5 px-3.5 text-xs font-semibold">
                             <Plus className="size-3.5" />
-                            Add Mail Provider
+                            New Mail Provider
                         </Button>
                     }
                 />
@@ -269,25 +276,19 @@ export default function Mail({ providers }: { providers: MailProviderItem[] }) {
                         />
                     )}
                     <div className="flex items-center gap-2">
-                        <Select value={kindFilter} onValueChange={(v) => setKindFilter(v ?? 'all')}>
-                            <SelectTrigger className="h-9 w-44 bg-card text-xs">
-                                <SelectValue>
-                                    <IconLabel icon={<BrandIcon brand={kindBrand(kindFilter)} />}>
-                                        {kindFilter === 'all' ? 'All Providers' : providerMeta(kindFilter).label}
-                                    </IconLabel>
-                                </SelectValue>
-                            </SelectTrigger>
-                            <SelectContent>
-                                <SelectItem value="all">
-                                    <IconLabel icon={<BrandIcon brand={kindBrand('all')} />}>All Providers</IconLabel>
-                                </SelectItem>
-                                {PROVIDERS.map((p) => (
-                                    <SelectItem key={p.id} value={p.id}>
-                                        <IconLabel icon={<BrandIcon brand={kindBrand(p.id)} />}>{p.label}</IconLabel>
-                                    </SelectItem>
-                                ))}
-                            </SelectContent>
-                        </Select>
+                        <FilterMenu
+                            title="Provider"
+                            value={kindFilter}
+                            onChange={setKindFilter}
+                            options={[
+                                { value: 'all', label: 'All Providers', icon: <BrandIcon brand={kindBrand('all')} /> },
+                                ...PROVIDERS.map((p) => ({
+                                    value: p.id as string,
+                                    label: p.label,
+                                    icon: <BrandIcon brand={kindBrand(p.id)} />,
+                                })),
+                            ]}
+                        />
                         <ViewToggle view={view} onChange={setView} />
                     </div>
                 </Toolbar>
@@ -305,7 +306,7 @@ export default function Mail({ providers }: { providers: MailProviderItem[] }) {
                             {providers.length === 0 && (
                                 <Button onClick={openCreate} className="mt-4 h-9 gap-1.5 text-xs font-semibold">
                                     <Plus className="size-3.5" />
-                                    Add Mail Provider
+                                    New Mail Provider
                                 </Button>
                             )}
                         </div>
@@ -329,7 +330,6 @@ export default function Mail({ providers }: { providers: MailProviderItem[] }) {
                             footer={<PaginationFooter pagination={pagination} noun="provider" />}
                         >
                             {pagination.paged.map((item) => {
-                                const Icon = providerMeta(item.kind).icon;
                                 const status = testState[item.id] ?? savedStatusToTestStatus(item.last_test_status);
                                 return (
                                     <Tr key={item.id} onClick={() => openEdit(item)}>
@@ -337,7 +337,7 @@ export default function Mail({ providers }: { providers: MailProviderItem[] }) {
                                             <CellTitle
                                                 icon={
                                                     <CellIcon>
-                                                        <Icon className="size-4" />
+                                                        <BrandIcon brand={kindBrand(item.kind)} />
                                                     </CellIcon>
                                                 }
                                                 title={item.name}
@@ -369,7 +369,7 @@ export default function Mail({ providers }: { providers: MailProviderItem[] }) {
                                                     <DropdownMenuTrigger
                                                         render={
                                                             <RowAction label="Provider actions">
-                                                                <MoreHorizontal className="size-4" />
+                                                                <MoreVertical className="size-4" />
                                                             </RowAction>
                                                         }
                                                     />
@@ -396,60 +396,46 @@ export default function Mail({ providers }: { providers: MailProviderItem[] }) {
                         <ViewGrid>
                             {filtered.map((item) => {
                                 const meta = providerMeta(item.kind);
-                                const Icon = meta.icon;
                                 const status = testState[item.id] ?? savedStatusToTestStatus(item.last_test_status);
                                 return (
-                                    <div
-                                        key={item.id}
-                                        className="flex flex-col justify-between gap-4 rounded-xl border bg-card p-4"
-                                    >
-                                        <div className="flex items-start justify-between gap-2">
-                                            <div className="flex min-w-0 items-center gap-3">
+                                    <ViewCard key={item.id}>
+                                        <CardHeader
+                                            icon={
                                                 <div
                                                     className={`relative flex size-9 shrink-0 items-center justify-center rounded-lg ${meta.tile}`}
                                                 >
-                                                    <Icon className="size-4" />
+                                                    <BrandIcon brand={kindBrand(item.kind)} className="size-5" />
                                                     <span
                                                         title={statusTitle(status)}
                                                         className={`absolute -top-0.5 -right-0.5 size-2.5 rounded-full border-2 border-card ${statusDotClass(status)}`}
                                                     />
                                                 </div>
-                                                <div className="min-w-0">
-                                                    <p className="truncate text-sm font-semibold text-foreground">
-                                                        {item.name}
-                                                    </p>
-                                                    <p className="truncate font-mono text-[11px] text-muted-foreground">
-                                                        {item.from_address}
-                                                    </p>
-                                                </div>
-                                            </div>
-                                        </div>
-                                        <div className="flex items-center justify-between border-t pt-3">
-                                            <span className="font-mono text-[10px] text-muted-foreground uppercase">
+                                            }
+                                            title={item.name}
+                                            subtitle={meta.label}
+                                        >
+                                            <CardMenu
+                                                label={item.name}
+                                                onEdit={() => openEdit(item)}
+                                                onDelete={() => setDeleteTarget(item)}
+                                            >
+                                                <DropdownMenuItem
+                                                    onClick={() => handleTestSaved(item)}
+                                                    className="gap-2 text-xs"
+                                                >
+                                                    <RefreshCw className="size-3.5" /> Send test
+                                                </DropdownMenuItem>
+                                            </CardMenu>
+                                        </CardHeader>
+                                        <CardBody className="truncate font-mono">{item.from_address}</CardBody>
+                                        <CardFooter at={item.updated_at ?? item.created_at}>
+                                            <span className="truncate font-mono">
                                                 {item.kind === 'resend'
                                                     ? 'Resend API'
                                                     : `${item.smtp_host}:${item.smtp_port}`}
                                             </span>
-                                            <div className="flex items-center gap-1">
-                                                <Button
-                                                    variant="ghost"
-                                                    size="sm"
-                                                    onClick={() => handleTestSaved(item)}
-                                                    className="h-7 px-2 text-xs"
-                                                >
-                                                    <RefreshCw className="size-3" />
-                                                </Button>
-                                                <Button
-                                                    variant="ghost"
-                                                    size="sm"
-                                                    onClick={() => openEdit(item)}
-                                                    className="h-7 px-2 text-xs"
-                                                >
-                                                    Edit
-                                                </Button>
-                                            </div>
-                                        </div>
-                                    </div>
+                                        </CardFooter>
+                                    </ViewCard>
                                 );
                             })}
                         </ViewGrid>
@@ -474,7 +460,6 @@ export default function Mail({ providers }: { providers: MailProviderItem[] }) {
                         <WizardField label="Provider Type">
                             <div className="grid grid-cols-2 gap-2">
                                 {PROVIDERS.map((p) => {
-                                    const Icon = p.icon;
                                     const selected = data.kind === p.id;
                                     return (
                                         <button
@@ -487,7 +472,7 @@ export default function Mail({ providers }: { providers: MailProviderItem[] }) {
                                                     : 'border-border/60 text-muted-foreground hover:border-border'
                                             }`}
                                         >
-                                            <Icon className="size-4 shrink-0" />
+                                            <BrandIcon brand={kindBrand(p.id)} />
                                             <span className="text-xs font-medium">{p.label}</span>
                                         </button>
                                     );
@@ -533,19 +518,16 @@ export default function Mail({ providers }: { providers: MailProviderItem[] }) {
 
                                 <div className="grid grid-cols-2 gap-3">
                                     <WizardField label="Encryption">
-                                        <Select
+                                        <SearchSelect
+                                            aria-label="Encryption"
                                             value={data.encryption}
-                                            onValueChange={(v) => v && setData('encryption', v)}
-                                        >
-                                            <SelectTrigger className="w-full">
-                                                <SelectValue />
-                                            </SelectTrigger>
-                                            <SelectContent>
-                                                <SelectItem value="starttls">STARTTLS (587)</SelectItem>
-                                                <SelectItem value="tls">SSL / TLS (465)</SelectItem>
-                                                <SelectItem value="none">None (25 / 1025)</SelectItem>
-                                            </SelectContent>
-                                        </Select>
+                                            onValueChange={(v) => setData('encryption', v)}
+                                            options={[
+                                                { value: 'starttls', label: 'STARTTLS (587)' },
+                                                { value: 'tls', label: 'SSL / TLS (465)' },
+                                                { value: 'none', label: 'None (25 / 1025)' },
+                                            ]}
+                                        />
                                     </WizardField>
                                     <WizardField label="Username" optional>
                                         <input

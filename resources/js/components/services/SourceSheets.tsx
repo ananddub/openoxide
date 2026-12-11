@@ -3,12 +3,10 @@ import { Check, ChevronDown, Code2, Container, FileArchive, Layers, Trash2, Uplo
 import { type ComponentType, type DragEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import { cn } from '../../lib/utils';
 import { BitbucketIcon, DockerIcon, GiteaIcon, GithubIcon, GitIcon, GitlabIcon } from '../icons/BrandLogos';
-import { IconLabel } from '../shared/BrandIcon';
 import { FormErrors } from '../shared/FormErrors';
 import { GitSourceFields } from '../shared/GitSourceFields';
 import { Button } from '../ui/button';
 import { SearchSelect } from '../ui/search-select';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import { YamlCodeEditor } from '../YamlCodeEditor';
 import { SettingsSheet, SheetField, SheetGroup } from './SettingsSheet';
 import { baseUpdatePayload, type GitProviderItem, INPUT_CLS, type RegistryItem, type ServiceDetail } from './types';
@@ -537,22 +535,16 @@ export function ComposeSourceSheet({
                         : undefined
                 }
             >
-                <Select value={composeType} onValueChange={(v) => v && setComposeType(v)}>
-                    <SelectTrigger aria-label="Compose type" className="h-9 w-full bg-card">
-                        <SelectValue>
-                            <IconLabel icon={composeIcon(composeType)}>
-                                {COMPOSE_TYPES[composeType] ?? composeType}
-                            </IconLabel>
-                        </SelectValue>
-                    </SelectTrigger>
-                    <SelectContent>
-                        {Object.entries(COMPOSE_TYPES).map(([value, label]) => (
-                            <SelectItem key={value} value={value}>
-                                <IconLabel icon={composeIcon(value)}>{label}</IconLabel>
-                            </SelectItem>
-                        ))}
-                    </SelectContent>
-                </Select>
+                <SearchSelect
+                    aria-label="Compose type"
+                    value={composeType}
+                    onValueChange={setComposeType}
+                    options={Object.entries(COMPOSE_TYPES).map(([value, label]) => ({
+                        value,
+                        label,
+                        icon: composeIcon(value),
+                    }))}
+                />
             </SheetField>
 
             <SourcePicker

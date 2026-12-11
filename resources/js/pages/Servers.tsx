@@ -17,7 +17,7 @@ import {
 import {
     Bot,
     CheckCircle2,
-    Ellipsis,
+    MoreVertical,
     Loader2,
     Pencil,
     Plus,
@@ -103,6 +103,8 @@ interface Server {
     transport?: 'auto' | 'agent' | 'ssh';
     cpu_percent: number | null;
     memory_percent: number | null;
+    created_at?: string;
+    updated_at?: string;
 }
 
 export default function Servers({
@@ -559,7 +561,7 @@ export default function Servers({
                                             <DropdownMenuTrigger
                                                 render={
                                                     <RowAction label={`More actions for ${server.name}`}>
-                                                        <Ellipsis className="size-4" />
+                                                        <MoreVertical className="size-4" />
                                                     </RowAction>
                                                 }
                                             />

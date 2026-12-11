@@ -1,5 +1,5 @@
 import { Head, router, useHttp } from '@inertiajs/react';
-import { Bell, Filter, MoreHorizontal, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Bell, Filter, MoreVertical, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import {
     ConfirmDialog,
@@ -9,6 +9,11 @@ import {
     ToolbarMenu,
     ToolbarSearch,
     ViewGrid,
+    ViewCard,
+    CardHeader,
+    CardBody,
+    CardFooter,
+    TestStatusLabel,
     ViewToggle,
     FilterMenu,
     ClearFilters,
@@ -41,7 +46,7 @@ import { connectionTestFeedback, savedStatusToTestStatus, type TestStatus } from
 import { TestConnectionIcon } from '../components/shared/TestConnectionButton';
 
 export default function Notifications({ channels }: { channels: NotificationChannelItem[] }) {
-    const [view, setView] = useState<'list' | 'grid'>('list');
+    const [view, setView] = useState<'list' | 'grid'>('grid');
     const [search, setSearch] = useState('');
     const [providerFilter, setProviderFilter] = useState<string>('all');
     const [testFilter, setTestFilter] = useState('all');
@@ -86,7 +91,11 @@ export default function Notifications({ channels }: { channels: NotificationChan
                 successMessage: `Test sent to ${item.name}`,
                 failureMessage: `Test to ${item.name} failed`,
                 requestErrorMessage: `Test to ${item.name} failed`,
-                onResult: ({ ok }) => setTestState((prev) => ({ ...prev, [item.id]: ok ? 'success' : 'failed' })),
+                onResult: ({ ok }) =>
+                    setTestState((prev) => ({
+                        ...prev,
+                        [item.id]: ok ? 'success' : 'failed',
+                    })),
                 afterToast: () => router.reload({ only: ['channels'] }),
             }),
         );
@@ -101,7 +110,7 @@ export default function Notifications({ channels }: { channels: NotificationChan
                 action={
                     <Button onClick={openCreate} className="h-9 gap-1.5">
                         <Plus className="size-3.5" />
-                        New channel
+                        New Channel
                     </Button>
                 }
             />
@@ -113,12 +122,15 @@ export default function Notifications({ channels }: { channels: NotificationChan
                             icon={Filter}
                             title="Provider"
                             active={providerFilter !== 'all'}
-                            label={providerFilter === 'all' ? 'All Providers' : providerMeta(providerFilter).label}
                             value={providerFilter}
                             onChange={setProviderFilter}
                             options={[
                                 { value: 'all', label: 'All Providers' },
-                                ...PROVIDERS.map((p) => ({ value: p.id, label: p.label })),
+                                ...PROVIDERS.map((p) => ({
+                                    value: p.id,
+                                    label: p.label,
+                                    icon: <ProviderIcon kind={p.id} />,
+                                })),
                             ]}
                         />
                         <ViewToggle view={view} onChange={setView} />
@@ -158,7 +170,7 @@ export default function Notifications({ channels }: { channels: NotificationChan
                         {channels.length === 0 && (
                             <Button onClick={openCreate} className="mt-4 h-9 gap-1.5">
                                 <Plus className="size-3.5" />
-                                Add notification channel
+                                New notification channel
                             </Button>
                         )}
                     </div>
@@ -223,47 +235,28 @@ export default function Notifications({ channels }: { channels: NotificationChan
                             const status = testState[channel.id] ?? savedStatusToTestStatus(channel.last_test_status);
                             const testing = status === 'testing';
                             return (
-                                <div
-                                    key={channel.id}
-                                    className="flex flex-col justify-between gap-3 rounded-xl border bg-card p-4 transition-colors hover:border-foreground/20"
-                                >
-                                    <div className="flex items-start justify-between gap-2">
-                                        <div className="flex min-w-0 items-center gap-3">
-                                            <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-border/60 bg-background text-muted-foreground">
-                                                <ProviderIcon kind={channel.kind} />
+                                <ViewCard key={channel.id}>
+                                    <CardHeader
+                                        icon={
+                                            <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-foreground/[0.05] text-foreground">
+                                                <ProviderIcon kind={channel.kind} className="size-5" />
                                             </span>
-                                            <div className="min-w-0">
-                                                <p className="truncate text-sm font-medium text-foreground">
-                                                    {channel.name}
-                                                </p>
-                                                <p className="truncate font-mono text-xs text-muted-foreground">
-                                                    {channel.summary}
-                                                </p>
-                                            </div>
-                                        </div>
+                                        }
+                                        title={channel.name}
+                                        subtitle={meta.label}
+                                    >
                                         <ChannelMenu
                                             testing={testing}
                                             onTest={() => handleTestSaved(channel)}
                                             onEdit={() => openEdit(channel)}
                                             onDelete={() => setDeleteTarget(channel)}
                                         />
-                                    </div>
-                                    <div className="flex flex-wrap items-center gap-1.5 border-t border-border/60 pt-2.5">
-                                        <span className="rounded-md bg-foreground/[0.05] px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-                                            {meta.label}
-                                        </span>
-                                        {status === 'success' && (
-                                            <span className="rounded-md bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-400">
-                                                Connected
-                                            </span>
-                                        )}
-                                        {status === 'failed' && (
-                                            <span className="rounded-md bg-rose-500/10 px-1.5 py-0.5 text-[10px] font-medium text-rose-700 dark:text-rose-400">
-                                                Last test failed
-                                            </span>
-                                        )}
-                                    </div>
-                                </div>
+                                    </CardHeader>
+                                    <CardBody className="line-clamp-2 font-mono break-all">{channel.summary}</CardBody>
+                                    <CardFooter at={channel.updated_at ?? channel.created_at}>
+                                        <TestStatusLabel status={status} />
+                                    </CardFooter>
+                                </ViewCard>
                             );
                         })}
                     </ViewGrid>
@@ -313,7 +306,7 @@ function ChannelMenu({
                         aria-label="Channel actions"
                         className="size-7 rounded-lg text-muted-foreground hover:text-foreground focus-visible:ring-0"
                     >
-                        <MoreHorizontal className="size-4" />
+                        <MoreVertical className="size-4" />
                     </Button>
                 }
             />

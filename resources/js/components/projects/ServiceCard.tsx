@@ -5,7 +5,6 @@ import {
     Box,
     Eye,
     GitBranch,
-    Globe,
     Loader2,
     Plug,
     RefreshCw,
@@ -13,10 +12,12 @@ import {
     Square,
     Terminal,
     Trash2,
+    MoreVertical,
 } from 'lucide-react';
 import { type ComponentType, type FormEvent, type MouseEvent, useEffect, useMemo, useState } from 'react';
 import { requestId } from '../../lib/requestId';
 import { cn } from '../../lib/utils';
+import { CARD_SURFACE, CardBody, CardFooter, CardHeader } from '../ListKit';
 import { DockerIcon } from '../icons/BrandLogos';
 import { parseComposeServiceNames, pastedCompose } from '../shared/compose';
 import type { LiveContainer } from '../shared/liveContainers';
@@ -56,6 +57,7 @@ export interface ServiceCardItem {
     domain: string | null;
     port: number | null;
     created_at?: string;
+    updated_at?: string;
 }
 
 export type ServiceCardData = ServiceCardItem & ServiceStatsFields;
@@ -72,7 +74,13 @@ function getStatusFlags(status: string) {
     const isStartingOrDeploying = !isStopping && has('restarting', 'starting', 'deploying', 'building', 'loading');
     const isRunning = !isStopping && !isStartingOrDeploying && has('running', 'active', 'healthy', 'up');
     const isStopped = !isStopping && !isStartingOrDeploying && !isRunning;
-    return { statusKey: s, isStopping, isStartingOrDeploying, isRunning, isStopped };
+    return {
+        statusKey: s,
+        isStopping,
+        isStartingOrDeploying,
+        isRunning,
+        isStopped,
+    };
 }
 
 function getStatusDotColor(flags: ReturnType<typeof getStatusFlags>): string {
@@ -135,7 +143,12 @@ function stackItems(declared: { name: string; image?: string }[], containers: Li
     return containers
         .map((live) => {
             const name = live.service ?? live.name;
-            return { key: live.name, name, image: declared[position(name)]?.image, live };
+            return {
+                key: live.name,
+                name,
+                image: declared[position(name)]?.image,
+                live,
+            };
         })
         .sort((a, b) => position(a.name) - position(b.name));
 }
@@ -214,8 +227,7 @@ function serviceSource(service: ServiceCardItem): {
     text: string;
     mono?: boolean;
 } {
-    const { kind, domain, repo_url, branch, image, port } = service;
-    if (domain) return { Icon: Globe, text: domain };
+    const { kind, repo_url, branch, image, port } = service;
     if (kind === 'app' && repo_url) {
         const repo = repo_url.replace(/^(\w+:\/\/[^/]+\/|[^/]+@[^:]+:)/, '').replace(/\.git$/, '');
         return { Icon: GitBranch, text: `${repo} · ${branch}` };
@@ -230,8 +242,8 @@ function ServiceSource({ service }: { service: ServiceCardItem }) {
     const { Icon, text, mono } = serviceSource(service);
     return (
         <span className="flex min-w-0 items-center gap-2 text-[11px] text-muted-foreground">
-            <span className={STACK_CIRCLE}>
-                <Icon className={Icon === DockerIcon ? 'size-3.5' : 'size-3'} />
+            <span className="flex size-6 shrink-0 items-center justify-center">
+                <Icon className="size-3.5" />
             </span>
             <span title={text} className={cn('pointer-events-auto truncate', mono && 'font-mono')}>
                 {text}
@@ -348,7 +360,10 @@ export function ServiceCard({
     containers: LiveContainer[] | null;
     onOpenLogs: (service: ServiceCardItem) => void;
 }) {
-    const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
+    const [contextMenu, setContextMenu] = useState<{
+        x: number;
+        y: number;
+    } | null>(null);
     const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
     const [deployRequestPending, setDeployRequestPending] = useState(false);
     const isDeploying = deployRequestPending || service.has_active_deployment;
@@ -387,6 +402,16 @@ export function ServiceCard({
         e.preventDefault();
         e.stopPropagation();
         setContextMenu({ x: e.clientX, y: e.clientY });
+    };
+
+    const openMenuFromButton = (e: MouseEvent) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const rect = e.currentTarget.getBoundingClientRect();
+        setContextMenu({
+            x: Math.max(8, Math.min(rect.right - 176, window.innerWidth - 190)),
+            y: Math.min(rect.bottom + 4, window.innerHeight - 300),
+        });
     };
 
     const actions = [
@@ -454,55 +479,58 @@ export function ServiceCard({
 
     return (
         <>
-            <div
-                onContextMenu={openContextMenu}
-                className="group relative flex w-full cursor-pointer overflow-hidden rounded-xl border bg-card p-4 text-left transition-colors duration-200 hover:border-primary/30"
-            >
+            <div onContextMenu={openContextMenu} className={cn(CARD_SURFACE, 'cursor-pointer')}>
                 <Link
                     href={`/services/${service.id}`}
                     className="absolute inset-0 z-0 rounded-xl"
                     aria-label={`Open ${service.name}`}
                 />
 
-                <div className="flex min-w-0 flex-1 flex-col gap-3">
-                    <div className="pointer-events-none relative z-10 flex items-center justify-between gap-2">
-                        <div className="flex min-w-0 flex-1 items-center gap-3">
+                <div className="pointer-events-none relative z-10 flex flex-1 flex-col">
+                    <CardHeader
+                        icon={
                             <div className="flex size-9 shrink-0 items-center justify-center text-foreground">
                                 <ServiceIcon service={service} className="size-7" />
                             </div>
-                            <div className="min-w-0 flex-1">
-                                <p
-                                    title={service.name}
-                                    className="truncate text-xs leading-snug font-bold text-foreground transition-colors group-hover:text-primary"
-                                >
-                                    {service.name}
-                                </p>
-                                <p className="truncate font-mono text-[10px] tracking-wider text-muted-foreground uppercase">
-                                    {subtitle}
-                                </p>
-                            </div>
+                        }
+                        title={<span title={service.name}>{service.name}</span>}
+                        subtitle={subtitle}
+                    >
+                        <div className="flex shrink-0 items-start gap-2">
+                            {!flags.isStopped && <ServiceUsage stats={stats} memoryLimit={service.memory_limit} />}
+                            <button
+                                type="button"
+                                onClick={openMenuFromButton}
+                                aria-label={`${service.name} actions`}
+                                className="pointer-events-auto -mr-1.5 -mt-1 flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40"
+                            >
+                                <MoreVertical className="size-4" />
+                            </button>
                         </div>
-                        {!flags.isStopped && <ServiceUsage stats={stats} memoryLimit={service.memory_limit} />}
-                    </div>
+                    </CardHeader>
 
-                    <div className="pointer-events-none relative z-10 flex items-center justify-between gap-2 border-t border-border pt-2.5">
-                        {stack.length > 0 ? (
+                    <CardBody className="flex flex-col justify-center gap-2">
+                        {stack.length > 0 && (
                             <ContainerStack service={service} items={stack} reported={containers !== null} />
-                        ) : (
-                            <ServiceSource service={service} />
                         )}
-                        <span className="ml-auto flex max-w-[55%] shrink-0 items-center gap-1.5 text-[10px] tracking-wider text-muted-foreground uppercase">
-                            <span
-                                role="img"
-                                title={flags.statusKey || 'idle'}
-                                aria-label={flags.statusKey || 'idle'}
-                                className={cn('pointer-events-auto size-1.5 shrink-0 rounded-full', dotColor)}
-                            />
-                            <span className={cn('truncate', isUnassigned && 'text-amber-700 dark:text-amber-400')}>
+                        {stack.length === 0 && <ServiceSource service={service} />}
+                    </CardBody>
+
+                    <CardFooter at={service.updated_at ?? service.created_at}>
+                        <span
+                            role="img"
+                            title={flags.statusKey || 'idle'}
+                            aria-label={flags.statusKey || 'idle'}
+                            className={cn('pointer-events-auto size-1.5 shrink-0 rounded-full', dotColor)}
+                        />
+                        <span className="truncate">
+                            <span className="font-medium text-foreground capitalize">{flags.statusKey || 'idle'}</span>{' '}
+                            ·{' '}
+                            <span className={cn(isUnassigned && 'text-amber-700 dark:text-amber-400')}>
                                 {serverName}
                             </span>
                         </span>
-                    </div>
+                    </CardFooter>
                 </div>
             </div>
 

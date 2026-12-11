@@ -10,6 +10,14 @@ import {
     FilterMenu,
     ClearFilters,
     ToolbarMenu,
+    ViewGrid,
+    ViewCard,
+    CardHeader,
+    CardBody,
+    CardFooter,
+    CardMenu,
+    ViewToggle,
+    TestStatusLabel,
     TEST_OPTIONS,
     testOutcome,
 } from '../components/ListKit';
@@ -26,6 +34,7 @@ import {
 import { FormErrors } from '../components/shared/FormErrors';
 import { WizardField } from '../components/shared/StepTimeline';
 import { Button } from '../components/ui/button';
+import { DropdownMenuItem } from '../components/ui/dropdown';
 import { SearchSelect } from '../components/ui/search-select';
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '../components/ui/sheet';
 import {
@@ -43,14 +52,17 @@ import {
     Tr,
     usePagination,
 } from '../components/ui/table';
-import { toastConnectionTestResult, type ConnectionTestResult } from '../lib/connectionTest';
+import {
+    savedStatusToTestStatus,
+    toastConnectionTestResult,
+    type ConnectionTestResult,
+    type TestStatus,
+} from '../lib/connectionTest';
 import {
     TestConnectionButton,
     TestConnectionIcon,
     testConnectionLabel,
 } from '../components/shared/TestConnectionButton';
-
-const SAVED_STATUS: Record<string, string> = { succeeded: 'success', failed: 'failed' };
 
 export default function DnsProviders({
     providers,
@@ -59,6 +71,7 @@ export default function DnsProviders({
     providers: DnsProvider[];
     public_configs: Record<number, Record<string, string>>;
 }) {
+    const [view, setView] = useState<'grid' | 'list'>('grid');
     const [sort, setSort] = useState<'newest' | 'name'>('newest');
     const [search, setSearch] = useState('');
     const [typeFilter, setTypeFilter] = useState('all');
@@ -67,7 +80,7 @@ export default function DnsProviders({
     const [editing, setEditing] = useState<DnsProvider | null>(null);
     const [deleteTarget, setDeleteTarget] = useState<DnsProvider | null>(null);
     const [credentials, setCredentials] = useState<Record<string, string>>({});
-    const [testing, setTesting] = useState<Record<number, string>>({});
+    const [testing, setTesting] = useState<Record<number, TestStatus>>({});
 
     const form = useForm({ name: '', provider_type: 'CLOUDFLARE' });
     const formTest = useHttp<{ provider_type: string; config_json: string }, ConnectionTestResult>({
@@ -94,14 +107,23 @@ export default function DnsProviders({
         // Only identifiers come back from the server; secrets stay blank.
         setCredentials(provider ? { ...publicConfigs[provider.id] } : {});
         form.clearErrors();
-        form.setData({ name: provider?.name ?? '', provider_type: provider?.provider_type ?? 'CLOUDFLARE' });
+        form.setData({
+            name: provider?.name ?? '',
+            provider_type: provider?.provider_type ?? 'CLOUDFLARE',
+        });
         setSheetOpen(true);
     };
 
     const submit = (event: FormEvent) => {
         event.preventDefault();
-        form.transform((data) => ({ ...data, config_json: JSON.stringify(credentials) }));
-        const options = { preserveState: true, onSuccess: () => setSheetOpen(false) };
+        form.transform((data) => ({
+            ...data,
+            config_json: JSON.stringify(credentials),
+        }));
+        const options = {
+            preserveState: true,
+            onSuccess: () => setSheetOpen(false),
+        };
         if (editing) form.patch(`/dns-providers/${editing.id}`, options);
         else form.post('/dns-providers', options);
     };
@@ -119,7 +141,10 @@ export default function DnsProviders({
         setTesting((current) => ({ ...current, [provider.id]: 'testing' }));
         void savedTest.post(`/dns-providers/${provider.id}/test`, {
             onSuccess: (result) => {
-                setTesting((current) => ({ ...current, [provider.id]: result.ok ? 'success' : 'failed' }));
+                setTesting((current) => ({
+                    ...current,
+                    [provider.id]: result.ok ? 'success' : 'failed',
+                }));
                 toastConnectionTestResult(result);
             },
         });
@@ -134,18 +159,18 @@ export default function DnsProviders({
                 action={
                     <Button onClick={() => open(null)} className="h-9 gap-1.5">
                         <Plus className="size-3.5" />
-                        Add DNS Provider
+                        New DNS Provider
                     </Button>
                 }
             />
 
-            <Toolbar>
+            <Toolbar action={<ViewToggle view={view} onChange={setView} />}>
                 <ToolbarSearch value={search} onChange={setSearch} placeholder="Search DNS Providers" />
                 <FilterMenu
                     title="Provider"
                     value={typeFilter}
                     onChange={setTypeFilter}
-                    options={[{ value: 'all', label: 'All providers' }, ...DNS_PROVIDERS]}
+                    options={[{ value: 'all', label: 'All providers' }, ...DNS_PROVIDER_OPTIONS]}
                 />
                 <FilterMenu
                     title="Connection test"
@@ -155,7 +180,6 @@ export default function DnsProviders({
                 />
                 <ToolbarMenu
                     title="Sort by"
-                    label={sort === 'name' ? 'Name' : 'Newest'}
                     value={sort}
                     onChange={setSort}
                     options={[
@@ -181,6 +205,52 @@ export default function DnsProviders({
                         title={providers.length === 0 ? 'No DNS providers yet' : 'No matching providers'}
                         hint="Cloudflare, Route 53, Hostinger, Porkbun, Infomaniak, OVHcloud and Spaceship are supported."
                     />
+                ) : view === 'grid' ? (
+                    <ViewGrid>
+                        {filtered.map((p) => {
+                            const status = testing[p.id] ?? savedStatusToTestStatus(p.last_test_status);
+                            return (
+                                <ViewCard key={p.id}>
+                                    <CardHeader
+                                        icon={
+                                            <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-foreground/[0.05] text-foreground">
+                                                <ProviderLogo type={p.provider_type} />
+                                            </div>
+                                        }
+                                        title={p.name}
+                                        subtitle={providerLabel(p.provider_type)}
+                                    >
+                                        <CardMenu
+                                            label={p.name}
+                                            onEdit={() => open(p)}
+                                            onDelete={() => setDeleteTarget(p)}
+                                        >
+                                            <DropdownMenuItem
+                                                disabled={status === 'testing'}
+                                                onClick={() => testSaved(p)}
+                                                className="gap-2 text-xs"
+                                            >
+                                                <TestConnectionIcon testing={status === 'testing'} />{' '}
+                                                {testConnectionLabel(status === 'testing')}
+                                            </DropdownMenuItem>
+                                        </CardMenu>
+                                    </CardHeader>
+                                    <CardBody>
+                                        <button
+                                            type="button"
+                                            onClick={() => router.visit(`/dns-providers/${p.id}`)}
+                                            className="cursor-pointer hover:text-foreground hover:underline"
+                                        >
+                                            {p.zones_count ?? 0} {(p.zones_count ?? 0) === 1 ? 'zone' : 'zones'}
+                                        </button>
+                                    </CardBody>
+                                    <CardFooter at={p.updated_at ?? p.created_at}>
+                                        <TestStatusLabel status={status} />
+                                    </CardFooter>
+                                </ViewCard>
+                            );
+                        })}
+                    </ViewGrid>
                 ) : (
                     <DataTable
                         storageKey="dns-providers"
@@ -200,7 +270,7 @@ export default function DnsProviders({
                         footer={<PaginationFooter pagination={pagination} noun="provider" />}
                     >
                         {pagination.paged.map((p) => {
-                            const status = testing[p.id] ?? SAVED_STATUS[p.last_test_status ?? ''];
+                            const status = testing[p.id] ?? savedStatusToTestStatus(p.last_test_status);
                             return (
                                 <Tr key={p.id} onClick={() => router.visit(`/dns-providers/${p.id}`)}>
                                     <Td first>
@@ -251,7 +321,7 @@ export default function DnsProviders({
             <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
                 <SheetContent side="right">
                     <SheetHeader>
-                        <SheetTitle>{editing ? 'Edit DNS Provider' : 'Add DNS Provider'}</SheetTitle>
+                        <SheetTitle>{editing ? 'Edit DNS Provider' : 'New DNS Provider'}</SheetTitle>
                         <SheetDescription>Credentials are stored encrypted and never shown again.</SheetDescription>
                     </SheetHeader>
 
@@ -336,7 +406,10 @@ export default function DnsProviders({
                                         autoComplete={field.secret ? 'new-password' : 'off'}
                                         value={credentials[field.key] ?? ''}
                                         onChange={(e) =>
-                                            setCredentials({ ...credentials, [field.key]: e.target.value })
+                                            setCredentials({
+                                                ...credentials,
+                                                [field.key]: e.target.value,
+                                            })
                                         }
                                         className={inputClass}
                                         required={!editing}
@@ -370,7 +443,9 @@ export default function DnsProviders({
                 confirmLabel="Delete"
                 onConfirm={() =>
                     deleteTarget &&
-                    router.delete(`/dns-providers/${deleteTarget.id}`, { onFinish: () => setDeleteTarget(null) })
+                    router.delete(`/dns-providers/${deleteTarget.id}`, {
+                        onFinish: () => setDeleteTarget(null),
+                    })
                 }
             />
         </>

@@ -9,6 +9,10 @@ import {
     Toolbar,
     ToolbarSearch,
     ViewCard,
+    CardHeader,
+    CardBody,
+    CardFooter,
+    CardMenu,
     ViewGrid,
     ViewToggle,
     FilterMenu,
@@ -18,6 +22,7 @@ import { cancelSchedule, isScheduleActive, ScheduleHistorySheet } from '../share
 import { deleteSchedule, runSchedule, ScheduleSheet } from './ScheduleSheet';
 import { ListEmpty } from './SettingsSheet';
 import { Button } from '../ui/button';
+import { DropdownMenuItem } from '../ui/dropdown';
 import { type ScheduleItem, type ServiceDetail } from './types';
 import {
     DataTable,
@@ -229,23 +234,51 @@ export function SchedulesTab({ service, schedules }: { service: ServiceDetail; s
                 <ViewGrid>
                     {visible.map((job) => (
                         <ViewCard key={job.id} className={job.enabled ? undefined : 'opacity-70'}>
-                            <div className="flex items-start justify-between gap-2.5">
-                                <div className="flex min-w-0 items-center gap-3">
-                                    <JobTile />
-                                    <h3 className="truncate text-sm font-semibold text-foreground">{job.name}</h3>
-                                </div>
-                                {jobActions(job)}
-                            </div>
-                            <div className="flex flex-col gap-2">
-                                <code className="truncate rounded-md bg-foreground/[0.04] px-2 py-1 font-mono text-[11px] text-primary">
+                            <CardHeader icon={<JobTile />} title={job.name}>
+                                <CardMenu label={job.name} onDelete={() => deleteSchedule(service.id, job.id)}>
+                                    {isScheduleActive(job.last_status) ? (
+                                        <DropdownMenuItem
+                                            onClick={() => cancelSchedule(job.id)}
+                                            className="gap-2 text-xs"
+                                        >
+                                            <Ban className="size-3.5" /> Cancel run
+                                        </DropdownMenuItem>
+                                    ) : (
+                                        <DropdownMenuItem
+                                            onClick={() => runSchedule(service.id, job.id)}
+                                            className="gap-2 text-xs"
+                                        >
+                                            <Play className="size-3.5" /> Run now
+                                        </DropdownMenuItem>
+                                    )}
+                                    <DropdownMenuItem onClick={() => setHistoryId(job.id)} className="gap-2 text-xs">
+                                        <History className="size-3.5" /> Run history
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem
+                                        onClick={() =>
+                                            router.patch(
+                                                `/services/${service.id}/schedules/${job.id}/enabled`,
+                                                { enabled: !job.enabled },
+                                                { preserveScroll: true },
+                                            )
+                                        }
+                                        className="gap-2 text-xs"
+                                    >
+                                        {job.enabled ? <Pause className="size-3.5" /> : <Power className="size-3.5" />}
+                                        {job.enabled ? 'Pause job' : 'Resume job'}
+                                    </DropdownMenuItem>
+                                </CardMenu>
+                            </CardHeader>
+                            <CardBody>
+                                <code className="block truncate rounded-md bg-foreground/[0.04] px-2 py-1 font-mono text-[11px] text-primary">
                                     {job.command}
                                 </code>
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                    <StatusChip enabled={job.enabled} />
-                                    <ScheduleChip cron={job.cron_expression} />
-                                    <TextChip expression={job.service_name ?? 'server host'} />
-                                </div>
-                            </div>
+                            </CardBody>
+                            <CardFooter at={job.updated_at ?? job.created_at}>
+                                <StatusChip enabled={job.enabled} />
+                                <ScheduleChip cron={job.cron_expression} />
+                                <TextChip expression={job.service_name ?? 'server host'} />
+                            </CardFooter>
                         </ViewCard>
                     ))}
                 </ViewGrid>

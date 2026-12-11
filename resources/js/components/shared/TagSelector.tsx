@@ -99,7 +99,7 @@ export function TagSelector({
                         className={cn(
                             'w-full cursor-pointer justify-between gap-2 border-border bg-card font-normal text-foreground shadow-[0_1px_1px_rgba(0,0,0,0.02)] hover:bg-card',
                             variant === 'filter'
-                                ? 'h-9 w-auto rounded-lg px-3 py-2 text-xs hover:border-foreground/25'
+                                ? 'h-8 w-auto rounded-lg border-[0.5px] px-2.5 py-0 text-[13px] font-medium tracking-[-0.01em] hover:border-foreground/25'
                                 : 'h-auto min-h-9 rounded-md px-3 py-1.5 text-sm',
                             disabled && 'cursor-not-allowed opacity-50',
                             className,

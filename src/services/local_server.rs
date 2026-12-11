@@ -49,7 +49,7 @@ pub async fn ensure(user: &User) -> laravel::Result<()> {
                     create!(Server {
                         user_id: user.id,
                         is_local: Some(true),
-                        name: "Host",
+                        name: "localhost",
                         host: host,
                         port: settings.current_host_port,
                         username: &settings.current_host_user,

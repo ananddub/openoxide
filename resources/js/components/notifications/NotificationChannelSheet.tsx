@@ -7,7 +7,6 @@ import { FormErrors } from '../shared/FormErrors';
 import { WizardField } from '../shared/StepTimeline';
 import { Button } from '../ui/button';
 import { Checkbox } from '../ui/checkbox';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '../ui/sheet';
 import {
     ALL_EVENTS,
@@ -19,6 +18,7 @@ import {
     ProviderIcon,
     providerMeta,
 } from './providers';
+import { SearchSelect } from '../ui/search-select';
 
 const INPUT_CLS =
     'flex h-9 w-full rounded-md border border-input bg-card px-3 text-sm text-foreground shadow-[0_1px_1px_rgba(0,0,0,0.02)] transition-colors duration-150 outline-none placeholder:text-muted-foreground focus:border-foreground/40 focus:ring-2 focus:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-50';
@@ -251,21 +251,12 @@ export function NotificationChannelSheet({
         const options = PRIORITIES[data.kind] ?? [];
         return (
             <WizardField label={label}>
-                <Select
+                <SearchSelect
+                    aria-label={label}
                     value={data.priority || DEFAULT_PRIORITY[data.kind] || ''}
-                    onValueChange={(v) => v && setData('priority', v)}
-                >
-                    <SelectTrigger className="w-full">
-                        <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                        {options.map((o) => (
-                            <SelectItem key={o.value} value={o.value}>
-                                {o.label}
-                            </SelectItem>
-                        ))}
-                    </SelectContent>
-                </Select>
+                    onValueChange={(v) => setData('priority', v)}
+                    options={options.map((o) => ({ value: o.value, label: o.label }))}
+                />
             </WizardField>
         );
     };
@@ -351,18 +342,12 @@ export function NotificationChannelSheet({
                         {text('smtp_port', 'SMTP port', { placeholder: '587', type: 'number' })}
                     </div>
                     <WizardField label="Encryption">
-                        <Select value={data.encryption} onValueChange={(v) => v && setData('encryption', v)}>
-                            <SelectTrigger className="w-full">
-                                <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                                {ENCRYPTIONS.map((o) => (
-                                    <SelectItem key={o.value} value={o.value}>
-                                        {o.label}
-                                    </SelectItem>
-                                ))}
-                            </SelectContent>
-                        </Select>
+                        <SearchSelect
+                            aria-label="Encryption"
+                            value={data.encryption}
+                            onValueChange={(v) => setData('encryption', v)}
+                            options={ENCRYPTIONS.map((o) => ({ value: o.value, label: o.label }))}
+                        />
                     </WizardField>
                     {text('username', 'Username', { optional: true })}
                     {secret('password', 'Password', { optional: true })}
@@ -526,28 +511,20 @@ export function NotificationChannelSheet({
                     className="flex-1 space-y-4 overflow-y-auto px-6 py-5"
                 >
                     <WizardField label="Provider" hint={provider.description}>
-                        <Select
+                        <SearchSelect
+                            aria-label="Provider"
+                            searchPlaceholder="Search providers…"
                             value={data.kind}
                             onValueChange={(v) => {
-                                if (!v) return;
                                 setData('kind', v as ChannelKind);
                                 setModalTestResult(null);
                             }}
-                        >
-                            <SelectTrigger className="w-full">
-                                <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                                {PROVIDERS.map((p) => (
-                                    <SelectItem key={p.id} value={p.id}>
-                                        <span className="flex items-center gap-2">
-                                            <ProviderIcon kind={p.id} className="size-4" />
-                                            {p.label}
-                                        </span>
-                                    </SelectItem>
-                                ))}
-                            </SelectContent>
-                        </Select>
+                            options={PROVIDERS.map((p) => ({
+                                value: p.id,
+                                label: p.label,
+                                icon: <ProviderIcon kind={p.id} className="size-4" />,
+                            }))}
+                        />
                     </WizardField>
 
                     <WizardField label="Channel Name" required>

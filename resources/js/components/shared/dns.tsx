@@ -14,6 +14,8 @@ export interface DnsProvider {
     provider_type: string;
     zones_count?: number;
     last_test_status?: string | null;
+    created_at?: string | null;
+    updated_at?: string | null;
 }
 
 export interface DnsZone {

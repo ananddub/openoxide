@@ -10,8 +10,8 @@ import { toast } from '../../lib/toast';
 import type { AgentCommandRun, AgentMetrics, AgentOverview, AgentStatus, CommandKind } from '../../types/agent';
 import { formatBytes } from '../shared/serviceStats';
 import { Button } from '../ui/button';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../ui/sheet';
+import { SearchSelect } from '../ui/search-select';
 
 export const echoEnabled = Boolean(import.meta.env.VITE_REVERB_APP_KEY);
 
@@ -209,18 +209,14 @@ function CommandRunner({ serverId, disabled }: { serverId: number; disabled: boo
             </div>
 
             <div className="flex flex-wrap items-center gap-2 border-b border-border p-3">
-                <Select value={http.data.kind} onValueChange={(value) => http.setData('kind', value as CommandKind)}>
-                    <SelectTrigger className="h-8 w-auto min-w-[140px]">
-                        <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                        {COMMANDS.map((command) => (
-                            <SelectItem key={command.kind} value={command.kind}>
-                                {command.label}
-                            </SelectItem>
-                        ))}
-                    </SelectContent>
-                </Select>
+                <SearchSelect
+                    aria-label="Command"
+                    className="h-8 w-auto min-w-[140px]"
+                    searchPlaceholder="Search commands…"
+                    value={http.data.kind}
+                    onValueChange={(value) => http.setData('kind', value as CommandKind)}
+                    options={COMMANDS.map((command) => ({ value: command.kind, label: command.label }))}
+                />
                 {selected.field && (
                     <input
                         value={http.data[selected.field]}

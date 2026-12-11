@@ -72,7 +72,7 @@ export function ServerDetailSheet({
                             <span className="truncate">{server.name}</span>
                         </SheetTitle>
                         <SheetDescription className="truncate font-mono text-xs">
-                            {server.is_local ? 'Host' : `${server.username}@${server.host}:${server.port}`}
+                            {server.is_local ? 'localhost' : `${server.username}@${server.host}:${server.port}`}
                         </SheetDescription>
                     </SheetHeader>
 

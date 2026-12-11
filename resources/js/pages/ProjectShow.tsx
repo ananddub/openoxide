@@ -13,6 +13,7 @@ import {
     LayoutTemplate,
     Plus,
     RefreshCw,
+    Rocket,
     Search,
     Trash2,
 } from 'lucide-react';
@@ -25,15 +26,16 @@ import { statsFromService } from '../components/shared/serviceStats';
 import { TemplateGallerySheet } from '../components/projects/TemplateGallerySheet';
 import { WizardField } from '../components/shared/StepTimeline';
 import { LogViewer } from '../components/services/LogViewer';
+import { FilterMenu, SearchInput } from '../components/ListKit';
 import { Button } from '../components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../components/ui/dropdown';
 import { SearchSelect } from '../components/ui/search-select';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select';
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '../components/ui/sheet';
 import { cn } from '../lib/utils';
 import { setPageContext } from '../lib/pageContextNav';
 import { ServiceIcon } from '../components/shared/ServiceIcon';
 import { GitSourceFields } from '../components/shared/GitSourceFields';
+import { DockerIcon } from '../components/icons/BrandLogos';
 
 type ServiceKind = 'app' | 'compose' | 'database';
 
@@ -78,6 +80,7 @@ interface ServiceItem {
     env_vars: string | null;
     last_deployed_at: string | null;
     created_at?: string;
+    updated_at?: string;
     stats_cpu_percent?: number | null;
     stats_mem_used?: number | null;
     stats_mem_limit?: number | null;
@@ -283,7 +286,7 @@ export default function ProjectShow({
             {feeds}
             <div className="flex w-full flex-col gap-6">
                 {/* SectionHeader matching openoxide */}
-                <div className="-mx-4 flex flex-col gap-3 border-b border-border px-4 pb-4 sm:flex-row sm:items-center sm:justify-between">
+                <div className="-mx-4 flex flex-col gap-3 px-4 pb-1 sm:flex-row sm:items-center sm:justify-between">
                     <div className="min-w-0">
                         <div className="flex items-center gap-2">
                             <h1 className="truncate text-lg font-semibold tracking-tight text-foreground">
@@ -318,7 +321,7 @@ export default function ProjectShow({
                                 render={
                                     <Button className="h-9 gap-1.5 px-3 text-sm font-medium">
                                         <Plus className="size-3.5" />
-                                        Add New
+                                        New
                                         <ChevronDown className="size-3.5 opacity-60" />
                                     </Button>
                                 }
@@ -352,8 +355,9 @@ export default function ProjectShow({
                 <div className="flex w-full flex-wrap items-center gap-3">
                     <div className="flex shrink-0 items-center gap-1.5">
                         <SearchSelect
+                            variant="toolbar"
                             aria-label="Environment"
-                            className="h-9 w-auto min-w-44 rounded-lg text-sm"
+                            active
                             searchPlaceholder="Search environments…"
                             placeholder="Select Environment"
                             value={activeEnv ? String(activeEnv.id) : 'none'}
@@ -399,53 +403,55 @@ export default function ProjectShow({
                     </div>
 
                     <div className="flex min-w-0 flex-1 animate-in flex-col items-stretch gap-3 duration-200 fade-in sm:flex-row sm:items-center">
-                        <div className="relative w-full sm:grow">
-                            <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground/70" />
-                            <input
-                                placeholder="Search services..."
-                                value={searchQuery}
-                                onChange={(e) => setSearchQuery(e.target.value)}
-                                className="flex h-9 w-full rounded-lg border border-border bg-card pr-4 pl-9 text-sm text-foreground placeholder:text-muted-foreground/60 transition-colors duration-150 hover:border-foreground/25 focus:border-foreground/30 focus:outline-none"
-                            />
-                        </div>
+                        <SearchInput
+                            className="sm:grow"
+                            placeholder="Search services..."
+                            value={searchQuery}
+                            onChange={(e) => setSearchQuery(e.target.value)}
+                        />
 
                         <div className="flex shrink-0 items-center gap-2">
-                            <Select value={typeFilter} onValueChange={(val) => setTypeFilter(val ?? 'all')}>
-                                <SelectTrigger className="h-9 w-auto rounded-lg bg-card sm:w-[150px]">
-                                    <span className="text-left text-sm text-foreground">
-                                        {typeFilter === 'all'
-                                            ? 'All Types'
-                                            : typeFilter === 'app'
-                                              ? 'Applications'
-                                              : typeFilter === 'compose'
-                                                ? 'Compose Stacks'
-                                                : 'Databases'}
-                                    </span>
-                                </SelectTrigger>
-                                <SelectContent className="bg-card">
-                                    <SelectItem value="all">All Types</SelectItem>
-                                    <SelectItem value="app">Applications</SelectItem>
-                                    <SelectItem value="compose">Compose Stacks</SelectItem>
-                                    <SelectItem value="database">Databases</SelectItem>
-                                </SelectContent>
-                            </Select>
-
-                            <Select value={statusFilter} onValueChange={(val) => setStatusFilter(val ?? 'all')}>
-                                <SelectTrigger className="h-9 w-auto rounded-lg bg-card sm:w-[150px]">
-                                    <span className="text-left text-sm text-foreground">
-                                        {statusFilter === 'all'
-                                            ? 'All Status'
-                                            : statusFilter === 'running'
-                                              ? 'Running'
-                                              : 'Stopped'}
-                                    </span>
-                                </SelectTrigger>
-                                <SelectContent className="bg-card">
-                                    <SelectItem value="all">All Status</SelectItem>
-                                    <SelectItem value="running">Running</SelectItem>
-                                    <SelectItem value="stopped">Stopped</SelectItem>
-                                </SelectContent>
-                            </Select>
+                            <FilterMenu
+                                title="Service type"
+                                value={typeFilter}
+                                onChange={setTypeFilter}
+                                options={[
+                                    { value: 'all', label: 'All Types' },
+                                    {
+                                        value: 'app',
+                                        label: 'Applications',
+                                        icon: <Rocket className="size-4 text-muted-foreground" />,
+                                    },
+                                    {
+                                        value: 'compose',
+                                        label: 'Compose Stacks',
+                                        icon: <DockerIcon className="size-4" />,
+                                    },
+                                    {
+                                        value: 'database',
+                                        label: 'Databases',
+                                        icon: <Database className="size-4 text-muted-foreground" />,
+                                    },
+                                ]}
+                            />
+                            <FilterMenu
+                                title="Status"
+                                value={statusFilter}
+                                onChange={setStatusFilter}
+                                options={[
+                                    { value: 'all', label: 'All Status' },
+                                    {
+                                        value: 'running',
+                                        label: 'Running',
+                                        icon: <span className="size-2 rounded-full bg-emerald-500" />,
+                                    },
+                                    {
+                                        value: 'stopped',
+                                        label: 'Stopped',
+                                        icon: <span className="size-2 rounded-full bg-muted-foreground/50" />,
+                                    },
+                                ]}
+                            />
                         </div>
                     </div>
                 </div>
@@ -473,7 +479,7 @@ export default function ProjectShow({
                         <p className="text-xs font-semibold text-muted-foreground">No services match your filters</p>
                     </div>
                 ) : (
-                    <div className="grid animate-in grid-cols-[repeat(auto-fill,minmax(min(100%,16rem),18rem))] gap-4 duration-200 fade-in">
+                    <div className="grid animate-in grid-cols-[repeat(auto-fill,minmax(min(100%,15.5rem),1fr))] gap-3 duration-200 fade-in">
                         {filteredServices.map((srv) => (
                             <ServiceCard
                                 key={`${srv.kind}-${srv.id}`}
@@ -887,18 +893,23 @@ function EditServiceSheet({
                     {service.kind === 'compose' && (
                         <>
                             <WizardField label="Compose Type">
-                                <Select
+                                <SearchSelect
+                                    aria-label="Compose Type"
                                     value={form.data.compose_type}
-                                    onValueChange={(v) => v && form.setData('compose_type', v)}
-                                >
-                                    <SelectTrigger className="w-full">
-                                        <SelectValue />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        <SelectItem value="DOCKER-COMPOSE">Docker Compose</SelectItem>
-                                        <SelectItem value="STACK">Docker Stack (Swarm)</SelectItem>
-                                    </SelectContent>
-                                </Select>
+                                    onValueChange={(v) => form.setData('compose_type', v)}
+                                    options={[
+                                        {
+                                            value: 'DOCKER-COMPOSE',
+                                            label: 'Docker Compose',
+                                            icon: <DockerIcon className="size-4" />,
+                                        },
+                                        {
+                                            value: 'STACK',
+                                            label: 'Docker Stack (Swarm)',
+                                            icon: <Layers className="size-4 text-muted-foreground" />,
+                                        },
+                                    ]}
+                                />
                             </WizardField>
                             <WizardField label="Compose YAML">
                                 <textarea

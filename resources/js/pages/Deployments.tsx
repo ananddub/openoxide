@@ -127,7 +127,11 @@ export default function Deployments({
                     onChange={(kind) => applyFilters({ kind: kind === 'all' ? null : kind })}
                     options={[
                         { value: 'all', label: 'All types' },
-                        ...Object.entries(SERVICE_TYPES).map(([value, { label }]) => ({ value, label })),
+                        ...Object.entries(SERVICE_TYPES).map(([value, { label, icon: TypeIcon }]) => ({
+                            value,
+                            label,
+                            icon: <TypeIcon className="size-4 shrink-0 text-muted-foreground" />,
+                        })),
                     ]}
                 />
                 {(search || isFiltered) && (

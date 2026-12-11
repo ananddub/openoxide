@@ -7,7 +7,9 @@ import {
     ExternalLink,
     Globe,
     Loader2,
-    MoreHorizontal,
+    Lock as LockIcon,
+    LockOpen,
+    MoreVertical,
     Plus,
     RefreshCw,
     Search,
@@ -16,7 +18,17 @@ import {
 } from 'lucide-react';
 import { type ReactNode, useMemo, useState } from 'react';
 import { toast } from '../../lib/toast';
-import { SectionHeader, Toolbar, ToolbarSearch, ViewCard, ViewToggle } from '../ListKit';
+import {
+    CardBody,
+    CardFooter,
+    CardHeader,
+    FilterMenu,
+    SectionHeader,
+    Toolbar,
+    ToolbarSearch,
+    ViewCard,
+    ViewToggle,
+} from '../ListKit';
 import { deleteDomain, type DomainValidation, DomainSheet } from './DomainSheet';
 import { csrfToken } from '../../lib/csrfToken';
 import { cn } from '../../lib/utils';
@@ -29,7 +41,6 @@ import {
     DropdownMenuSeparator,
     DropdownMenuTrigger,
 } from '../ui/dropdown';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import { type ServerItem, type ServiceDetail, type ServiceDomainItem } from './types';
 import { copyText } from '../../lib/clipboard';
 import {
@@ -133,27 +144,25 @@ function DomainCardItem({
 
     return (
         <ViewCard>
-            <div className="flex items-start justify-between gap-2.5">
-                <div className="flex min-w-0 items-center gap-3">
-                    <div className="flex size-8 shrink-0 items-center justify-center rounded-md border border-border">
+            <CardHeader
+                icon={
+                    <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-foreground/[0.05]">
                         <Globe className="size-4 text-muted-foreground" />
                     </div>
-                    <div className="flex min-w-0 flex-col">
-                        <a
-                            href={url}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="flex min-w-0 items-center gap-1 font-mono text-sm font-semibold text-foreground hover:underline"
-                        >
-                            <span className="truncate">{domain.host}</span>
-                            <ExternalLink className="size-3 shrink-0 text-muted-foreground" />
-                        </a>
-                        <span className="mt-0.5 truncate font-mono text-xs text-muted-foreground">
-                            {domain.path || '/'} · port {domain.port || 80}
-                        </span>
-                    </div>
-                </div>
-
+                }
+                title={
+                    <a
+                        href={url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="flex min-w-0 items-center gap-1 font-mono hover:underline"
+                    >
+                        <span className="truncate">{domain.host}</span>
+                        <ExternalLink className="size-3 shrink-0 text-muted-foreground" />
+                    </a>
+                }
+                subtitle={<span className="font-mono">{domain.path || '/'}</span>}
+            >
                 <DropdownMenu>
                     <DropdownMenuTrigger
                         render={
@@ -166,7 +175,7 @@ function DomainCardItem({
                             />
                         }
                     >
-                        <MoreHorizontal className="size-4" />
+                        <MoreVertical className="size-4" />
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end" className="w-44">
                         <DropdownMenuItem
@@ -195,11 +204,15 @@ function DomainCardItem({
                         </DropdownMenuItem>
                     </DropdownMenuContent>
                 </DropdownMenu>
-            </div>
+            </CardHeader>
 
-            <div className="flex flex-wrap items-center gap-1.5">
+            <CardBody className="flex flex-wrap items-center gap-1.5">
                 <DomainChips domain={domain} />
-            </div>
+            </CardBody>
+
+            <CardFooter at={domain.updated_at ?? domain.created_at}>
+                <span className="font-mono">port {domain.port || 80}</span>
+            </CardFooter>
         </ViewCard>
     );
 }
@@ -284,7 +297,7 @@ export function DomainsTab({
 
     const createButton = (
         <Button type="button" onClick={openCreate} className="h-9 gap-1.5">
-            <Plus className="size-3.5" /> Add Domain
+            <Plus className="size-3.5" /> New Domain
         </Button>
     );
 
@@ -314,21 +327,28 @@ export function DomainsTab({
             <Toolbar>
                 <ToolbarSearch value={query} onChange={setQuery} placeholder="Search domains…" />
 
-                <Select value={tls} onValueChange={(v) => v && setTls(v as TlsFilter)}>
-                    <SelectTrigger className="h-9 w-auto rounded-lg bg-card">
-                        <div className="flex min-w-0 items-center gap-2">
-                            <ShieldCheck className="size-3.5 shrink-0 text-muted-foreground" />
-                            <SelectValue>
-                                {tls === 'all' ? 'All TLS' : tls === 'https' ? 'HTTPS only' : 'HTTP only'}
-                            </SelectValue>
-                        </div>
-                    </SelectTrigger>
-                    <SelectContent className="bg-card">
-                        <SelectItem value="all">TLS: All</SelectItem>
-                        <SelectItem value="https">TLS: HTTPS only</SelectItem>
-                        <SelectItem value="http">TLS: HTTP only</SelectItem>
-                    </SelectContent>
-                </Select>
+                <FilterMenu
+                    title="TLS"
+                    value={tls}
+                    onChange={setTls}
+                    options={[
+                        {
+                            value: 'all',
+                            label: 'TLS: All',
+                            icon: <ShieldCheck className="size-4 text-muted-foreground" />,
+                        },
+                        {
+                            value: 'https',
+                            label: 'TLS: HTTPS only',
+                            icon: <LockIcon className="size-4 text-emerald-600" />,
+                        },
+                        {
+                            value: 'http',
+                            label: 'TLS: HTTP only',
+                            icon: <LockOpen className="size-4 text-muted-foreground" />,
+                        },
+                    ]}
+                />
 
                 <ViewToggle view={view} onChange={setView} />
             </Toolbar>
@@ -361,7 +381,7 @@ export function DomainsTab({
                         }
                     />
                 ) : view === 'grid' ? (
-                    <div className="grid w-full grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                    <div className="grid w-full grid-cols-[repeat(auto-fill,minmax(min(100%,15.5rem),1fr))] gap-3">
                         {visible.map((d) => (
                             <DomainCardItem
                                 key={d.id}

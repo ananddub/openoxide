@@ -114,22 +114,6 @@
     ::selection {
         background-color: color-mix(in srgb, var(--primary) 35%, transparent);
     }
-
-    /* Scrollbar styling */
-    ::-webkit-scrollbar {
-        width: 6px;
-        height: 6px;
-    }
-    ::-webkit-scrollbar-track {
-        background: transparent;
-    }
-    ::-webkit-scrollbar-thumb {
-        background: var(--border);
-        border-radius: 9999px;
-    }
-    ::-webkit-scrollbar-thumb:hover {
-        background: var(--muted-foreground);
-    }
 }
 
 /* ── Card edge lock (light theme) ────────────────────────────────────────

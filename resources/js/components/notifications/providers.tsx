@@ -1,4 +1,5 @@
-import { Mail, Mails, MessageSquare, Smartphone, Webhook, type LucideIcon } from 'lucide-react';
+import { BellRing, Bird, Mail, Mails, MessageSquare, Smartphone, Webhook, type LucideIcon } from 'lucide-react';
+import { cn } from '../../lib/utils';
 import { BrandIcon } from '../shared/BrandIcon';
 
 export type ChannelKind =
@@ -67,6 +68,8 @@ export interface NotificationChannelItem {
     is_default: boolean;
     last_test_status?: string | null;
     last_tested_at?: string | null;
+    created_at?: string;
+    updated_at?: string;
 }
 
 export const PROVIDERS: {
@@ -77,6 +80,10 @@ export const PROVIDERS: {
     /** Slug on thesvg.org; providers without one use the bundled icon. */
     slug?: string;
     dark?: boolean;
+    /** Single-colour mark, turned white on dark surfaces. */
+    mono?: boolean;
+    /** No usable logo: a white glyph on this brand colour. */
+    badge?: string;
 }[] = [
     {
         id: 'slack',
@@ -99,8 +106,19 @@ export const PROVIDERS: {
         icon: MessageSquare,
         slug: 'discord',
     },
-    { id: 'lark', label: 'Lark', description: 'Cards posted through a bot webhook.', icon: MessageSquare },
-    { id: 'smtp', label: 'Email (SMTP)', description: 'Send email alerts over your own SMTP server.', icon: Mail },
+    {
+        id: 'lark',
+        label: 'Lark',
+        description: 'Cards posted through a bot webhook.',
+        icon: Bird,
+        badge: 'bg-[#00d6b9]',
+    },
+    {
+        id: 'smtp',
+        label: 'Email (SMTP)',
+        description: 'Send email alerts over your own SMTP server.',
+        icon: Mail,
+    },
     {
         id: 'resend',
         label: 'Resend',
@@ -115,31 +133,65 @@ export const PROVIDERS: {
         description: 'Push messages to a self-hosted Gotify server.',
         icon: MessageSquare,
         slug: 'gotify',
+        mono: true,
     },
-    { id: 'ntfy', label: 'ntfy', description: 'Publish to an ntfy topic.', icon: MessageSquare, slug: 'ntfy' },
+    {
+        id: 'ntfy',
+        label: 'ntfy',
+        description: 'Publish to an ntfy topic.',
+        icon: MessageSquare,
+        slug: 'ntfy',
+        mono: true,
+    },
     {
         id: 'mattermost',
         label: 'Mattermost',
         description: 'Posts through an incoming webhook.',
         icon: MessageSquare,
         slug: 'mattermost',
+        mono: true,
     },
-    { id: 'pushover', label: 'Pushover', description: 'Push notifications to your devices.', icon: MessageSquare },
-    { id: 'custom', label: 'Custom', description: 'POST JSON to any endpoint with your own headers.', icon: Webhook },
-    { id: 'sms', label: 'SMS (Telnyx)', description: 'Text message alerts powered by Telnyx.', icon: Smartphone },
+    {
+        id: 'pushover',
+        label: 'Pushover',
+        description: 'Push notifications to your devices.',
+        icon: BellRing,
+        badge: 'bg-[#249df1]',
+    },
+    {
+        id: 'custom',
+        label: 'Custom',
+        description: 'POST JSON to any endpoint with your own headers.',
+        icon: Webhook,
+    },
+    {
+        id: 'sms',
+        label: 'SMS (Telnyx)',
+        description: 'Text message alerts powered by Telnyx.',
+        icon: Smartphone,
+        badge: 'bg-[#00c08b]',
+    },
 ];
 
 export function providerMeta(kind: string) {
     return PROVIDERS.find((p) => p.id === kind) ?? PROVIDERS[0];
 }
 
-export const EVENTS: { key: keyof NotificationEvents; label: string; hint?: string }[] = [
+export const EVENTS: {
+    key: keyof NotificationEvents;
+    label: string;
+    hint?: string;
+}[] = [
     { key: 'app_deploy', label: 'App deployed' },
     { key: 'app_build_error', label: 'Build errors' },
     { key: 'database_backup', label: 'Database backups' },
     { key: 'volume_backup', label: 'Volume backups' },
     { key: 'docker_cleanup', label: 'Docker cleanup', hint: 'Not emitted yet' },
-    { key: 'server_threshold', label: 'Server threshold', hint: 'Not emitted yet' },
+    {
+        key: 'server_threshold',
+        label: 'Server threshold',
+        hint: 'Not emitted yet',
+    },
     { key: 'server_status', label: 'Server online / offline' },
     { key: 'schedule_failure', label: 'Schedule failures' },
     { key: 'certificate', label: 'Certificates' },
@@ -157,8 +209,21 @@ export const ALL_EVENTS: NotificationEvents = {
     certificate: true,
 };
 
-/** The provider's logo from thesvg.org, falling back to a bundled icon when it can't load. */
+/** The provider's logo from thesvg.org, or a branded badge when it has none. */
 export function ProviderIcon({ kind, className }: { kind: string; className?: string }) {
-    const { slug, dark, icon: fallback } = providerMeta(kind);
-    return <BrandIcon brand={{ slug, dark, fallback }} className={className} />;
+    const { slug, dark, mono, badge, icon: Fallback } = providerMeta(kind);
+    if (badge) {
+        return (
+            <span
+                className={cn(
+                    'flex size-4 shrink-0 items-center justify-center rounded-[5px] text-white',
+                    badge,
+                    className,
+                )}
+            >
+                <Fallback className="size-[65%]" />
+            </span>
+        );
+    }
+    return <BrandIcon brand={{ slug, dark, mono, fallback: Fallback }} className={className} />;
 }

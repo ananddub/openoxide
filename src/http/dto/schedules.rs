@@ -35,6 +35,7 @@ pub struct ScheduleServerOption {
     pub id: u64,
     pub name: String,
     pub host: String,
+    pub os_info: Option<String>,
     pub is_local: bool,
 }
 

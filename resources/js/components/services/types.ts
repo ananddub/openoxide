@@ -77,6 +77,7 @@ export interface ServerItem {
     username: string;
     status: string;
     is_local?: boolean | null;
+    os_info?: string | null;
     /** Public IPv4 domains must point at; for the local host it is the panel's. */
     public_ip?: string | null;
 }
@@ -190,6 +191,8 @@ export interface ServiceDomainItem {
     certificate_type: string;
     strip_path: boolean;
     service_name: string | null;
+    created_at?: string;
+    updated_at?: string;
 }
 
 export interface ServicePortItem {
@@ -239,6 +242,8 @@ export interface ServiceBackupItem {
     last_run_at: string | null;
     last_output: string | null;
     last_object_key: string | null;
+    created_at?: string;
+    updated_at?: string;
 }
 
 export interface DeploymentItem {
@@ -265,6 +270,8 @@ export interface ScheduleItem {
     last_status: string | null;
     last_output: string | null;
     last_run_at: string | null;
+    created_at?: string;
+    updated_at?: string;
 }
 
 export const INPUT_CLS =

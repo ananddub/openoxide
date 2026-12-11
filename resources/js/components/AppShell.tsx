@@ -20,6 +20,7 @@ import {
     InfoIcon,
     KeyRound,
     Loader2Icon,
+    Lock,
     PanelLeft,
     LogOut,
     MessageSquare,
@@ -65,30 +66,55 @@ interface NavItem {
     disabled?: boolean;
 }
 
-const SECTIONS: NavItem[][] = [
-    [
-        { label: 'Projects', href: '/projects', icon: Folder },
-        { label: 'Deployments', href: '/deployments', icon: Rocket },
-        { label: 'Schedules', href: '/schedules', icon: Clock },
-    ],
-    [
-        { label: 'Remote Servers', href: '/servers', icon: Server },
-        { label: 'Web Server', href: '/infra', icon: Activity },
-    ],
-    [
-        { label: 'SSH Keys', href: '/ssh-keys', icon: KeyRound },
-        { label: 'Git Providers', href: '/git-providers', icon: GitBranch },
-        { label: 'Certificates', href: '/certificates', icon: FileKey },
-        { label: 'AI Providers', href: '/ai', icon: Bot, disabled: true },
-        { label: 'Tags', href: '/tags', icon: Tags },
-        { label: 'Registry', href: '/registries', icon: Package },
-        { label: 'Vault Providers', href: '/vault-providers', icon: KeyRound },
-        { label: 'DNS Providers', href: '/dns-providers', icon: Globe },
-        { label: 'S3 Destinations', href: '/destinations', icon: Database },
-        { label: 'Notifications', href: '/notification-channels', icon: Bell },
-    ],
-    [{ label: 'Audit Log', href: '/audit-logs', icon: ClipboardList }],
+interface NavGroup {
+    id: string;
+    title?: string;
+    items: NavItem[];
+}
+
+const GROUPS: NavGroup[] = [
+    {
+        id: 'workspace',
+        items: [
+            { label: 'Projects', href: '/projects', icon: Folder },
+            { label: 'Deployments', href: '/deployments', icon: Rocket },
+            { label: 'Schedules', href: '/schedules', icon: Clock },
+        ],
+    },
+    {
+        id: 'infrastructure',
+        title: 'Infrastructure',
+        items: [
+            { label: 'Remote Servers', href: '/servers', icon: Server },
+            { label: 'Web Server', href: '/infra', icon: Activity },
+            { label: 'Registry', href: '/registries', icon: Package },
+            { label: 'Certificates', href: '/certificates', icon: FileKey },
+            { label: 'DNS Providers', href: '/dns-providers', icon: Globe },
+            { label: 'S3 Destinations', href: '/destinations', icon: Database },
+        ],
+    },
+    {
+        id: 'integrations',
+        title: 'Integrations',
+        items: [
+            { label: 'SSH Keys', href: '/ssh-keys', icon: KeyRound },
+            { label: 'Git Providers', href: '/git-providers', icon: GitBranch },
+            { label: 'Vault Providers', href: '/vault-providers', icon: Lock },
+            { label: 'AI Providers', href: '/ai', icon: Bot, disabled: true },
+            { label: 'Notifications', href: '/notification-channels', icon: Bell },
+        ],
+    },
+    {
+        id: 'organize',
+        title: 'Organize & Audit',
+        items: [
+            { label: 'Tags', href: '/tags', icon: Tags },
+            { label: 'Audit Log', href: '/audit-logs', icon: ClipboardList },
+        ],
+    },
 ];
+
+const isActivePath = (currentPath: string, href: string) => currentPath === href || currentPath.startsWith(`${href}/`);
 
 const REPOSITORY = 'https://github.com/ananddub/openoxide';
 
@@ -97,6 +123,75 @@ const HELP_LINKS = [
     { label: 'Support', href: `${REPOSITORY}/issues`, icon: CircleHelp },
     { label: 'Feedback', href: `${REPOSITORY}/issues/new`, icon: MessageSquare },
 ];
+
+const ITEM_BASE =
+    'group/item relative flex h-8 items-center gap-2.5 rounded-md px-2 text-[13px] font-normal outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/40';
+
+function NavLink({ item, active, onNavigate }: { item: NavItem; active: boolean; onNavigate?: () => void }) {
+    const Icon = item.icon;
+    if (item.disabled) {
+        return (
+            <div
+                aria-disabled="true"
+                title="Coming soon"
+                className={`${ITEM_BASE} cursor-not-allowed text-muted-foreground opacity-45 select-none`}
+            >
+                <Icon className="size-4 shrink-0" strokeWidth={1.7} />
+                <span className="flex-1 truncate">{item.label}</span>
+                <span className="rounded bg-foreground/[0.06] px-1.5 py-0.5 text-[10px] font-medium">Soon</span>
+            </div>
+        );
+    }
+    return (
+        <Link
+            prefetch
+            href={item.href}
+            onClick={onNavigate}
+            aria-current={active ? 'page' : undefined}
+            className={`${ITEM_BASE} ${
+                active
+                    ? 'bg-sidebar-accent font-medium text-foreground'
+                    : 'text-muted-foreground hover:bg-sidebar-accent/50 hover:text-foreground'
+            }`}
+        >
+            <Icon
+                className={`size-4 shrink-0 transition-colors ${active ? 'text-foreground' : 'text-muted-foreground/80 group-hover/item:text-foreground'}`}
+                strokeWidth={1.7}
+            />
+            <span className="flex-1 truncate">{item.label}</span>
+        </Link>
+    );
+}
+
+function NavGroupSection({
+    group,
+    currentPath,
+    onNavigate,
+}: {
+    group: NavGroup;
+    currentPath: string;
+    onNavigate?: () => void;
+}) {
+    return (
+        <div className="px-3 pt-5 first:pt-3">
+            {group.title && (
+                <h2 className="mb-1.5 px-2 text-[11px] font-medium tracking-wide text-muted-foreground/60">
+                    {group.title}
+                </h2>
+            )}
+            <div className="space-y-px">
+                {group.items.map((item) => (
+                    <NavLink
+                        key={item.href}
+                        item={item}
+                        active={!item.disabled && isActivePath(currentPath, item.href)}
+                        onNavigate={onNavigate}
+                    />
+                ))}
+            </div>
+        </div>
+    );
+}
 
 function SidebarPanel({
     currentPath,
@@ -109,23 +204,27 @@ function SidebarPanel({
 }) {
     return (
         <>
-            <div className="flex h-12 shrink-0 items-center border-b border-sidebar-border gap-2.5 px-3">
-                <Link prefetch href="/projects" onClick={onNavigate} className="flex min-w-0 items-center gap-2.5">
+            <div className="flex h-12 shrink-0 items-center px-3">
+                <Link
+                    prefetch
+                    href="/projects"
+                    onClick={onNavigate}
+                    aria-label="OpenOxide home"
+                    className="group flex min-w-0 flex-1 items-center gap-2.5 rounded-lg p-1 outline-none transition-colors hover:bg-sidebar-accent/60 focus-visible:ring-2 focus-visible:ring-ring/40"
+                >
                     <Logo className="size-5 shrink-0 text-foreground" />
-                    <span className="truncate text-sm font-semibold tracking-tight text-sidebar-foreground">
-                        OpenOxide
+                    <span className="truncate text-[15px] leading-none font-semibold tracking-[-0.03em] text-sidebar-foreground">
+                        Open<span className="text-muted-foreground">Oxide</span>
                     </span>
                 </Link>
             </div>
 
-            {/* Nav body */}
             <div className="relative min-h-0 flex-1 overflow-hidden">
-                <nav className="h-full overflow-y-auto pt-4 pb-6">
-                    {/* Search trigger row */}
-                    <div className="px-2 py-1">
+                <nav aria-label="Main" className="h-full overflow-y-auto overscroll-contain pt-3 pb-6">
+                    <div className="px-3 pb-1">
                         <button
                             type="button"
-                            className="flex h-8 w-full items-center rounded-lg border border-foreground/15 bg-muted text-[13px] text-muted-foreground transition-colors hover:text-foreground gap-2.5 px-2.5"
+                            className="flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-lg border border-border/70 bg-background/60 px-2.5 text-[13px] text-muted-foreground shadow-xs transition-colors hover:border-foreground/25 hover:text-foreground"
                         >
                             <Search className="size-4 shrink-0" strokeWidth={1.7} />
                             <span className="flex-1 text-left">Search</span>
@@ -135,23 +234,19 @@ function SidebarPanel({
                         </button>
                     </div>
 
-                    {sidebarContext && (
-                        <div className="animate-in duration-200 fade-in-0">
-                            <div className="space-y-1 px-2 py-1">
-                                <Link
-                                    prefetch
-                                    href={sidebarContext.backHref}
-                                    onClick={onNavigate}
-                                    aria-label={`Back — ${sidebarContext.label}`}
-                                    className="relative flex h-9 w-full items-center rounded-md text-[13px] font-medium text-foreground transition-colors outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring/40"
-                                >
-                                    <span className="grid size-9 shrink-0 place-content-center">
-                                        <ChevronLeft className="size-4 text-muted-foreground" strokeWidth={2} />
-                                    </span>
-                                    <span className="min-w-0 flex-1 truncate pr-9 text-center text-sm font-semibold">
-                                        {sidebarContext.label}
-                                    </span>
-                                </Link>
+                    {sidebarContext ? (
+                        <div className="animate-in px-2 pt-2 duration-200 fade-in-0">
+                            <Link
+                                prefetch
+                                href={sidebarContext.backHref}
+                                onClick={onNavigate}
+                                aria-label={`Back — ${sidebarContext.label}`}
+                                className="mb-2 flex h-9 w-full items-center gap-2 rounded-md px-2 text-sm font-semibold text-foreground outline-none transition-colors hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring/40"
+                            >
+                                <ChevronLeft className="size-4 shrink-0 text-muted-foreground" strokeWidth={2} />
+                                <span className="min-w-0 flex-1 truncate">{sidebarContext.label}</span>
+                            </Link>
+                            <div className="space-y-0.5">
                                 {sidebarContext.items.map((item) => {
                                     const Icon = item.icon;
                                     const active = item.id === sidebarContext.active;
@@ -159,91 +254,33 @@ function SidebarPanel({
                                         <button
                                             key={item.id}
                                             type="button"
+                                            aria-current={active ? 'page' : undefined}
                                             onClick={() => {
                                                 sidebarContext.onSelect(item.id);
                                                 onNavigate?.();
                                             }}
-                                            className={`relative flex h-9 w-full cursor-pointer items-center rounded-md text-[13px] font-medium transition-colors outline-none hover:bg-sidebar-accent hover:text-foreground ${
+                                            className={`${ITEM_BASE} w-full cursor-pointer ${
                                                 active
-                                                    ? 'bg-sidebar-accent text-foreground [&_svg]:text-sidebar-primary'
-                                                    : 'text-muted-foreground'
+                                                    ? 'bg-sidebar-accent font-medium text-foreground'
+                                                    : 'text-muted-foreground hover:bg-sidebar-accent/50 hover:text-foreground'
                                             }`}
                                         >
-                                            <span className="grid size-9 shrink-0 place-content-center">
-                                                <Icon className="size-4" strokeWidth={1.7} />
-                                            </span>
+                                            <Icon className="size-4 shrink-0" strokeWidth={1.7} />
                                             <span className="min-w-0 flex-1 truncate text-left">{item.label}</span>
                                         </button>
                                     );
                                 })}
                             </div>
                         </div>
-                    )}
-
-                    {!sidebarContext &&
-                        SECTIONS.map((items, idx) => (
-                            <div key={idx}>
-                                <div className="my-1.5 h-px bg-sidebar-border" />
-                                <div className="space-y-0.5 px-2 py-0.5">
-                                    {items.map((item) => {
-                                        const Icon = item.icon;
-                                        if (item.disabled) {
-                                            return (
-                                                <div
-                                                    key={item.href}
-                                                    aria-disabled="true"
-                                                    title="Coming soon"
-                                                    className="flex h-8 cursor-not-allowed items-center rounded-md text-[13px] font-medium text-muted-foreground opacity-45 select-none gap-2.5 px-2.5"
-                                                >
-                                                    <Icon className="size-4 shrink-0" strokeWidth={1.7} />
-                                                    <span className="flex-1 truncate">{item.label}</span>
-                                                    <span className="rounded bg-foreground/[0.06] px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-                                                        Soon
-                                                    </span>
-                                                </div>
-                                            );
-                                        }
-                                        const active =
-                                            currentPath === item.href || currentPath.startsWith(`${item.href}/`);
-                                        return (
-                                            <Link
-                                                prefetch
-                                                key={item.href}
-                                                href={item.href}
-                                                onClick={onNavigate}
-                                                className={`flex h-8 items-center rounded-md text-[13px] font-medium transition-colors gap-2.5 px-2.5 ${
-                                                    active
-                                                        ? 'bg-sidebar-accent text-foreground [&_svg]:text-sidebar-primary'
-                                                        : 'text-muted-foreground hover:bg-secondary hover:text-foreground'
-                                                }`}
-                                            >
-                                                <Icon className="size-4 shrink-0" strokeWidth={1.7} />
-                                                <span className="flex-1 truncate">{item.label}</span>
-                                            </Link>
-                                        );
-                                    })}
-                                </div>
-                            </div>
-                        ))}
-
-                    {!sidebarContext && (
-                        <div>
-                            <div className="my-1.5 h-px bg-sidebar-border" />
-                            <div className="space-y-0.5 px-2 py-0.5">
-                                {HELP_LINKS.map(({ label, href, icon: Icon }) => (
-                                    <a
-                                        key={label}
-                                        href={href}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className="flex h-8 items-center rounded-md text-[13px] font-medium text-muted-foreground transition-colors gap-2.5 px-2.5 hover:bg-secondary hover:text-foreground"
-                                    >
-                                        <Icon className="size-4 shrink-0" strokeWidth={1.7} />
-                                        <span className="flex-1 truncate">{label}</span>
-                                    </a>
-                                ))}
-                            </div>
-                        </div>
+                    ) : (
+                        GROUPS.map((group) => (
+                            <NavGroupSection
+                                key={group.id}
+                                group={group}
+                                currentPath={currentPath}
+                                onNavigate={onNavigate}
+                            />
+                        ))
                     )}
                 </nav>
                 <div className="pointer-events-none absolute inset-x-0 bottom-0 h-6 bg-gradient-to-t from-sidebar to-transparent" />
@@ -257,7 +294,7 @@ export function AppShell({ title, actions, children }: { title?: string; actions
     const currentPath = url.split('?')[0];
     const resolvedTitle =
         title ??
-        SECTIONS.flat().find((n) => currentPath === n.href || currentPath.startsWith(`${n.href}/`))?.label ??
+        GROUPS.flatMap((g) => g.items).find((n) => isActivePath(currentPath, n.href))?.label ??
         (currentPath === '/account' || currentPath === '/settings' ? 'Account' : 'OpenOxide');
     const user = props.auth?.user;
     const realtimeConnected = useDashboardRealtime(user?.id);
@@ -296,15 +333,15 @@ export function AppShell({ title, actions, children }: { title?: string; actions
     const displayName = user?.name || user?.email?.split('@')[0] || 'User';
 
     return (
-        <div className="relative flex h-dvh overflow-clip bg-background text-foreground">
-            <aside className="relative hidden min-h-0 w-60 shrink-0 flex-col border-r border-sidebar-border bg-sidebar md:flex">
+        <div className="relative flex h-dvh overflow-clip bg-sidebar text-foreground">
+            <aside className="relative hidden min-h-0 w-60 shrink-0 flex-col bg-sidebar md:flex">
                 {/* Top workspace band: h-12 + border-b matching topbar */}
                 <SidebarPanel currentPath={currentPath} sidebarContext={sidebarContext} />
             </aside>
 
             {/* Main content */}
-            <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-                <header className="grid h-12 shrink-0 grid-cols-[1fr_auto_1fr] items-center border-b border-border bg-card/60 px-6 backdrop-blur">
+            <div className="relative m-2 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-2xl border border-border/70 bg-background md:ml-0">
+                <header className="grid h-12 shrink-0 grid-cols-[1fr_auto_1fr] items-center border-b border-border bg-background/95 px-6 backdrop-blur">
                     <div className="col-start-1 flex min-w-0 items-center gap-2">
                         <button
                             type="button"
@@ -348,19 +385,16 @@ export function AppShell({ title, actions, children }: { title?: string; actions
                         {actions}
                         <div className="flex shrink-0 items-center gap-1">
                             {onlineCount !== undefined && (
-                                <>
+                                <span
+                                    title={`${onlineCount} ${onlineCount === 1 ? 'session' : 'sessions'} online`}
+                                    className="mr-1 inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground tabular-nums"
+                                >
                                     <span
-                                        title={`${onlineCount} ${onlineCount === 1 ? 'session' : 'sessions'} online`}
-                                        className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs text-muted-foreground tabular-nums"
-                                    >
-                                        <span
-                                            aria-hidden="true"
-                                            className={`size-1.5 rounded-full ${onlineCount > 0 ? 'bg-emerald-500' : 'bg-muted-foreground/40'}`}
-                                        />
-                                        {onlineCount} online
-                                    </span>
-                                    <span aria-hidden="true" className="mx-2 h-4 w-px bg-border" />
-                                </>
+                                        aria-hidden="true"
+                                        className={`size-1.5 rounded-full ${onlineCount > 0 ? 'bg-emerald-500' : 'bg-muted-foreground/40'}`}
+                                    />
+                                    {onlineCount}
+                                </span>
                             )}
                             <NotificationInbox />
                             <ModeToggle />
@@ -382,6 +416,16 @@ export function AppShell({ title, actions, children }: { title?: string; actions
                                         <User />
                                         Account settings
                                     </DropdownMenuItem>
+                                    <DropdownMenuSeparator />
+                                    {HELP_LINKS.map(({ label, href, icon: Icon }) => (
+                                        <DropdownMenuItem
+                                            key={label}
+                                            render={<a href={href} target="_blank" rel="noopener noreferrer" />}
+                                        >
+                                            <Icon />
+                                            {label}
+                                        </DropdownMenuItem>
+                                    ))}
                                     <DropdownMenuSeparator />
                                     <DropdownMenuItem onClick={logout}>
                                         <LogOut />

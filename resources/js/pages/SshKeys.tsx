@@ -24,9 +24,15 @@ import {
     ToolbarMenu,
     ToolbarSearch,
     ViewGrid,
+    ViewCard,
+    CardHeader,
+    CardBody,
+    CardFooter,
+    CardMenu,
     ViewToggle,
     ClearFilters,
 } from '../components/ListKit';
+import { DropdownMenuItem } from '../components/ui/dropdown';
 import { Button } from '../components/ui/button';
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '../components/ui/sheet';
 import { copyText } from '../lib/clipboard';
@@ -48,6 +54,7 @@ interface SshKey {
     public_key: string;
     fingerprint?: string | null;
     created_at: string;
+    updated_at?: string;
 }
 
 const KEY_COLORS = [
@@ -243,7 +250,6 @@ export default function SshKeys({ keys }: { keys: SshKey[] }) {
                             icon={Filter}
                             title="Key type"
                             active={typeFilter !== 'All'}
-                            label={TYPE_FILTERS.find((f) => f.value === typeFilter)?.label}
                             value={typeFilter}
                             onChange={setTypeFilter}
                             options={TYPE_FILTERS}
@@ -273,63 +279,29 @@ export default function SshKeys({ keys }: { keys: SshKey[] }) {
                 ) : view === 'grid' ? (
                     <ViewGrid>
                         {filtered.map((key, idx) => (
-                            <div
-                                key={key.id}
-                                className="group flex min-h-[124px] flex-col justify-between gap-3.5 rounded-lg border bg-card p-4 transition-colors hover:bg-accent/60"
-                            >
-                                <div className="flex items-start justify-between gap-2.5">
-                                    <div className="flex min-w-0 items-center gap-3">
-                                        <KeyIcon index={idx} />
-                                        <div className="flex min-w-0 flex-col">
-                                            <h3 className="truncate text-sm font-semibold text-foreground">
-                                                {key.name}
-                                            </h3>
-                                            <span className="mt-0.5 truncate font-mono text-xs text-muted-foreground">
-                                                {key.fingerprint || key.public_key || 'Private key only'}
-                                            </span>
-                                        </div>
-                                    </div>
-                                    <div className="flex shrink-0 items-center gap-1">
-                                        <Button
-                                            type="button"
-                                            variant="ghost"
-                                            size="icon"
-                                            onClick={() => setViewTarget(key)}
-                                            className="size-7 text-muted-foreground hover:text-foreground"
-                                            title="View details"
-                                        >
-                                            <Eye className="size-3.5" />
-                                        </Button>
-                                        <Button
-                                            type="button"
-                                            variant="ghost"
-                                            size="icon"
-                                            onClick={() => copyKey(key)}
-                                            className="size-7 text-muted-foreground hover:text-foreground"
-                                            title="Copy public key"
-                                        >
+                            <ViewCard key={key.id}>
+                                <CardHeader icon={<KeyIcon index={idx} />} title={key.name} subtitle="SSH key">
+                                    <CardMenu label={key.name} onDelete={() => setDeleteTarget(key)}>
+                                        <DropdownMenuItem onClick={() => setViewTarget(key)} className="gap-2 text-xs">
+                                            <Eye className="size-3.5" /> View details
+                                        </DropdownMenuItem>
+                                        <DropdownMenuItem onClick={() => copyKey(key)} className="gap-2 text-xs">
                                             {copiedId === key.id ? (
                                                 <Check className="size-3.5 text-emerald-700 dark:text-emerald-400" />
                                             ) : (
                                                 <Copy className="size-3.5" />
                                             )}
-                                        </Button>
-                                        <Button
-                                            type="button"
-                                            variant="ghost"
-                                            size="icon"
-                                            onClick={() => setDeleteTarget(key)}
-                                            className="size-7 text-muted-foreground hover:text-danger"
-                                            title="Delete key"
-                                        >
-                                            <Trash2 className="size-3.5" />
-                                        </Button>
-                                    </div>
-                                </div>
-                                <div className="flex items-center gap-1.5">
+                                            Copy public key
+                                        </DropdownMenuItem>
+                                    </CardMenu>
+                                </CardHeader>
+                                <CardBody className="line-clamp-2 font-mono break-all">
+                                    {key.fingerprint || key.public_key || 'Private key only'}
+                                </CardBody>
+                                <CardFooter at={key.updated_at ?? key.created_at}>
                                     <KeyTypeBadge pubKey={key.public_key} />
-                                </div>
-                            </div>
+                                </CardFooter>
+                            </ViewCard>
                         ))}
                     </ViewGrid>
                 ) : (

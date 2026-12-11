@@ -9,6 +9,11 @@ import {
     Toolbar,
     ToolbarSearch,
     ViewGrid,
+    ViewCard,
+    CardHeader,
+    CardBody,
+    CardFooter,
+    CardMenu,
     ViewToggle,
 } from '../components/ListKit';
 import { WizardField } from '../components/shared/StepTimeline';
@@ -23,6 +28,8 @@ interface TagItem {
     name: string;
     color: string;
     description?: string | null;
+    created_at?: string;
+    updated_at?: string;
 }
 
 function TagBadge({ name, color = '#3b82f6', className = '' }: { name: string; color?: string; className?: string }) {
@@ -125,51 +132,36 @@ export default function Tags({ tags }: { tags: TagItem[] }) {
                         {filtered.map((tag) => {
                             const color = tag.color || '#3b82f6';
                             return (
-                                <div
-                                    key={tag.id}
-                                    className="group flex min-h-[88px] flex-col justify-between gap-3 rounded-lg border bg-card p-4 transition-colors hover:bg-accent/30"
-                                >
-                                    <div className="flex min-w-0 items-start gap-3">
-                                        <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-foreground/[0.05]">
-                                            <span
-                                                aria-hidden
-                                                className="size-3.5 rounded-full"
-                                                style={{ backgroundColor: color }}
-                                            />
-                                        </div>
-                                        <div className="min-w-0 flex-1">
-                                            <p className="truncate text-sm font-medium text-foreground">{tag.name}</p>
-                                            <p className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
-                                                {color}
-                                            </p>
-                                        </div>
-                                    </div>
-                                    <div className="flex items-center justify-between gap-2">
-                                        <TagBadge name={tag.name} color={color} />
-                                        <div className="flex shrink-0 items-center gap-1">
-                                            <Button
-                                                type="button"
-                                                variant="ghost"
-                                                size="icon"
-                                                onClick={() => openTag(tag)}
-                                                title="Edit tag"
-                                                className="size-7 rounded-md text-muted-foreground hover:text-foreground"
-                                            >
-                                                <Pencil className="size-3.5" />
-                                            </Button>
-                                            <Button
-                                                type="button"
-                                                variant="ghost"
-                                                size="icon"
-                                                onClick={() => setDeleteTarget(tag)}
-                                                title="Delete tag"
-                                                className="size-7 rounded-md text-muted-foreground hover:text-destructive"
-                                            >
-                                                <Trash2 className="size-3.5" />
-                                            </Button>
-                                        </div>
-                                    </div>
-                                </div>
+                                <ViewCard key={tag.id}>
+                                    <CardHeader
+                                        icon={
+                                            <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-foreground/[0.05]">
+                                                <span
+                                                    aria-hidden
+                                                    className="size-3.5 rounded-full"
+                                                    style={{ backgroundColor: color }}
+                                                />
+                                            </div>
+                                        }
+                                        title={tag.name}
+                                        subtitle={<span className="font-mono">{color}</span>}
+                                    >
+                                        <CardMenu
+                                            label={tag.name}
+                                            onEdit={() => openTag(tag)}
+                                            onDelete={() => setDeleteTarget(tag)}
+                                        />
+                                    </CardHeader>
+                                    <CardBody className="line-clamp-2">{tag.description}</CardBody>
+                                    <CardFooter at={tag.updated_at ?? tag.created_at}>
+                                        <span
+                                            aria-hidden
+                                            className="size-2 shrink-0 rounded-full"
+                                            style={{ backgroundColor: color }}
+                                        />
+                                        <span>Color label</span>
+                                    </CardFooter>
+                                </ViewCard>
                             );
                         })}
                     </ViewGrid>
@@ -225,7 +217,7 @@ export default function Tags({ tags }: { tags: TagItem[] }) {
 
             <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
                 <SheetContent className="p-0 sm:data-[side=right]:w-[430px]">
-                    <SheetHeader>
+                    <SheetHeader className="px-7 py-6">
                         <SheetTitle>{editing ? 'Edit Tag' : 'New Tag'}</SheetTitle>
                         <SheetDescription>
                             {editing
@@ -235,10 +227,10 @@ export default function Tags({ tags }: { tags: TagItem[] }) {
                     </SheetHeader>
 
                     <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
-                        <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-6 py-6">
-                            <div className="flex justify-center rounded-xl bg-secondary/40 px-4 py-6">
+                        <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-7 py-7">
+                            <div className="flex justify-center rounded-xl bg-secondary/40 px-6 py-8">
                                 <span
-                                    className="inline-flex h-5 w-fit shrink-0 items-center justify-center gap-1.5 overflow-hidden rounded-md px-4 py-2 text-[15px] font-semibold whitespace-nowrap transition-all"
+                                    className="inline-flex w-fit max-w-full shrink-0 items-center justify-center gap-2 overflow-hidden rounded-md px-4 py-2 text-[15px] font-semibold whitespace-nowrap transition-all"
                                     style={{
                                         backgroundColor: `color-mix(in srgb, ${data.color} 12.55%, transparent)`,
                                         color: data.color,
@@ -269,7 +261,7 @@ export default function Tags({ tags }: { tags: TagItem[] }) {
                             </WizardField>
                         </div>
 
-                        <SheetFooter>
+                        <SheetFooter className="px-7 py-5">
                             <Button type="submit" disabled={processing} className="h-10 gap-1.5 px-5">
                                 {processing ? 'Saving…' : 'Save'}
                             </Button>

@@ -11,6 +11,7 @@ import { INPUT_SURFACE_CLS, Input } from '../ui/input';
 import { SearchSelect } from '../ui/search-select';
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '../ui/sheet';
 import { type EnvRow, EnvRowsCard, serializeEnv } from './EnvRowsCard';
+import { ServerOptionIcon } from '../OsLogo';
 
 type ServiceKind = 'app' | 'compose' | 'database';
 
@@ -109,7 +110,7 @@ export function Disclosure({ title, hint, children }: { title: string; hint: str
     );
 }
 
-type Server = Named & { host: string; status: string };
+type Server = Named & { host: string; status: string; os_info?: string | null; is_local?: boolean | null };
 
 type CreateProps = {
     open: boolean;
@@ -153,6 +154,7 @@ function ServerSelect({
                     value: String(s.id),
                     label: s.name,
                     detail: `${s.host} · ${s.status}`,
+                    icon: <ServerOptionIcon server={s} />,
                 }))}
             />
         </WizardField>

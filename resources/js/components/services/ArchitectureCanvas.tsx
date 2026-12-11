@@ -707,10 +707,10 @@ function CanvasInner({
         const composeService = target.composeService ?? undefined;
         const items: MenuEntry[] = [{ icon: Box, label: 'Details', action: open }];
         if (service.kind !== 'database' && onAddDomain)
-            items.push({ icon: Globe, label: 'Add Domain', action: () => onAddDomain(composeService) });
+            items.push({ icon: Globe, label: 'New Domain', action: () => onAddDomain(composeService) });
         if (service.kind !== 'database' && onAddSchedule)
-            items.push({ icon: Clock, label: 'Add Schedule', action: () => onAddSchedule(composeService) });
-        if (onAddBackup) items.push({ icon: Database, label: 'Add Volume Backup', action: onAddBackup });
+            items.push({ icon: Clock, label: 'New Schedule', action: () => onAddSchedule(composeService) });
+        if (onAddBackup) items.push({ icon: Database, label: 'New Volume Backup', action: onAddBackup });
         if (onOpenTerminal)
             items.push({
                 icon: SquareTerminal,
