@@ -484,7 +484,7 @@ export default function ProjectShow({
                         <p className="text-xs font-semibold text-muted-foreground">No services match your filters</p>
                     </div>
                 ) : (
-                    <div className="grid animate-in grid-cols-[repeat(auto-fill,minmax(min(100%,15.5rem),1fr))] gap-3 duration-200 fade-in">
+                    <div className="grid animate-in grid-cols-[repeat(auto-fill,minmax(min(100%,17rem),1fr))] gap-3 duration-200 fade-in">
                         {filteredServices.map((srv) => (
                             <ServiceCard
                                 key={`${srv.kind}-${srv.id}`}

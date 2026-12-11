@@ -347,9 +347,9 @@ export default function Registry({ registries, servers }: { registries: Registry
                     <ViewGrid>
                         {filtered.map((r) => {
                             const status = cardTestStatus[r.id] ?? savedStatusToTestStatus(r.last_test_status);
-                            const registryServer = (r.server_id ? serverMap.get(r.server_id) : host) ?? null;
                             const serverLabel =
-                                registryServer?.name ?? (r.server_id ? `Server #${r.server_id}` : 'localhost');
+                                (r.server_id ? serverMap.get(r.server_id)?.name : host?.name) ??
+                                (r.server_id ? `Server #${r.server_id}` : 'localhost');
                             return (
                                 <ViewCard key={r.id}>
                                     <CardHeader
@@ -372,8 +372,8 @@ export default function Registry({ registries, servers }: { registries: Registry
                                     <CardBody className="font-mono">{r.registry_url}</CardBody>
                                     <CardFooter at={r.updated_at ?? r.created_at}>
                                         <TestStatusLabel status={status} />
-                                        <span className="flex min-w-0 items-center gap-1.5 truncate">
-                                            ·<ServerRef server={registryServer}>{serverLabel}</ServerRef>
+                                        <span className="min-w-0 truncate" title={serverLabel}>
+                                            · {serverLabel}
                                         </span>
                                     </CardFooter>
                                 </ViewCard>

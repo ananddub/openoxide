@@ -533,10 +533,6 @@ export default function Vault({ providers }: { providers: VaultProvider[] }) {
                                     </CardBody>
                                     <CardFooter at={p.updated_at ?? p.created_at}>
                                         <TestStatusLabel status={status} />
-                                        <span className="truncate">
-                                            · {getProviderLabel(p.provider_type)}
-                                            {p.namespace ? ` · ns: ${p.namespace}` : ''}
-                                        </span>
                                     </CardFooter>
                                 </ViewCard>
                             );

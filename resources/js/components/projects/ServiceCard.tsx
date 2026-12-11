@@ -30,7 +30,6 @@ import {
     type ServiceStats,
     type ServiceStatsFields,
 } from '../shared/serviceStats';
-import { ServerRef } from '../shared/ResourceIcons';
 import { UsageRing } from '../shared/UsageRing';
 import { Button } from '../ui/button';
 
@@ -105,7 +104,7 @@ function ServiceUsage({ stats, memoryLimit }: { stats: ServiceStats | null; memo
     const memPercent = stats && cap ? (stats.mem_used / cap) * 100 : 0;
     return (
         <div className="flex shrink-0 items-end gap-3">
-            <span className="flex flex-col items-center gap-px">
+            <span className="flex flex-col items-center gap-1">
                 <UsageRing
                     percent={stats?.cpu_percent ?? 0}
                     ready={!!stats}
@@ -115,7 +114,7 @@ function ServiceUsage({ stats, memoryLimit }: { stats: ServiceStats | null; memo
                     CPU
                 </span>
             </span>
-            <span className="flex flex-col items-center gap-px">
+            <span className="flex flex-col items-center gap-1">
                 <UsageRing
                     percent={memPercent}
                     ready={!!stats}
@@ -495,27 +494,27 @@ export function ServiceCard({
                 <div className="pointer-events-none relative z-10 flex flex-1 flex-col">
                     <CardHeader
                         icon={
-                            <div className="flex size-9 shrink-0 items-center justify-center text-foreground">
-                                <ServiceIcon service={service} className="size-7" />
+                            <div className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-border/60 bg-muted/40 text-foreground">
+                                <ServiceIcon service={service} className="size-6" />
                             </div>
                         }
                         title={<span title={service.name}>{service.name}</span>}
                         subtitle={subtitle}
                     >
-                        <div className="flex shrink-0 items-center gap-2">
+                        <div className="flex shrink-0 items-center self-start">
                             <button
                                 type="button"
                                 onClick={openMenuFromButton}
                                 aria-label={`${service.name} actions`}
-                                className="pointer-events-auto flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40"
+                                className="pointer-events-auto -mr-1 flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40"
                             >
                                 <MoreVertical className="size-4" />
                             </button>
                         </div>
                     </CardHeader>
 
-                    <CardBody className="flex items-end justify-between gap-3 overflow-visible">
-                        <div className="min-w-0 flex-1 pb-0.5">
+                    <CardBody className="flex items-center justify-between gap-3 overflow-visible">
+                        <div className="min-w-0 flex-1">
                             {stack.length > 0 ? (
                                 <ContainerStack service={service} items={stack} reported={containers !== null} />
                             ) : (
@@ -536,9 +535,9 @@ export function ServiceCard({
                             <span className="font-medium text-foreground capitalize">{flags.statusKey || 'idle'}</span>{' '}
                             ·{' '}
                             <span className={cn(isUnassigned && 'text-amber-700 dark:text-amber-400')}>
-                                <ServerRef server={srvServer} fallback={serverName}>
+                                <span title={typeof serverName === 'string' ? serverName : undefined}>
                                     {serverName}
-                                </ServerRef>
+                                </span>
                             </span>
                         </span>
                     </CardFooter>

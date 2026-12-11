@@ -217,8 +217,8 @@ export function ScriptSchedules({
                                     <span aria-hidden className="text-muted-foreground/40">
                                         ·
                                     </span>
-                                    <span className="flex min-w-0 items-center">
-                                        <ServerRef server={scheduleServer(item)}>{target}</ServerRef>
+                                    <span className="min-w-0 truncate" title={target}>
+                                        {target}
                                     </span>
                                 </CardFooter>
                             </ViewCard>
