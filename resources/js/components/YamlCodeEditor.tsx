@@ -36,7 +36,12 @@ export function YamlCodeEditor({
 }: YamlCodeEditorProps) {
     const hasStatusBar = status !== undefined;
     const linting = lint && language === 'yaml' && (!readOnly || hasStatusBar);
-    const [cursor, setCursor] = useState({ line: 1, column: 1, selected: 0, errors: 0 });
+    const [cursor, setCursor] = useState({
+        line: 1,
+        column: 1,
+        selected: 0,
+        errors: 0,
+    });
     const trackCursor = useCallback(({ state }: ViewUpdate) => {
         const { head, from, to } = state.selection.main;
         const line = state.doc.lineAt(head);
@@ -83,10 +88,7 @@ export function YamlCodeEditor({
 
     return (
         <div
-            className={cn(
-                'flex h-full min-h-[450px] w-full flex-col overflow-hidden bg-white text-left dark:bg-[#1e1e1e]',
-                className,
-            )}
+            className={cn('flex h-full min-h-[450px] w-full flex-col overflow-hidden text-left', 'bg-card', className)}
         >
             <div className="relative min-h-0 flex-1">
                 <CodeMirror
@@ -102,7 +104,12 @@ export function YamlCodeEditor({
                 />
             </div>
             {hasStatusBar && (
-                <div className="flex min-h-[22px] shrink-0 flex-wrap items-center justify-between gap-x-4 bg-[#007acc] px-2.5 font-sans text-[11px] leading-[22px] text-white">
+                <div
+                    className={cn(
+                        'flex shrink-0 flex-wrap items-center justify-between gap-x-4 font-sans text-[11px]',
+                        'min-h-[24px] border-t border-border/60 bg-muted/30 px-3 leading-[24px] text-muted-foreground',
+                    )}
+                >
                     <div className="flex items-center gap-3">
                         {status}
                         {linting ? (

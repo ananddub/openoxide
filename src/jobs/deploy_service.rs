@@ -210,7 +210,7 @@ async fn registry_login(service: &Service, owner: u64) -> Result<Option<Registry
     )))
 }
 
-#[job(timeout = 30.minutes())]
+#[job(queue = "deploys", timeout = 30.minutes())]
 impl DeployService {
     pub async fn handle(self) -> laravel::Result<()> {
         let deployment_id = self.deployment_id;

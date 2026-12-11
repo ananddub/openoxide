@@ -15,11 +15,13 @@ import {
     GitCompare,
     Lock,
     LockOpen,
+    MoreVertical,
     Maximize2,
     Minimize2,
     RefreshCw,
     RotateCw,
     Rocket,
+    Save,
     ScrollText,
     Server as ServerIcon,
     TriangleAlert,
@@ -32,6 +34,7 @@ import { YamlCodeEditor } from '../components/YamlCodeEditor';
 import { LogViewer } from '../components/services/LogViewer';
 import { Button } from '../components/ui/button';
 import { Checkbox } from '../components/ui/checkbox';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../components/ui/dropdown';
 import { SearchSelect } from '../components/ui/search-select';
 import { codeExtensions } from '../lib/codemirror';
 import { ServerOptionIcon } from '../components/OsLogo';
@@ -225,9 +228,9 @@ function resolveEntry(
 }
 
 const TREE_ROW =
-    'flex h-[22px] w-full shrink-0 cursor-pointer items-center gap-1.5 pr-2 text-left text-[13px] outline-none focus-visible:ring-1 focus-visible:ring-[#007acc] focus-visible:ring-inset';
-const TREE_HOVER = 'hover:bg-[#e8e8e8] dark:hover:bg-[#2a2d2e]';
-const TREE_SELECTED = 'bg-[#e4e6f1] dark:bg-[#37373d] dark:text-white';
+    'flex h-7 w-full shrink-0 cursor-pointer items-center gap-1.5 pr-2 text-left text-[13px] outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset';
+const TREE_HOVER = 'text-muted-foreground hover:bg-muted hover:text-foreground';
+const TREE_SELECTED = 'bg-muted font-medium text-foreground';
 
 function treeIndent(level: number) {
     return { paddingLeft: `${level * 10 + 10}px` };
@@ -264,7 +267,7 @@ function NewEntryInput({
 
     return (
         <div className="w-full shrink-0">
-            <div style={treeIndent(level)} className="flex h-[22px] items-center gap-1.5 pr-2">
+            <div style={treeIndent(level)} className="flex h-7 items-center gap-1.5 pr-2">
                 <span className="w-3.5 shrink-0" />
                 <Icon className={`size-3.5 shrink-0 opacity-70 ${isCreating ? 'animate-spin' : ''}`} />
                 <input
@@ -288,15 +291,15 @@ function NewEntryInput({
                         }
                     }}
                     onBlur={() => !isCreating && onCancel()}
-                    className={`h-[20px] min-w-0 flex-1 border bg-white px-1 text-[13px] outline-none placeholder:text-muted-foreground dark:bg-[#3c3c3c] ${
-                        error ? 'border-rose-500' : 'border-[#007acc]'
+                    className={`h-6 min-w-0 flex-1 rounded-md border bg-background px-1.5 text-[13px] outline-none placeholder:text-muted-foreground ${
+                        error ? 'border-rose-500' : 'border-ring'
                     }`}
                 />
             </div>
             {error && (
                 <p
                     role="alert"
-                    className="mr-2 ml-8 border border-rose-500 bg-rose-50 px-1.5 py-1 text-[11px] leading-4 break-words text-rose-700 dark:bg-[#5a1d1d] dark:text-rose-100"
+                    className="mr-2 ml-8 rounded-md border border-rose-500/40 bg-rose-500/10 px-1.5 py-1 text-[11px] leading-4 break-words text-rose-700 dark:text-rose-300"
                 >
                     {error}
                 </p>
@@ -369,7 +372,7 @@ function TreeNode({
                 className={`${TREE_ROW} ${isSelected ? TREE_SELECTED : TREE_HOVER}`}
             >
                 <span className="w-3.5 shrink-0" />
-                <FileCode className="size-3.5 shrink-0 text-[#a074c4]" />
+                <FileCode className={`size-3.5 shrink-0 text-muted-foreground`} />
                 <span className="truncate">{item.name}</span>
                 {item.is_readonly && <Lock aria-label="Read-only" className="ml-auto size-3 shrink-0 opacity-60" />}
             </button>
@@ -391,7 +394,7 @@ function TreeNode({
                     className={`${TREE_ROW} min-w-0 flex-1`}
                 >
                     <Chevron className="size-3.5 shrink-0" />
-                    <FolderIcon className="size-3.5 shrink-0 text-[#c09553]" />
+                    <FolderIcon className="size-3.5 shrink-0 text-muted-foreground" />
                     <span className="truncate">{item.name}</span>
                 </button>
                 <div className="hidden group-focus-within:block group-hover:block pointer-coarse:block">
@@ -434,7 +437,12 @@ function Modal({
                     </div>
                     {children}
                     <div className="flex justify-end border-t border-border bg-muted/20 px-6 py-3">
-                        <Button variant="outline" size="sm" onClick={onClose} className="h-9 text-xs font-semibold">
+                        <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={onClose}
+                            className="h-8 rounded-lg text-[13px] font-medium"
+                        >
                             Close
                         </Button>
                     </div>
@@ -553,26 +561,12 @@ function TraefikLogsModal({
     );
 }
 
-function CopyPath({ label, path }: { label: string; path: string }) {
-    const copy = () => {
-        // The clipboard API is missing on plain-HTTP origins.
-        Promise.resolve()
-            .then(() => navigator.clipboard.writeText(path))
-            .then(() => toast.success(`${label} path copied`))
-            .catch(() => toast.error('Could not copy the path.'));
-    };
-
-    return (
-        <button
-            type="button"
-            onClick={copy}
-            title={`Copy ${label.toLowerCase()} path: ${path}`}
-            className="flex cursor-pointer items-center gap-1 text-[11px] hover:text-foreground"
-        >
-            {label}
-            <Copy className="size-3 shrink-0" />
-        </button>
-    );
+function copyPath(label: string, path: string) {
+    // The clipboard API is missing on plain-HTTP origins.
+    Promise.resolve()
+        .then(() => navigator.clipboard.writeText(path))
+        .then(() => toast.success(`${label} path copied`))
+        .catch(() => toast.error('Could not copy the path.'));
 }
 
 function EditorTabs({
@@ -580,74 +574,66 @@ function EditorTabs({
     activePath,
     onSelect,
     onClose,
+    trailing,
 }: {
     tabs: OpenFile[];
     activePath: string | null;
     onSelect: (path: string) => void;
     onClose: (tab: OpenFile) => void;
+    trailing?: ReactNode;
 }) {
     return (
-        <div role="tablist" className="flex h-[35px] shrink-0 overflow-x-auto bg-[#f3f3f3] dark:bg-[#252526]">
-            {tabs.map((tab) => {
-                const active = tab.path === activePath;
-                const modified = isModified(tab);
-                return (
-                    <div
-                        key={tab.path}
-                        onAuxClick={(event) => event.button === 1 && onClose(tab)}
-                        className={`group flex shrink-0 items-center border-t border-r border-r-[#e5e5e5] pr-1.5 text-[13px] dark:border-r-[#1e1e1e] ${
-                            active
-                                ? 'border-t-[#007acc] bg-white text-[#333333] dark:bg-[#1e1e1e] dark:text-white'
-                                : 'border-t-transparent bg-[#ececec] text-[#6f6f6f] dark:bg-[#2d2d2d] dark:text-[#969696]'
-                        }`}
-                    >
-                        <button
-                            type="button"
-                            role="tab"
-                            aria-selected={active}
-                            title={tab.path}
-                            onClick={() => onSelect(tab.path)}
-                            className="flex h-full cursor-pointer items-center gap-1.5 pr-1.5 pl-3"
+        <div className="flex h-9 shrink-0 items-stretch border-b border-border/60 bg-muted/30">
+            <div role="tablist" className="no-scrollbar flex min-w-0 flex-1 overflow-x-auto overflow-y-hidden">
+                {tabs.map((tab) => {
+                    const active = tab.path === activePath;
+                    const modified = isModified(tab);
+                    return (
+                        <div
+                            key={tab.path}
+                            onAuxClick={(event) => event.button === 1 && onClose(tab)}
+                            className={`group flex h-full shrink-0 items-center border-r border-b border-r-border/60 pr-1.5 text-[13px] ${
+                                active
+                                    ? 'border-b-card bg-card font-medium text-foreground'
+                                    : 'border-b-transparent text-muted-foreground hover:text-foreground'
+                            }`}
                         >
-                            <FileCode className="size-3.5 text-[#a074c4]" />
-                            {fileName(tab.path)}
-                            {tab.state === 'ready' && (tab.readOnly || tab.locked) && (
-                                <Lock aria-label="Locked" className="size-3 opacity-60" />
-                            )}
-                        </button>
-                        <button
-                            type="button"
-                            aria-label={`Close ${tab.path}${modified ? ' (unsaved)' : ''}`}
-                            onClick={() => onClose(tab)}
-                            className="flex size-5 cursor-pointer items-center justify-center rounded hover:bg-black/10 dark:hover:bg-white/10"
-                        >
-                            {modified && <span className="size-2 rounded-full bg-current group-hover:hidden" />}
-                            <X
-                                className={`size-3.5 ${
-                                    modified
-                                        ? 'hidden group-hover:block'
-                                        : active
-                                          ? ''
-                                          : 'opacity-0 group-focus-within:opacity-100 group-hover:opacity-100'
-                                }`}
-                            />
-                        </button>
-                    </div>
-                );
-            })}
-        </div>
-    );
-}
-
-function PathBreadcrumb({ path }: { path: string }) {
-    return (
-        <div className="flex min-w-0 flex-wrap items-center gap-x-1">
-            {['traefik', ...path.split('/')].map((part, index) => (
-                <span key={index} className="flex items-center gap-1 break-all">
-                    {index > 0 && <ChevronRight className="size-3" />}
-                    {part}
-                </span>
-            ))}
+                            <button
+                                type="button"
+                                role="tab"
+                                aria-selected={active}
+                                title={tab.path}
+                                onClick={() => onSelect(tab.path)}
+                                className="flex h-full cursor-pointer items-center gap-1.5 pr-1.5 pl-3"
+                            >
+                                <FileCode className="size-3.5 text-muted-foreground" />
+                                {fileName(tab.path)}
+                                {tab.state === 'ready' && (tab.readOnly || tab.locked) && (
+                                    <Lock aria-label="Locked" className="size-3 opacity-60" />
+                                )}
+                            </button>
+                            <button
+                                type="button"
+                                aria-label={`Close ${tab.path}${modified ? ' (unsaved)' : ''}`}
+                                onClick={() => onClose(tab)}
+                                className="flex size-5 cursor-pointer items-center justify-center rounded hover:bg-muted"
+                            >
+                                {modified && <span className="size-2 rounded-full bg-current group-hover:hidden" />}
+                                <X
+                                    className={`size-3.5 ${
+                                        modified
+                                            ? 'hidden group-hover:block'
+                                            : active
+                                              ? ''
+                                              : 'opacity-0 group-focus-within:opacity-100 group-hover:opacity-100'
+                                    }`}
+                                />
+                            </button>
+                        </div>
+                    );
+                })}
+            </div>
+            {trailing && <div className="flex shrink-0 items-center gap-1.5 px-2">{trailing}</div>}
         </div>
     );
 }
@@ -1057,8 +1043,8 @@ export default function Infra({
 
             {!isExpanded && (
                 <SectionHeader
-                    title="Traefik Configuration"
-                    description="Edit the live static and dynamic config files Traefik runs with."
+                    title="Traefik File System"
+                    description={`Manage all the files and directories in '${hostDir}'.`}
                 />
             )}
 
@@ -1078,142 +1064,10 @@ export default function Infra({
                 </div>
             ) : (
                 <>
-                    <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
-                        <div className="flex flex-wrap items-center gap-2.5">
-                            <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                onClick={checkHealth}
-                                disabled={isCheckingHealth}
-                                title="Check Traefik health status"
-                                className="h-9 gap-2 text-xs font-medium"
-                            >
-                                {isCheckingHealth ? (
-                                    <RefreshCw className="size-3.5 animate-spin text-muted-foreground" />
-                                ) : isHealthy ? (
-                                    <>
-                                        <span className="size-2 shrink-0 animate-pulse rounded-full bg-emerald-500" />
-                                        <span className="font-semibold text-emerald-700 dark:text-emerald-400">
-                                            Healthy
-                                        </span>
-                                    </>
-                                ) : (
-                                    <>
-                                        <span className="size-2 shrink-0 rounded-full bg-rose-500" />
-                                        <span className="font-semibold text-rose-700 dark:text-rose-400">Offline</span>
-                                    </>
-                                )}
-                            </Button>
-
-                            <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                onClick={() => setIsDiffOpen(true)}
-                                disabled={file?.state !== 'ready'}
-                                title="View configuration diff"
-                                className="h-9 gap-1.5 text-xs font-medium"
-                            >
-                                <GitCompare className="size-3.5 text-muted-foreground" />
-                                Diff
-                            </Button>
-
-                            <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                onClick={() => runProxyAction('restart')}
-                                disabled={pendingAction !== null || isSaving}
-                                className="h-9 gap-1.5 text-xs font-medium"
-                            >
-                                <RotateCw
-                                    className={`size-3.5 text-muted-foreground ${pendingAction === 'restart' ? 'animate-spin' : ''}`}
-                                />
-                                Restart
-                            </Button>
-                            <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                onClick={() => runProxyAction('apply')}
-                                disabled={pendingAction !== null || isSaving}
-                                title="Recreate the Traefik container"
-                                className="h-9 gap-1.5 text-xs font-medium"
-                            >
-                                <Rocket className="size-3.5 text-muted-foreground" />
-                                {pendingAction === 'apply' ? 'Applying...' : 'Apply'}
-                            </Button>
-                            <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                onClick={() => setIsLogsOpen(true)}
-                                className="h-9 gap-1.5 text-xs font-medium"
-                            >
-                                <ScrollText className="size-3.5 text-muted-foreground" />
-                                View Logs
-                            </Button>
-                        </div>
-
-                        <div className="flex items-center gap-2">
-                            <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                onClick={() => setIsExpanded((expanded) => !expanded)}
-                                aria-pressed={isExpanded}
-                                title={isExpanded ? 'Exit fullscreen (Esc)' : 'Expand to fullscreen'}
-                                className="h-9 gap-1.5 text-xs font-medium"
-                            >
-                                {isExpanded ? (
-                                    <Minimize2 className="size-3.5 text-muted-foreground" />
-                                ) : (
-                                    <Maximize2 className="size-3.5 text-muted-foreground" />
-                                )}
-                                {isExpanded ? 'Exit Fullscreen' : 'Expand'}
-                            </Button>
-                            <Button
-                                type="button"
-                                variant="default"
-                                size="sm"
-                                onClick={handleSave}
-                                disabled={isSaving || !isDirty || file?.readOnly}
-                                className="h-9 px-4 text-xs font-semibold"
-                            >
-                                {isSaving ? 'Saving...' : 'Save File'}
-                            </Button>
-                        </div>
-                    </div>
-
-                    <SearchSelect
-                        aria-label="Server"
-                        className="shrink-0 font-medium"
-                        searchPlaceholder="Search servers…"
-                        placeholder="Select server"
-                        value={String(selectedServer.id)}
-                        onValueChange={(val) => router.get('/infra', { server: val }, { preserveScroll: true })}
-                        searchable
-                        options={servers.map((srv) => ({
-                            value: String(srv.id),
-                            label: srv.name,
-                            detail: srv.host,
-                            icon: <ServerOptionIcon server={srv} />,
-                        }))}
-                    />
-
-                    <div className="flex shrink-0 items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
-                        <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
-                        <p>
-                            A wrong value here can take down Traefik and every site behind it. traefik.yml is static
-                            (restart needed); files in dynamic/ reload live.
-                        </p>
-                    </div>
-
                     {restartRequired && (
                         <div
                             role="status"
-                            className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-primary/30 bg-primary/10 px-3 py-2 text-xs"
+                            className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/30 bg-primary/10 px-3.5 py-2 text-xs"
                         >
                             <span>traefik.yml was saved. Restart Traefik to load it.</span>
                             <Button
@@ -1228,10 +1082,53 @@ export default function Infra({
                         </div>
                     )}
 
-                    <div className="flex min-h-[540px] flex-1 flex-col overflow-hidden rounded-lg border border-border bg-white lg:flex-row dark:bg-[#1e1e1e]">
-                        <div className="flex w-full shrink-0 flex-col border-b border-border bg-[#f3f3f3] text-[#3b3b3b] lg:w-60 lg:border-r lg:border-b-0 dark:bg-[#252526] dark:text-[#cccccc]">
-                            <div className="flex h-[35px] shrink-0 items-center justify-between pr-1.5 pl-4">
-                                <span className="text-[11px] tracking-wide uppercase">Explorer</span>
+                    <div className="flex min-h-[540px] flex-1 flex-col overflow-hidden rounded-xl border border-border/60 bg-card lg:flex-row">
+                        <div className="flex w-full shrink-0 flex-col border-b border-border/60 bg-muted/30 lg:w-64 lg:border-r lg:border-b-0">
+                            <div className="flex h-9 shrink-0 items-stretch border-b border-border/60 bg-muted/30">
+                                <SearchSelect
+                                    variant="toolbar"
+                                    className="h-full min-w-0 flex-1 justify-between rounded-none border-0 bg-transparent pr-2 pl-3 text-xs hover:bg-muted/60 [&>span:nth-child(2)]:max-w-none [&>span:nth-child(2)]:min-w-0 [&>span:nth-child(2)]:flex-1 [&>span:nth-child(2)]:text-left"
+                                    aria-label="Server"
+                                    searchable
+                                    searchPlaceholder="Search servers…"
+                                    placeholder="Select server"
+                                    value={String(selectedServer.id)}
+                                    onValueChange={(val) =>
+                                        router.get('/infra', { server: val }, { preserveScroll: true })
+                                    }
+                                    options={servers.map((srv) => ({
+                                        value: String(srv.id),
+                                        label: srv.name,
+                                        detail: srv.host,
+                                        icon: <ServerOptionIcon server={srv} />,
+                                    }))}
+                                />
+                                <button
+                                    type="button"
+                                    onClick={checkHealth}
+                                    disabled={isCheckingHealth}
+                                    title={`Traefik ${isCheckingHealth ? 'checking' : isHealthy ? 'healthy' : 'offline'} — click to re-check`}
+                                    aria-label="Check Traefik health status"
+                                    className="flex w-9 shrink-0 cursor-pointer items-center justify-center border-l border-border/60 transition-colors hover:bg-muted/60"
+                                >
+                                    {isCheckingHealth ? (
+                                        <RefreshCw className="size-3 animate-spin text-muted-foreground" />
+                                    ) : (
+                                        <span
+                                            className={`size-2 rounded-full ${isHealthy ? 'animate-pulse bg-emerald-500' : 'bg-rose-500'}`}
+                                        />
+                                    )}
+                                </button>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-1 px-2 py-2">
+                                <input
+                                    type="text"
+                                    value={searchFilter}
+                                    onChange={(e) => setSearchFilter(e.target.value)}
+                                    placeholder="Filter files..."
+                                    aria-label="Filter files"
+                                    className="h-7 min-w-0 flex-1 rounded-md border border-border/60 bg-background px-2 text-xs placeholder:text-muted-foreground focus:border-ring focus:outline-none"
+                                />
                                 <div className="flex items-center gap-0.5">
                                     <Button
                                         type="button"
@@ -1271,16 +1168,10 @@ export default function Infra({
                                 </div>
                             </div>
 
-                            <input
-                                type="text"
-                                value={searchFilter}
-                                onChange={(e) => setSearchFilter(e.target.value)}
-                                placeholder="Filter files..."
-                                className="mx-2 mb-1.5 h-[26px] shrink-0 border border-[#cecece] bg-white px-2 text-xs placeholder:text-muted-foreground focus:border-[#007acc] focus:outline-none dark:border-[#3c3c3c] dark:bg-[#3c3c3c]"
-                            />
-
-                            <div className="group flex h-[22px] shrink-0 items-center justify-between pl-3">
-                                <span className="text-[11px] font-bold tracking-wide uppercase">Traefik</span>
+                            <div className="group flex h-6 shrink-0 items-center justify-between pl-3.5">
+                                <span className="text-[11px] font-medium tracking-wider text-muted-foreground/70 uppercase">
+                                    Traefik
+                                </span>
                                 <div className="hidden group-focus-within:block group-hover:block pointer-coarse:block">
                                     <NewEntryButtons folder="" onNew={startNew} />
                                 </div>
@@ -1306,73 +1197,160 @@ export default function Infra({
                         </div>
 
                         <div className="flex min-h-[450px] min-w-0 flex-1 flex-col overflow-hidden">
-                            {tabs.length > 0 && (
-                                <EditorTabs
-                                    tabs={tabs}
-                                    activePath={activePath}
-                                    onSelect={showFile}
-                                    onClose={closeTab}
-                                />
-                            )}
-                            {!file ? (
+                            <EditorTabs
+                                tabs={tabs}
+                                activePath={activePath}
+                                onSelect={showFile}
+                                onClose={closeTab}
+                                trailing={
+                                    <>
+                                        {file?.state === 'ready' && !file.readOnly && (
+                                            <Button
+                                                type="button"
+                                                variant="ghost"
+                                                size="icon"
+                                                onClick={() => patchTab(file.id, { locked: !file.locked })}
+                                                aria-label={file.locked ? 'Unlock file' : 'Lock file'}
+                                                title={file.locked ? 'Unlock file' : 'Lock file'}
+                                                className="size-7 rounded-md text-muted-foreground hover:text-foreground"
+                                            >
+                                                {file.locked ? (
+                                                    <Lock className="size-3.5 text-amber-700 dark:text-amber-400" />
+                                                ) : (
+                                                    <LockOpen className="size-3.5 text-emerald-700 dark:text-emerald-400" />
+                                                )}
+                                            </Button>
+                                        )}
+                                        <Button
+                                            type="button"
+                                            variant="ghost"
+                                            size="icon"
+                                            onClick={() => setIsExpanded((expanded) => !expanded)}
+                                            aria-pressed={isExpanded}
+                                            aria-label={isExpanded ? 'Exit fullscreen' : 'Expand'}
+                                            title={isExpanded ? 'Exit fullscreen (Esc)' : 'Expand to fullscreen'}
+                                            className="size-7 rounded-md text-muted-foreground hover:text-foreground"
+                                        >
+                                            {isExpanded ? (
+                                                <Minimize2 className="size-3.5" />
+                                            ) : (
+                                                <Maximize2 className="size-3.5" />
+                                            )}
+                                        </Button>
+                                        <DropdownMenu>
+                                            <DropdownMenuTrigger
+                                                render={
+                                                    <Button
+                                                        type="button"
+                                                        variant="ghost"
+                                                        size="icon"
+                                                        aria-label="More actions"
+                                                        title="More actions"
+                                                        className="size-7 rounded-md text-muted-foreground hover:text-foreground"
+                                                    >
+                                                        <MoreVertical className="size-3.5" />
+                                                    </Button>
+                                                }
+                                            />
+                                            <DropdownMenuContent align="end" className="min-w-56">
+                                                {file?.state === 'ready' && !file.readOnly && (
+                                                    <DropdownMenuItem
+                                                        onClick={() =>
+                                                            patchTab(file.id, {
+                                                                skipValidation: !file.skipValidation,
+                                                            })
+                                                        }
+                                                    >
+                                                        <Checkbox
+                                                            checked={file.skipValidation}
+                                                            onCheckedChange={() => undefined}
+                                                        />{' '}
+                                                        Skip YAML validation
+                                                    </DropdownMenuItem>
+                                                )}
+                                                <DropdownMenuItem
+                                                    disabled={file?.state !== 'ready'}
+                                                    onClick={() => setIsDiffOpen(true)}
+                                                >
+                                                    <GitCompare /> View diff
+                                                </DropdownMenuItem>
+                                                <DropdownMenuItem
+                                                    disabled={pendingAction !== null || isSaving}
+                                                    onClick={() => runProxyAction('restart')}
+                                                >
+                                                    <RotateCw /> Restart Traefik
+                                                </DropdownMenuItem>
+                                                <DropdownMenuItem onClick={() => setIsLogsOpen(true)}>
+                                                    <ScrollText /> View logs
+                                                </DropdownMenuItem>
+                                                {file?.state === 'ready' && (
+                                                    <>
+                                                        <p className="max-w-64 px-2 py-1.5 text-[11px] text-muted-foreground">
+                                                            {configHint(file.path)}
+                                                        </p>
+                                                        <DropdownMenuItem
+                                                            onClick={() => copyPath('Host', `${hostDir}/${file.path}`)}
+                                                        >
+                                                            <Copy /> Copy host path
+                                                        </DropdownMenuItem>
+                                                        <DropdownMenuItem
+                                                            onClick={() =>
+                                                                copyPath('Container', `${containerDir}/${file.path}`)
+                                                            }
+                                                        >
+                                                            <Copy /> Copy container path
+                                                        </DropdownMenuItem>
+                                                    </>
+                                                )}
+                                            </DropdownMenuContent>
+                                        </DropdownMenu>
+                                        <Button
+                                            type="button"
+                                            variant="ghost"
+                                            size="icon"
+                                            onClick={() => runProxyAction('apply')}
+                                            disabled={pendingAction !== null || isSaving}
+                                            aria-label="Apply and recreate Traefik container"
+                                            title="Apply & recreate Traefik container"
+                                            className="size-7 rounded-md text-muted-foreground hover:text-foreground"
+                                        >
+                                            {pendingAction === 'apply' ? (
+                                                <RefreshCw className="size-3.5 animate-spin" />
+                                            ) : (
+                                                <Rocket className="size-3.5" />
+                                            )}
+                                        </Button>
+                                        <Button
+                                            type="button"
+                                            variant={isDirty ? 'default' : 'ghost'}
+                                            size="icon"
+                                            onClick={handleSave}
+                                            disabled={isSaving || !isDirty || file?.readOnly}
+                                            aria-label="Save file"
+                                            title="Save file (⌘S)"
+                                            className={
+                                                isDirty
+                                                    ? 'size-7 rounded-md'
+                                                    : 'size-7 rounded-md text-muted-foreground hover:text-foreground'
+                                            }
+                                        >
+                                            {isSaving ? (
+                                                <RefreshCw className="size-3.5 animate-spin" />
+                                            ) : (
+                                                <Save className="size-3.5" />
+                                            )}
+                                        </Button>
+                                    </>
+                                }
+                            />
+                            {!file && (
                                 <div className="flex flex-1 flex-col items-center justify-center gap-3 p-12 text-center">
                                     <FileCode className="size-12 text-muted-foreground/30" />
                                     <p className="text-xs text-muted-foreground">
                                         Open a file from the Explorer to inspect or edit it.
                                     </p>
                                 </div>
-                            ) : (
-                                <>
-                                    <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3.5 py-1 text-xs text-muted-foreground">
-                                        <PathBreadcrumb path={file.path} />
-                                        <div className="flex flex-wrap items-center gap-3">
-                                            <CopyPath label="Host path" path={`${hostDir}/${file.path}`} />
-                                            <CopyPath label="Container path" path={`${containerDir}/${file.path}`} />
-                                            {file.state === 'ready' && !file.readOnly && (
-                                                <>
-                                                    <label
-                                                        className="flex cursor-pointer items-center gap-1.5 text-[11px]"
-                                                        title="Allow Go templating, which is not valid YAML"
-                                                    >
-                                                        <Checkbox
-                                                            checked={file.skipValidation}
-                                                            onCheckedChange={(checked) =>
-                                                                patchTab(file.id, {
-                                                                    skipValidation: checked === true,
-                                                                })
-                                                            }
-                                                        />
-                                                        Skip YAML validation
-                                                    </label>
-                                                    <Button
-                                                        type="button"
-                                                        variant="outline"
-                                                        size="sm"
-                                                        onClick={() => patchTab(file.id, { locked: !file.locked })}
-                                                        className="h-6 gap-1.5 px-2 text-[11px]"
-                                                    >
-                                                        {file.locked ? (
-                                                            <>
-                                                                <Lock className="size-3 text-amber-700 dark:text-amber-400" />{' '}
-                                                                Unlock
-                                                            </>
-                                                        ) : (
-                                                            <>
-                                                                <LockOpen className="size-3 text-emerald-700 dark:text-emerald-400" />{' '}
-                                                                Lock Editing
-                                                            </>
-                                                        )}
-                                                    </Button>
-                                                </>
-                                            )}
-                                        </div>
-                                    </div>
-                                    <p className="shrink-0 border-b border-border px-3.5 pb-1 text-[11px] text-muted-foreground">
-                                        {configHint(file.path)}
-                                    </p>
-                                </>
                             )}
-
                             {file?.state === 'loading' && (
                                 <div className="flex flex-1 items-center justify-center font-mono text-xs text-muted-foreground">
                                     Loading file content...

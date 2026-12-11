@@ -41,16 +41,14 @@ const STATUS_LABEL: Record<ServerCardData['status'], string> = {
     pending: 'Pending',
 };
 
-function Usage({ label, name, percent }: { label: string; name: string; percent: number | null }) {
+function Usage({ name, kind, percent }: { name: string; kind: 'cpu' | 'mem'; percent: number | null }) {
     return (
-        <span className="flex flex-col items-center gap-0.5">
-            <UsageRing
-                percent={percent ?? 0}
-                ready={percent !== null}
-                title={percent !== null ? `${name} ${percent.toFixed(1)}%` : `${name} — no stats`}
-            />
-            <span className="font-mono text-[8px] tracking-wider text-muted-foreground uppercase">{label}</span>
-        </span>
+        <UsageRing
+            kind={kind}
+            percent={percent ?? 0}
+            ready={percent !== null}
+            title={percent !== null ? `${name} ${percent.toFixed(1)}%` : `${name} — no stats`}
+        />
     );
 }
 
@@ -90,8 +88,8 @@ export function ServerCard({
                 }
             >
                 <div className="flex shrink-0 items-center gap-2">
-                    <Usage label="CPU" name="CPU" percent={server.cpu_percent} />
-                    <Usage label="RAM" name="Memory" percent={server.memory_percent} />
+                    <Usage name="CPU" kind="cpu" percent={server.cpu_percent} />
+                    <Usage name="Memory" kind="mem" percent={server.memory_percent} />
                     <button
                         type="button"
                         onClick={onContextMenu}

@@ -104,30 +104,22 @@ function ServiceUsage({ stats, memoryLimit }: { stats: ServiceStats | null; memo
     const memPercent = stats && cap ? (stats.mem_used / cap) * 100 : 0;
     return (
         <div className="flex shrink-0 items-end gap-3">
-            <span className="flex flex-col items-center gap-1">
-                <UsageRing
-                    percent={stats?.cpu_percent ?? 0}
-                    ready={!!stats}
-                    title={stats ? `Live CPU ${stats.cpu_percent.toFixed(1)}%` : 'CPU — no stats'}
-                />
-                <span className="font-mono text-[8px] leading-none tracking-wider text-muted-foreground uppercase">
-                    CPU
-                </span>
-            </span>
-            <span className="flex flex-col items-center gap-1">
-                <UsageRing
-                    percent={memPercent}
-                    ready={!!stats}
-                    title={
-                        stats
-                            ? `Memory ${formatBytes(stats.mem_used)}${cap ? ` of ${formatBytes(cap)}` : ' (no limit)'}`
-                            : 'Memory — no stats'
-                    }
-                />
-                <span className="font-mono text-[8px] leading-none tracking-wider text-muted-foreground uppercase">
-                    MEM
-                </span>
-            </span>
+            <UsageRing
+                kind="cpu"
+                percent={stats?.cpu_percent ?? 0}
+                ready={!!stats}
+                title={stats ? `Live CPU ${stats.cpu_percent.toFixed(1)}%` : 'CPU — no stats'}
+            />
+            <UsageRing
+                kind="mem"
+                percent={memPercent}
+                ready={!!stats}
+                title={
+                    stats
+                        ? `Memory ${formatBytes(stats.mem_used)}${cap ? ` of ${formatBytes(cap)}` : ' (no limit)'}`
+                        : 'Memory — no stats'
+                }
+            />
         </div>
     );
 }

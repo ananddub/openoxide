@@ -9,7 +9,7 @@ pub struct SyncAccessLogs {
     pub server_id: u64,
 }
 
-#[job(timeout = 5.minutes())]
+#[job(timeout = 90.seconds())]
 impl SyncAccessLogs {
     async fn handle(self) -> laravel::Result<()> {
         let Some(server) = Server::find(self.server_id).await? else {

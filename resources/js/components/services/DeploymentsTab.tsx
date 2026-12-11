@@ -71,10 +71,14 @@ export function DeploymentsTab({
     };
 
     const pill = (isDeploying || isProcessing) && (
-        <span className="flex items-center gap-1.5 rounded-md bg-foreground/[0.05] px-2 py-1 text-xs font-medium text-muted-foreground">
+        <CancelDeploymentButton
+            key={activeDeployment?.id}
+            id={isProcessing ? null : activeDeployment?.id}
+            className="rounded-md bg-foreground/[0.05] px-2 py-1 text-xs font-medium text-muted-foreground"
+        >
             <Activity className="size-3.5 animate-spin" />
             {isProcessing ? 'Triggering...' : 'Active Build'}
-        </span>
+        </CancelDeploymentButton>
     );
 
     const kindDesc =
@@ -87,9 +91,6 @@ export function DeploymentsTab({
                 description={`Build, deploy and lifecycle events for this ${kindDesc}.`}
                 action={
                     <>
-                        {activeDeployment && (
-                            <CancelDeploymentButton key={activeDeployment.id} id={activeDeployment.id} />
-                        )}
                         <Button
                             type="button"
                             variant="ghost"
@@ -112,16 +113,31 @@ export function DeploymentsTab({
                         >
                             <RefreshCw className={cn('size-4', busy === 'refresh' && 'animate-spin')} />
                         </Button>
-                        <Button
-                            type="button"
-                            onClick={onDeploy}
-                            disabled={isDeploying || isProcessing}
-                            aria-busy={isDeploying}
-                            className="h-9 gap-1.5"
-                        >
-                            {isDeploying ? <Loader2 className="size-3.5 animate-spin" /> : <Zap className="size-3.5" />}
-                            {isDeploying ? 'Deploying...' : deployments.length > 0 ? 'Redeploy' : 'Deploy'}
-                        </Button>
+                        {isDeploying && activeDeployment ? (
+                            <CancelDeploymentButton
+                                key={activeDeployment.id}
+                                id={activeDeployment.id}
+                                className="h-9 rounded-lg bg-primary px-3 text-sm font-medium text-primary-foreground hover:bg-destructive hover:text-white focus-visible:bg-destructive focus-visible:text-white"
+                            >
+                                <Loader2 className="size-3.5 animate-spin" />
+                                Deploying...
+                            </CancelDeploymentButton>
+                        ) : (
+                            <Button
+                                type="button"
+                                onClick={onDeploy}
+                                disabled={isDeploying || isProcessing}
+                                aria-busy={isDeploying}
+                                className="h-9 gap-1.5"
+                            >
+                                {isDeploying ? (
+                                    <Loader2 className="size-3.5 animate-spin" />
+                                ) : (
+                                    <Zap className="size-3.5" />
+                                )}
+                                {isDeploying ? 'Deploying...' : deployments.length > 0 ? 'Redeploy' : 'Deploy'}
+                            </Button>
+                        )}
                     </>
                 }
             >

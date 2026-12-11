@@ -116,10 +116,16 @@ function ValidationBadge({ validation }: { validation: DomainValidation }) {
 
 function DomainCardItem({
     domain,
+    validation,
+    validating,
+    onValidate,
     onEdit,
     onDelete,
 }: {
     domain: ServiceDomainItem;
+    validation?: DomainValidation;
+    validating: boolean;
+    onValidate: () => void;
     onEdit: () => void;
     onDelete: () => void;
 }) {
@@ -183,6 +189,14 @@ function DomainCardItem({
                             )}
                             {copied ? 'Copied!' : 'Copy URL'}
                         </DropdownMenuItem>
+                        <DropdownMenuItem className="cursor-pointer gap-2" disabled={validating} onClick={onValidate}>
+                            {validating ? (
+                                <Loader2 className="size-3.5 animate-spin" />
+                            ) : (
+                                <ShieldCheck className="size-3.5" />
+                            )}
+                            {validating ? 'Validating…' : 'Validate DNS'}
+                        </DropdownMenuItem>
                         <DropdownMenuItem className="cursor-pointer gap-2" onClick={onEdit}>
                             <Edit2 className="size-3.5" /> Edit route
                         </DropdownMenuItem>
@@ -197,7 +211,10 @@ function DomainCardItem({
                 </DropdownMenu>
             </CardHeader>
 
-            <CardBody>{domain.https ? certLabel(domain.certificate_type) : 'No TLS certificate'}</CardBody>
+            <CardBody className="flex flex-wrap items-center gap-1.5">
+                <span>{domain.https ? certLabel(domain.certificate_type) : 'No TLS certificate'}</span>
+                {validation && <ValidationBadge validation={validation} />}
+            </CardBody>
 
             <CardFooter at={domain.updated_at ?? domain.created_at}>
                 <span className="flex shrink-0 items-center gap-1.5">
@@ -265,6 +282,11 @@ export function DomainsTab({
                       ),
                   };
             setValidations((m) => ({ ...m, [d.id]: result }));
+            const detail = result.resolved_ips.length
+                ? ` Resolved: ${result.resolved_ips.join(', ')}${result.expected_ip ? ` · Expected: ${result.expected_ip}` : ''}`
+                : '';
+            if (result.valid) toast.success(`${d.host}: DNS is valid.${detail}`);
+            else toast.error(`${result.message}${detail}`);
         } catch {
             toast.error('Could not validate the domain');
         } finally {
@@ -386,11 +408,14 @@ export function DomainsTab({
                         }
                     />
                 ) : view === 'grid' ? (
-                    <div className="grid w-full grid-cols-[repeat(auto-fill,minmax(min(100%,15.5rem),1fr))] gap-3">
+                    <div className="grid w-full grid-cols-[repeat(auto-fill,minmax(min(100%,23rem),1fr))] gap-3">
                         {visible.map((d) => (
                             <DomainCardItem
                                 key={d.id}
                                 domain={d}
+                                validation={validations[d.id]}
+                                validating={!!validating[d.id]}
+                                onValidate={() => void validateDomain(d)}
                                 onEdit={() => openEdit(d)}
                                 onDelete={() => deleteDomain(d.id)}
                             />

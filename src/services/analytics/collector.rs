@@ -25,6 +25,8 @@ use crate::services::server_executor::{Route, ServerExecutor};
 pub const CHUNK_BYTES: u64 = 192 * 1024;
 const CHUNKS_PER_SYNC: usize = 40;
 const TIMEOUT: Duration = Duration::from_secs(60);
+/// A sync that outlives this is cut short; the stored position lets the next minute resume.
+pub const SYNC_BUDGET: Duration = Duration::from_secs(45);
 /// How far back a visitor still counts as live.
 const LIVE_SECONDS: i64 = 300;
 /// Written by server setup, as opposed to the panel's own proxy.
@@ -485,7 +487,9 @@ pub async fn sync(server: &Server) -> Result<Option<u64>, String> {
                     )
                 })
             };
-            Ok(collect.await)
+            Ok(tokio::time::timeout(SYNC_BUDGET, collect)
+                .await
+                .unwrap_or_else(|_| Err(format!("access log sync exceeded {}s", SYNC_BUDGET.as_secs()))))
         })
         .await
         .map_err(|error| error.to_string())?

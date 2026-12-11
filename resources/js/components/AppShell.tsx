@@ -287,19 +287,26 @@ function SidebarPanel({
                     </div>
 
                     {sidebarContext ? (
-                        <div className="animate-in px-2 pt-2 duration-200 fade-in-0">
+                        <div className={`animate-in pt-3 duration-200 fade-in-0 ${collapsed ? 'px-2' : 'px-3'}`}>
                             <Link
                                 prefetch
                                 href={sidebarContext.backHref}
                                 onClick={onNavigate}
                                 aria-label={`Back — ${sidebarContext.label}`}
                                 title={collapsed ? `Back — ${sidebarContext.label}` : undefined}
-                                className={`mb-2 flex h-9 w-full items-center rounded-md text-sm font-semibold text-foreground outline-none transition-colors hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring/40 ${collapsed ? 'justify-center px-0' : 'gap-2 px-2'}`}
+                                className={`mb-2 flex h-8 w-full items-center rounded-md text-[13px] font-semibold text-foreground outline-none transition-colors hover:bg-sidebar-accent/50 focus-visible:ring-2 focus-visible:ring-ring/40 ${collapsed ? 'justify-center px-0' : 'gap-2.5 px-2'}`}
                             >
-                                <ChevronLeft className="size-4 shrink-0 text-muted-foreground" strokeWidth={2} />
-                                {!collapsed && <span className="min-w-0 flex-1 truncate">{sidebarContext.label}</span>}
+                                <ChevronLeft className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.7} />
+                                {!collapsed && (
+                                    <>
+                                        <span className="min-w-0 flex-1 truncate text-center">
+                                            {sidebarContext.label}
+                                        </span>
+                                        <span aria-hidden className="size-4 shrink-0" />
+                                    </>
+                                )}
                             </Link>
-                            <div className="space-y-0.5">
+                            <div className="space-y-px">
                                 {sidebarContext.items.map((item) => {
                                     const Icon = item.icon;
                                     const active = item.id === sidebarContext.active;

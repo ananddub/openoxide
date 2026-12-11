@@ -1,3 +1,4 @@
+import { CancelDeploymentButton } from '../components/services/CancelDeploymentButton';
 import { Head, Link, router } from '@inertiajs/react';
 import { useMemo, useState } from 'react';
 import { AppWindow, CircleHelp, Database, Layers, type LucideIcon } from 'lucide-react';
@@ -33,16 +34,23 @@ function historyUrl(filters: Filters, pageToken?: string): string {
     return query.size ? `/deployments?${query}` : '/deployments';
 }
 
-function Status({ status }: { status: string }) {
+function Status({ id, status }: { id: number; status: string }) {
     const tone = TONE_STYLE[deploymentTone(status)];
-    return (
-        <span className="flex items-center gap-2">
+    const content = (
+        <>
             <span
                 aria-hidden
                 className={`size-2 shrink-0 rounded-full ${tone.dot} ${tone.pulse ? 'animate-pulse' : ''}`}
             />
             <span className="truncate">{tone.label}</span>
-        </span>
+        </>
+    );
+    return tone.pulse ? (
+        <CancelDeploymentButton id={id} className="-ml-2 gap-2 px-2 py-0.5">
+            {content}
+        </CancelDeploymentButton>
+    ) : (
+        <span className="flex items-center gap-2">{content}</span>
     );
 }
 
@@ -202,7 +210,7 @@ export default function Deployments({
                                     <ServiceType kind={d.service?.kind} />
                                 </Td>
                                 <Td>
-                                    <Status status={d.status} />
+                                    <Status id={d.id} status={d.status} />
                                 </Td>
                                 <Td align="right" muted>
                                     <span title={fullDate(d.updated_at)}>{formatWhen(d.updated_at)}</span>

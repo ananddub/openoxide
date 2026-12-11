@@ -6,7 +6,6 @@ import {
     Clock3,
     FileKey,
     HardDrive,
-    KeyRound,
     Loader2,
     MoreVertical,
     Pencil,
@@ -108,6 +107,23 @@ function InstallState({ item }: { item: CertificateItem }) {
             {!item.install_status && <StatusBadge tone="neutral">Not installed</StatusBadge>}
             {expiry && <Chip>Expires {expiry}</Chip>}
         </>
+    );
+}
+
+function InstallDot({ item }: { item: CertificateItem }) {
+    const [dot, label] =
+        item.install_status === 'installed'
+            ? ['bg-emerald-500', 'Installed']
+            : item.install_status === 'pending'
+              ? ['bg-amber-500', 'Installing…']
+              : item.install_status === 'failed'
+                ? ['bg-red-500', 'Install failed']
+                : ['bg-muted-foreground/40', 'Not installed'];
+    return (
+        <span className="flex shrink-0 items-center gap-1.5" title={item.install_error ?? undefined}>
+            <span aria-hidden className={`size-1.5 rounded-full ${dot}`} />
+            {label}
+        </span>
     );
 }
 
@@ -478,35 +494,33 @@ export default function Certificates({
                                         />
                                     </CardHeader>
 
-                                    <CardBody className="space-y-1.5 overflow-hidden">
-                                        <div className="flex items-center gap-1.5">
-                                            <CertificateServer item={item} servers={servers} />
-                                        </div>
-                                        <div className="flex items-center gap-1.5">
-                                            <KeyRound className="size-3 shrink-0" />
-                                            <span className="truncate">
-                                                {item.has_private_key
-                                                    ? 'Encrypted private key stored'
-                                                    : 'No private key'}
-                                            </span>
-                                        </div>
+                                    <CardBody className="overflow-hidden">
+                                        <span className="block truncate">
+                                            {[
+                                                item.source === 'self_signed'
+                                                    ? 'Self-signed'
+                                                    : count > 1
+                                                      ? `${count} cert chain`
+                                                      : 'PEM',
+                                                item.expires_at
+                                                    ? `Expires ${new Date(item.expires_at).toLocaleDateString()}`
+                                                    : null,
+                                                item.has_private_key ? null : 'No private key',
+                                            ]
+                                                .filter(Boolean)
+                                                .join(' · ')}
+                                        </span>
                                     </CardBody>
 
                                     <CardFooter at={item.updated_at ?? item.created_at}>
+                                        <InstallDot item={item} />
+                                        <span aria-hidden>·</span>
                                         <span className="truncate">
-                                            {item.source === 'self_signed'
-                                                ? 'Self-signed'
-                                                : count > 1
-                                                  ? `${count} cert chain`
-                                                  : 'PEM'}
+                                            {item.server_id
+                                                ? (servers.find((s) => s.id === item.server_id)?.name ??
+                                                  'Unknown server')
+                                                : 'Stored only'}
                                         </span>
-                                        <InstallState item={item} />
-                                        {item.auto_renew && (
-                                            <RefreshCw
-                                                className="size-3 shrink-0 text-emerald-600"
-                                                aria-label="Auto-renew"
-                                            />
-                                        )}
                                     </CardFooter>
                                 </ViewCard>
                             );

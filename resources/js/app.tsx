@@ -2,8 +2,11 @@ import '../css/app.css';
 import { createInertiaApp, router } from '@inertiajs/react';
 import { configureEcho } from '@laravel/echo-react';
 import { AppShell } from './components/AppShell';
+import { installTitleTooltips } from './components/ui/tooltip';
 import { errorMessage } from './lib/errorMessage';
 import { toast } from './lib/toast';
+
+installTitleTooltips();
 
 const reverbKey = import.meta.env.VITE_REVERB_APP_KEY;
 

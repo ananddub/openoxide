@@ -35,12 +35,12 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
     );
 }
 
-function Gauge({ label, percent }: { label: string; percent: number | null }) {
+function Gauge({ label, kind, percent }: { label: string; kind: 'cpu' | 'mem'; percent: number | null }) {
     const value = percent === null ? 'No stats' : `${percent.toFixed(1)}%`;
 
     return (
         <div className="flex items-center gap-3 px-4 py-3">
-            <UsageRing percent={percent ?? 0} ready={percent !== null} title={`${label} ${value}`} />
+            <UsageRing kind={kind} percent={percent ?? 0} ready={percent !== null} title={`${label} ${value}`} />
             <div>
                 <p className="text-xs text-muted-foreground">{label}</p>
                 <p className="font-mono text-sm text-foreground tabular-nums">{value}</p>
@@ -79,8 +79,8 @@ export function ServerDetailSheet({
                     <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 py-5">
                         <Section title="Resources">
                             <div className="grid grid-cols-2 divide-x divide-border">
-                                <Gauge label="CPU" percent={server.cpu_percent} />
-                                <Gauge label="Memory" percent={server.memory_percent} />
+                                <Gauge label="CPU" kind="cpu" percent={server.cpu_percent} />
+                                <Gauge label="Memory" kind="mem" percent={server.memory_percent} />
                             </div>
                         </Section>
 

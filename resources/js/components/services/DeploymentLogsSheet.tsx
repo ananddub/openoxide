@@ -37,15 +37,27 @@ function DeploymentLogs({ deployment, service }: { deployment: DeploymentItem; s
             <SheetHeader className="gap-2.5 pr-14">
                 <div className="flex flex-wrap items-center gap-2.5">
                     <SheetTitle>Deployment #{deployment.id}</SheetTitle>
-                    <span
-                        className={cn(
+                    {(() => {
+                        const pillClass = cn(
                             'inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium',
                             tone.pill,
-                        )}
-                    >
-                        <span className={cn('size-1.5 rounded-full', tone.dot, tone.pulse && 'animate-pulse')} />
-                        {tone.label}
-                    </span>
+                        );
+                        const content = (
+                            <>
+                                <span
+                                    className={cn('size-1.5 rounded-full', tone.dot, tone.pulse && 'animate-pulse')}
+                                />
+                                {tone.label}
+                            </>
+                        );
+                        return tone.pulse ? (
+                            <CancelDeploymentButton key={deployment.id} id={deployment.id} className={pillClass}>
+                                {content}
+                            </CancelDeploymentButton>
+                        ) : (
+                            <span className={pillClass}>{content}</span>
+                        );
+                    })()}
                 </div>
                 <SheetDescription className="flex flex-wrap items-center gap-x-4 gap-y-1">
                     {service && (
@@ -85,7 +97,6 @@ function DeploymentLogs({ deployment, service }: { deployment: DeploymentItem; s
                         >
                             <ExternalLink className="size-3.5" />
                         </Link>
-                        {tone.pulse && <CancelDeploymentButton key={deployment.id} id={deployment.id} />}
                     </>
                 }
             />

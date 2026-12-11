@@ -35,7 +35,7 @@ export function SectionHeader({
 
 export function Toolbar({ children, action }: { children?: ReactNode; action?: ReactNode }) {
     return (
-        <div className="flex w-full shrink-0 flex-col items-stretch gap-2 sm:flex-row sm:items-start">
+        <div className="flex w-full shrink-0 flex-col items-stretch gap-2 sm:flex-row sm:items-center">
             <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">{children}</div>
             {action && <div className="flex shrink-0 flex-wrap items-center gap-2">{action}</div>}
         </div>

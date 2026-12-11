@@ -18,7 +18,17 @@ pub async fn serve_all(console: &mut Console) -> laravel::Result<u8> {
 
     let trimmer = tokio::spawn(trim_memory());
     spawn_command(&mut members, &invoke, &["serve"]);
-    spawn_command(&mut members, &invoke, &["queue:work"]);
+    // Deploys get their own workers so periodic jobs (log syncs, heartbeats) can never starve them.
+    spawn_command(
+        &mut members,
+        &invoke,
+        &["queue:work", "--queue=deploys", "--concurrency=4"],
+    );
+    spawn_command(
+        &mut members,
+        &invoke,
+        &["queue:work", "--queue=default", "--concurrency=4"],
+    );
     let scheduler = invoke.clone();
     let scheduler_stop = stop.clone();
     members.spawn(async move { ("schedule:run", run_scheduler(scheduler, scheduler_stop).await) });

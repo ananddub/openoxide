@@ -90,10 +90,10 @@ pub fn sanitize_traefik_path(relative_path: &str, for_write: bool) -> Result<(St
         return Err("Private key files are not accessible.".to_string());
     }
     let is_yaml = matches!(ext, "yml" | "yaml");
-    let is_readonly_ext = matches!(ext, "json" | "crt");
+    let is_readonly_ext = matches!(ext, "json" | "crt" | "log");
 
     if !is_yaml && !is_readonly_ext {
-        return Err("Only .yml, .yaml, .json, and .crt files are accessible.".to_string());
+        return Err("Only .yml, .yaml, .json, .crt, and .log files are accessible.".to_string());
     }
     if for_write && !is_yaml {
         return Err("Only .yml and .yaml files can be modified.".to_string());
@@ -174,6 +174,9 @@ pub async fn list_files(server: &Server) -> Result<Vec<TraefikFileTreeNode>, Str
         "-o",
         "-name",
         "*.crt",
+        "-o",
+        "-name",
+        "*.log",
         ")",
         ")",
         "-exec",
@@ -223,7 +226,12 @@ pub async fn read_file(server: &Server, relative_path: &str) -> Result<TraefikFi
     let (clean, is_readonly) = sanitize_traefik_path(relative_path, false)?;
     let executor = ServerExecutor::new(server)?;
     let full_path = format!("{TRAEFIK_HOST_DIR}/{clean}");
-    let content = host_tool(&executor, "cat", &[&full_path]).await?;
+    // Access logs grow without bound, so only their tail is shown.
+    let content = if clean.ends_with(".log") {
+        host_tool(&executor, "tail", &["-n", "2000", &full_path]).await?
+    } else {
+        host_tool(&executor, "cat", &[&full_path]).await?
+    };
     Ok(TraefikFileContent {
         path: clean,
         content,
@@ -532,6 +540,15 @@ pub async fn apply(
     let dynamic_dir = format!("{TRAEFIK_HOST_DIR}/dynamic");
     ensure_network(&executor.docker(Duration::from_secs(30))).await?;
     run(&executor, "mkdir", &["-p", &dynamic_dir], b"", 20).await?;
+    let middlewares_path = format!("{dynamic_dir}/middlewares.yml");
+    if !exists(&executor, &middlewares_path).await? {
+        replace_file(
+            &executor,
+            &middlewares_path,
+            &platform::utils::setup::traefik::default_middlewares(),
+        )
+        .await?;
+    }
     let builders = executor.builders(Duration::from_secs(20));
     OsCli::new(&builders)
         .dir(format!("{TRAEFIK_HOST_DIR}/logs"))

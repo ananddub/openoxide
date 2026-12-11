@@ -3,11 +3,13 @@ import { Ban, GitBranch, Hammer, KeyRound, Loader2, Pencil, Play, RefreshCw, Roc
 import { useState } from 'react';
 import { Button } from '../ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../ui/dropdown';
+import { CancelDeploymentButton } from './CancelDeploymentButton';
 import type { ServiceDetail } from './types';
 
 interface HeaderActionsProps {
     service: ServiceDetail;
     isDeploying: boolean;
+    activeDeploymentId?: number | null;
     onDeploy: () => void;
     onOpenTerminal: () => void;
     onOpenEnv: () => void;
@@ -19,6 +21,7 @@ interface HeaderActionsProps {
 export function HeaderActions({
     service,
     isDeploying,
+    activeDeploymentId,
     onDeploy,
     onOpenTerminal,
     onOpenEnv,
@@ -56,26 +59,37 @@ export function HeaderActions({
 
     return (
         <div className="flex shrink-0 items-center gap-1">
-            <Button
-                type="button"
-                variant="ghost"
-                size={isDeploying ? 'sm' : 'icon'}
-                title={isDeploying ? 'Deploying...' : 'Deploy'}
-                disabled={disabled}
-                onClick={onDeploy}
-                aria-label={isDeploying ? 'Deploying...' : 'Deploy'}
-                aria-busy={isDeploying}
-                className={isDeploying ? 'h-8 text-muted-foreground' : iconBtn}
-            >
-                {isDeploying ? (
-                    <>
-                        <Loader2 className="size-4 animate-spin" />
-                        Deploying...
-                    </>
-                ) : (
-                    <Rocket className="size-4" />
-                )}
-            </Button>
+            {isDeploying && activeDeploymentId ? (
+                <CancelDeploymentButton
+                    key={activeDeploymentId}
+                    id={activeDeploymentId}
+                    className="h-8 px-2.5 text-sm font-medium text-muted-foreground"
+                >
+                    <Loader2 className="size-4 animate-spin" />
+                    Deploying...
+                </CancelDeploymentButton>
+            ) : (
+                <Button
+                    type="button"
+                    variant="ghost"
+                    size={isDeploying ? 'sm' : 'icon'}
+                    title={isDeploying ? 'Deploying...' : 'Deploy'}
+                    disabled={disabled}
+                    onClick={onDeploy}
+                    aria-label={isDeploying ? 'Deploying...' : 'Deploy'}
+                    aria-busy={isDeploying}
+                    className={isDeploying ? 'h-8 text-muted-foreground' : iconBtn}
+                >
+                    {isDeploying ? (
+                        <>
+                            <Loader2 className="size-4 animate-spin" />
+                            Deploying...
+                        </>
+                    ) : (
+                        <Rocket className="size-4" />
+                    )}
+                </Button>
+            )}
 
             {service.kind !== 'database' && (
                 <Button
