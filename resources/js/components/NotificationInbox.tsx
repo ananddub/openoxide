@@ -86,7 +86,7 @@ export function NotificationInbox() {
                 {unread > 0 && (
                     <span
                         data-testid="unread-badge"
-                        className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[10px] font-semibold text-destructive-foreground tabular-nums"
+                        className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-600 px-1 text-[10px] font-semibold text-white tabular-nums"
                     >
                         {unread > 99 ? '99+' : unread}
                     </span>
