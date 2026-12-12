@@ -224,6 +224,9 @@ install_docker() {
     fi
     cd "$dir"
 
+    # The dashboard updater pins the image it installed; re-running the installer means "upgrade".
+    [ ! -f .env ] || [ -n "${OPENOXIDE_IMAGE:-}" ] || sed -i '/^OPENOXIDE_IMAGE=openoxide-managed:/d' .env
+
     local port="${PORT:-$(env_get .env PORT)}"
     port="${port:-8000}"
     if [ ! -f .env ]; then
