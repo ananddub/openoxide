@@ -1,24 +1,29 @@
 use super::super::DockerError;
 use super::API_VERSION;
+use super::socket::DockerSocket;
 use bytes::Bytes;
 use http_body_util::BodyExt;
+use hyper::upgrade::Upgraded;
 use hyper::{Request, StatusCode};
 use hyper_util::rt::TokioIo;
 use serde::de::DeserializeOwned;
 use std::sync::Arc;
-use tokio::net::UnixStream;
 use tokio::sync::{OnceCell, mpsc};
 
 #[derive(Clone, Debug)]
 pub struct DockerApi {
-    socket_path: String,
+    socket: DockerSocket,
     api_version: Arc<OnceCell<String>>,
 }
 
 impl DockerApi {
     pub fn new(socket_path: impl Into<String>) -> Self {
+        Self::over(DockerSocket::Unix(socket_path.into()))
+    }
+
+    pub fn over(socket: DockerSocket) -> Self {
         Self {
-            socket_path: socket_path.into(),
+            socket,
             api_version: Arc::new(OnceCell::new()),
         }
     }
@@ -91,9 +96,7 @@ impl DockerApi {
         content_type: &str,
         auth: Option<&str>,
     ) -> Result<Bytes, DockerError> {
-        let stream = UnixStream::connect(&self.socket_path)
-            .await
-            .map_err(|e| DockerError::Docker(format!("docker socket {}: {e}", self.socket_path)))?;
+        let stream = self.socket.connect().await?;
         let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
             .await
             .map_err(|e| DockerError::Docker(e.to_string()))?;
@@ -135,6 +138,43 @@ impl DockerApi {
         serde_json::from_slice(&self.request("GET", path, None).await?).map_err(Into::into)
     }
 
+    /// `POST`s `body` and takes over the connection, as `exec` start and container attach do.
+    pub async fn upgrade(&self, path: &str, body: Bytes) -> Result<TokioIo<Upgraded>, DockerError> {
+        let uri = format!("/{}{path}", self.api_version().await);
+        let stream = self.socket.connect().await?;
+        let (mut client, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
+            .await
+            .map_err(|e| DockerError::Docker(e.to_string()))?;
+        tokio::spawn(async move {
+            let _ = connection.with_upgrades().await;
+        });
+        let request = Request::builder()
+            .method("POST")
+            .uri(&uri)
+            .header("Host", "docker")
+            .header("Content-Type", "application/json")
+            .header("Connection", "Upgrade")
+            .header("Upgrade", "tcp")
+            .body(http_body_util::Full::new(body))
+            .map_err(|e| DockerError::Docker(e.to_string()))?;
+        let response = client
+            .send_request(request)
+            .await
+            .map_err(|e| DockerError::Docker(e.to_string()))?;
+        let status = response.status();
+        if status != StatusCode::SWITCHING_PROTOCOLS {
+            let payload = response.into_body().collect().await.map(|body| body.to_bytes());
+            return Err(DockerError::Docker(format!(
+                "Docker API POST {uri} returned {status}: {}",
+                String::from_utf8_lossy(&payload.unwrap_or_default()).trim()
+            )));
+        }
+        hyper::upgrade::on(response)
+            .await
+            .map(TokioIo::new)
+            .map_err(|e| DockerError::Docker(e.to_string()))
+    }
+
     pub async fn request_stream(
         &self,
         method: &str,
@@ -154,9 +194,7 @@ impl DockerApi {
         content_type: &str,
         sender: mpsc::Sender<crate::docker::DockerStreamEvent>,
     ) -> Result<u16, DockerError> {
-        let stream = UnixStream::connect(&self.socket_path)
-            .await
-            .map_err(|e| DockerError::Docker(format!("docker socket {}: {e}", self.socket_path)))?;
+        let stream = self.socket.connect().await?;
         let (mut client, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
             .await
             .map_err(|e| DockerError::Docker(e.to_string()))?;

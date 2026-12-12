@@ -14,7 +14,10 @@ pub use logs::LogsBuilder;
 pub use prune::ContainerPrune;
 pub use query::{ContainerQuery, RestartPolicy};
 pub use resource::ContainerResource;
-pub use socat::{ContainerSocketExecStream, ContainerSocketStreamBuilder, resize_container_exec};
+pub use socat::{
+    ContainerExec, ContainerExecState, ContainerSocketExecStream, ContainerSocketStreamBuilder, ExecEvent, ExecInput,
+    resize_container_exec,
+};
 pub use stats::StatsBuilder;
 
 pub struct ContainerHandle<'a>(pub(crate) &'a DockerCli);

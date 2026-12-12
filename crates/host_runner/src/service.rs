@@ -1,12 +1,14 @@
 //! tonic `AgentService` implementation backed by the sandbox + module store.
 
-use crate::capabilities::docker;
 use crate::capabilities::exec::{self, ExecRequest, Policy};
+use crate::capabilities::{docker, stats_stream};
 use crate::modules::{InstallError, LoadedModule, ModuleStore, sha256_hex};
 use crate::pty::{Pty, PtyEvent};
 use crate::sandbox::{Chunk, ChunkKind, RunRequest, Sandbox, Sink, TrapKind};
 use agent_grpc::v1::*;
 use agent_grpc::{AgentService, EXEC_ALLOWED_PROGRAMS, MAX_CHUNK_BYTES, PROTOCOL_VERSION};
+use os::docker::handles::containers::{ContainerSocketExecStream, ExecEvent, ExecInput};
+use os::exec::{CommandExecutor, LocalExecutor};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -184,12 +186,7 @@ async fn stream_stats_snapshot(
     .map_err(|e| Status::internal(e.to_string()))?
     .map_err(Status::unavailable)?;
     if include_stopped {
-        containers.retain(|container| {
-            ids.iter().any(|id| {
-                (!id.is_empty() && container.id.starts_with(id))
-                    || container.names.iter().any(|name| name.trim_start_matches('/') == id)
-            })
-        });
+        containers.retain(|container| docker::selected(container, ids));
     }
 
     // Docker samples CPU twice per request. Limit simultaneous sockets without serializing that wait.
@@ -433,22 +430,21 @@ impl AgentService for HostService {
                 )));
             }
         };
-        let (program, args): (&str, Vec<String>) = if open.container.is_empty() {
-            (shell, vec![])
-        } else {
-            (
-                "docker",
-                vec!["exec".into(), "-it".into(), open.container.clone(), shell.into()],
-            )
-        };
+        let (cols, rows) = (open.cols as u16, open.rows as u16);
+        if !open.container.is_empty() {
+            let exec = docker::exec_shell(&self.policy(), &open.container, shell, cols, rows)
+                .await
+                .map_err(Status::unavailable)?;
+            return Ok(Response::new(container_shell(exec, inbound)));
+        }
         let resolved = ["/usr/local/bin", "/usr/bin", "/bin"]
             .iter()
-            .map(|d| Path::new(d).join(program))
+            .map(|d| Path::new(d).join(shell))
             .find(|p| p.is_file());
         let Some(resolved) = resolved else {
-            return Err(Status::unavailable(format!("`{program}` not found")));
+            return Err(Status::unavailable(format!("`{shell}` not found")));
         };
-        let (pty, mut events) = Pty::spawn(&resolved.to_string_lossy(), &args, open.cols as u16, open.rows as u16)
+        let (pty, mut events) = Pty::spawn(&resolved.to_string_lossy(), &[], cols, rows)
             .map_err(|e| Status::unavailable(format!("pty: {e}")))?;
         let pty = Arc::new(pty);
         let (tx, rx) = mpsc::channel::<Result<ShellMessage, Status>>(64);
@@ -586,19 +582,16 @@ impl AgentService for HostService {
         let policy = Arc::new(self.policy());
         let (tx, rx) = mpsc::channel(16);
         tokio::spawn(async move {
-            loop {
-                let next_sample = tokio::time::Instant::now() + Duration::from_secs(1);
-                if let Err(error) = stream_stats_snapshot(&policy, &r.container_ids, &tx).await {
-                    let _ = tx.send(Err(error)).await;
-                    return;
-                }
-                if !r.stream {
-                    return;
-                }
-                tokio::select! {
-                    _ = tx.closed() => return,
-                    _ = tokio::time::sleep_until(next_sample) => {}
-                }
+            let result = if r.stream {
+                let frame = |json_line| Ok(StatsFrame { json_line });
+                stats_stream::follow(policy, r.container_ids, tx.clone(), frame)
+                    .await
+                    .map_err(Status::unavailable)
+            } else {
+                stream_stats_snapshot(&policy, &r.container_ids, &tx).await
+            };
+            if let Err(error) = result {
+                let _ = tx.send(Err(error)).await;
             }
         });
         Ok(Response::new(Box::pin(ReceiverStream::new(rx))))
@@ -855,6 +848,54 @@ impl AgentService for HostService {
     }
 }
 
+/// Carries a `Shell` stream over a Docker exec; the process is stopped when the client goes away.
+fn container_shell(exec: ContainerSocketExecStream, mut inbound: Streaming<ShellMessage>) -> Out<ShellMessage> {
+    let (input, requests) = mpsc::channel(64);
+    let (events, mut outputs) = mpsc::channel(64);
+    let (tx, rx) = mpsc::channel::<Result<ShellMessage, Status>>(64);
+
+    tokio::spawn(exec.bridge(requests, events, CommandExecutor::Local(LocalExecutor::new())));
+    tokio::spawn(async move {
+        loop {
+            let event = tokio::select! {
+                event = outputs.recv() => event,
+                () = tx.closed() => None,
+            };
+            let payload = match event {
+                Some(ExecEvent::Output(data)) => shell_message::Payload::Stdout(ShellOutput { data }),
+                Some(ExecEvent::Exit(exit_code)) => shell_message::Payload::Exit(ShellExit { exit_code }),
+                None => break,
+            };
+            if tx.send(Ok(ShellMessage { payload: Some(payload) })).await.is_err() {
+                break;
+            }
+        }
+    });
+    tokio::spawn(async move {
+        loop {
+            // Once the exec has ended there is nothing left to feed.
+            let message = tokio::select! {
+                message = inbound.next() => message,
+                () = input.closed() => break,
+            };
+            let Some(Ok(message)) = message else { break };
+            let next = match message.payload {
+                Some(shell_message::Payload::Input(i)) => ExecInput::Data(i.data),
+                Some(shell_message::Payload::Resize(r)) => ExecInput::Resize {
+                    cols: r.cols as u16,
+                    rows: r.rows as u16,
+                },
+                Some(shell_message::Payload::Close(_)) => break,
+                _ => continue,
+            };
+            if input.send(next).await.is_err() {
+                break;
+            }
+        }
+    });
+    Box::pin(ReceiverStream::new(rx))
+}
+
 /// Minimal shell-word splitting (single/double quotes, backslash); never invokes a shell.
 fn split_words(s: &str) -> Option<Vec<String>> {
     let (mut words, mut cur, mut in_word) = (vec![], String::new(), false);
@@ -898,4 +939,4 @@ pub fn sha_of(bytes: &[u8]) -> String {
     sha256_hex(bytes)
 }
 
-pub const ALLOWED: [&str; 14] = EXEC_ALLOWED_PROGRAMS;
+pub const ALLOWED: [&str; 17] = EXEC_ALLOWED_PROGRAMS;

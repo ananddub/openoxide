@@ -1,4 +1,7 @@
 use super::{exec::Policy, http};
+use os::docker::DockerCli;
+use os::docker::handles::containers::ContainerSocketExecStream;
+use std::path::Path;
 use std::time::{Duration, Instant};
 use wasm_monitor::docker_stats::{Container, decode};
 
@@ -27,6 +30,42 @@ pub fn list(
         }
     }
     Err(error)
+}
+
+/// Opens an interactive `shell` in `container` through the first configured socket that exists.
+pub async fn exec_shell(
+    policy: &Policy,
+    container: &str,
+    shell: &str,
+    cols: u16,
+    rows: u16,
+) -> Result<ContainerSocketExecStream, String> {
+    let socket = policy
+        .unix_sockets
+        .iter()
+        .find(|socket| Path::new(socket).exists())
+        .and_then(|socket| socket.to_str())
+        .ok_or("no Docker socket is available")?;
+    let cli = DockerCli::new_local();
+    let containers = cli.containers();
+    let open = containers
+        .socket_stream(container)
+        .socket_path(socket)
+        .cmd([shell])
+        .size(cols, rows)
+        .connect();
+    tokio::time::timeout(Duration::from_secs(10), open)
+        .await
+        .map_err(|_| "Docker did not start the shell in time".to_string())?
+        .map_err(|e| e.to_string())
+}
+
+/// Whether `ids` (names or id prefixes) picks this container.
+pub fn selected(container: &Container, ids: &[String]) -> bool {
+    ids.iter().any(|id| {
+        (!id.is_empty() && container.id.starts_with(id))
+            || container.names.iter().any(|name| name.trim_start_matches('/') == id)
+    })
 }
 
 pub fn stats(

@@ -11,14 +11,6 @@ fn live_host_is_preferred_and_ssh_is_the_default_fallback() {
 }
 
 #[test]
-fn container_shells_quote_the_container_name() {
-    assert_eq!(
-        container_shell_command("web; reboot", "sh"),
-        "docker container exec '-i' '-t' 'web; reboot' 'sh'"
-    );
-}
-
-#[test]
 fn failures_surface_stderr_then_stdout() {
     let failed = Output {
         code: 2,

@@ -104,11 +104,28 @@ impl Container {
         Ok(format!("/containers/{}/stats?stream=false", self.id))
     }
 
+    pub fn stats_stream_path(&self) -> Result<String, String> {
+        Ok(self.stats_path()?.replace("stream=false", "stream=true"))
+    }
+
+    /// One line of the streaming endpoint. A socket's first sample has no earlier CPU reading, and a
+    /// stopped container reports none at all; neither is a measurement.
+    pub fn stream_line(&self, body: &[u8]) -> Result<Option<String>, String> {
+        let stats: Stats = decode(200, false, body)?;
+        if stats.precpu_stats.system_cpu_usage == 0 || stats.cpu_stats.system_cpu_usage == 0 {
+            return Ok(None);
+        }
+        self.line(stats).map(Some)
+    }
+
     pub fn stats_line(&self, status: u16, truncated: bool, body: &[u8]) -> Result<Option<String>, String> {
         if status == 404 {
             return Ok(None); // The container disappeared after listing.
         }
-        let stats: Stats = decode(status, truncated, body)?;
+        self.line(decode(status, truncated, body)?).map(Some)
+    }
+
+    fn line(&self, stats: Stats) -> Result<String, String> {
         let cpu = stats.cpu_stats;
         let previous = stats.precpu_stats;
         let cores = if cpu.online_cpus > 0 {
@@ -168,7 +185,7 @@ impl Container {
             block: format!("{read}B / {write}B"),
             pids: stats.pids_stats.current.to_string(),
         };
-        serde_json::to_string(&line).map(Some).map_err(|e| e.to_string())
+        serde_json::to_string(&line).map_err(|e| e.to_string())
     }
 }
 

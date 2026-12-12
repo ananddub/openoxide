@@ -49,6 +49,7 @@ platform = { path = "crates/platform" }
 dns = { path = "crates/dns" }
 sh_macros = { path = "crates/sh_macros" }
 agent_grpc = { path = "crates/agent_grpc" }
+wasm_monitor = { path = "crates/wasm_monitor" }
 axum = { version = "0.8", features = ["ws"] }
 dashmap = "6"
 sha2 = "0.10"
@@ -65,7 +66,7 @@ tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "rt", "sy
 tokio-tungstenite = "0.28"
 tokio-stream = "0.1"
 toml = "0.8"
-tokio-util = "0.7"
+tokio-util = { version = "0.7", features = ["rt"] }
 urlencoding = "2"
 uuid = { version = "1", features = ["v4"] }
 base64 = "0.22"
@@ -107,6 +108,7 @@ wiremock = "0.6"
 tempfile = "3"
 proptest = "1"
 tonic = "0.14"
+tokio = { version = "1", features = ["test-util"] }
 
 # Guest modules: `cargo build -p wasm_monitor --target wasm32-unknown-unknown --profile wasm`.
 [profile.wasm]

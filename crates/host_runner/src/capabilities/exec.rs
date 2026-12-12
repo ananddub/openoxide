@@ -1,3 +1,4 @@
+use super::swarm;
 use super::toolbox::{self, Toolbox};
 use agent_grpc::EXEC_ALLOWED_PROGRAMS;
 use serde::Deserialize;
@@ -10,7 +11,7 @@ use std::time::{Duration, Instant};
 const BIN_DIRS: [&str; 5] = ["/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"];
 // `docker system ...` stays out of the CLI list; anything the Engine API offers is reachable
 // through the `unix_http` capability on the Docker socket instead.
-const DOCKER_SUBCOMMANDS: [&str; 33] = [
+const DOCKER_SUBCOMMANDS: [&str; 35] = [
     "ps",
     "run",
     "stop",
@@ -44,6 +45,8 @@ const DOCKER_SUBCOMMANDS: [&str; 33] = [
     "diff",
     "push",
     "login",
+    "stack",
+    "service",
 ];
 const GIT_SUBCOMMANDS: [&str; 7] = ["clone", "fetch", "checkout", "pull", "rev-parse", "init", "submodule"];
 /// Variables `env` may not set, because they change which code runs or where Docker and git connect.
@@ -98,12 +101,14 @@ const OPENSSL_FLAGS: [&str; 9] = [
     "-serial",
     "-fingerprint",
 ];
+/// Modes `install` may give a new file.
+const FILE_MODES: [&str; 4] = ["0600", "0644", "0700", "0755"];
 const MAX_ARGS: usize = 128;
 const MAX_ARG_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Clone)]
 pub struct Policy {
-    /// `tee` may only write beneath these prefixes.
+    /// `tee`, `install`, `dd` and `mv` may only write beneath these prefixes.
     pub tee_prefixes: Vec<PathBuf>,
     /// The `fs` capability (read, atomic write, list) is confined to these roots.
     pub fs_roots: Vec<PathBuf>,
@@ -190,6 +195,23 @@ fn inside_prefixes(policy: &Policy, program: &str, path: &str, strictly: bool) -
     }
 }
 
+/// A path beneath the writable prefixes that no symlink leads out of; unlike `tee`, the programs
+/// using it can set a mode or replace a file.
+fn writable_file(policy: &Policy, program: &str, path: &str) -> Result<(), ExecError> {
+    inside_prefixes(policy, program, path, true)?;
+    let target = Path::new(path);
+    let symlink = target.symlink_metadata().is_ok_and(|meta| meta.is_symlink());
+    let parent_inside = target
+        .parent()
+        .is_some_and(|parent| is_inside(parent, &policy.tee_prefixes));
+    if symlink || !parent_inside {
+        return Err(ExecError::Denied(format!(
+            "{program} path `{path}` is a symlink or leads outside the allowed prefixes"
+        )));
+    }
+    Ok(())
+}
+
 /// Splits `env NAME=value… <program> <args>…` into its variables and the request they apply to.
 /// The wrapped program is validated like any other, so `env` never widens what may run.
 pub fn split_env(req: &ExecRequest) -> Result<(Vec<(String, String)>, Option<ExecRequest>), ExecError> {
@@ -256,6 +278,8 @@ pub fn validate(policy: &Policy, req: &ExecRequest) -> Result<PathBuf, ExecError
                 "docker subcommand `{sub}` is not allow-listed"
             )));
         }
+        "docker" if sub == "stack" => swarm::stack_args(policy, &req.args[1..])?,
+        "docker" if sub == "service" => swarm::service_args(&req.args[1..])?,
         "git" if !GIT_SUBCOMMANDS.contains(&sub) => {
             return Err(ExecError::Denied(format!("git subcommand `{sub}` is not allow-listed")));
         }
@@ -282,6 +306,29 @@ pub fn validate(policy: &Policy, req: &ExecRequest) -> Result<PathBuf, ExecError
                 inside_prefixes(policy, "tee", path, false)?;
             }
         }
+        "install" => match req.args.as_slice() {
+            [m, mode, source, path] if m == "-m" && FILE_MODES.contains(&mode.as_str()) && source == "/dev/null" => {
+                writable_file(policy, "install", path)?;
+            }
+            _ => {
+                return Err(ExecError::Denied(
+                    "install only creates an empty file: -m <mode> /dev/null <path>".into(),
+                ));
+            }
+        },
+        "dd" => match req.args.as_slice() {
+            [of, status] if of.starts_with("of=") && status == "status=none" => {
+                writable_file(policy, "dd", &of["of=".len()..])?;
+            }
+            _ => return Err(ExecError::Denied("dd only writes stdin: of=<path> status=none".into())),
+        },
+        "mv" => match req.args.as_slice() {
+            [f, from, to] if f == "-f" => {
+                writable_file(policy, "mv", from)?;
+                writable_file(policy, "mv", to)?;
+            }
+            _ => return Err(ExecError::Denied("mv only renames one file: -f <from> <to>".into())),
+        },
         "tar" => match req.args.as_slice() {
             [flags, archive, c, dir] if ["-xf", "-xzf"].contains(&flags.as_str()) && c == "-C" => {
                 inside_prefixes(policy, "tar", archive, false)?;
@@ -483,7 +530,7 @@ fn git_submodule_update(args: &[String], sub: &str) -> bool {
 }
 
 /// Lexically inside a root and, when the path exists, still inside it after resolving symlinks.
-fn is_inside(path: &Path, roots: &[PathBuf]) -> bool {
+pub(super) fn is_inside(path: &Path, roots: &[PathBuf]) -> bool {
     let clean = path.is_absolute() && !path.components().any(|c| matches!(c, std::path::Component::ParentDir));
     if !clean || !roots.iter().any(|root| path.starts_with(root)) {
         return false;

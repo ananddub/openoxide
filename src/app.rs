@@ -7,6 +7,7 @@ use crate::http::middleware::{EncryptHistoryOnHttps, HandleInertiaRequests, reve
 use crate::models::User;
 use crate::routes;
 use crate::services::agent::{self, AgentRegistry};
+use crate::services::containers::{self, SshPublishers};
 use crate::services::dns::Dns;
 
 laravel::db::migrations!(fn migrations = "database/migrations");
@@ -19,6 +20,7 @@ pub fn configure() -> ApplicationBuilder {
         .with_services(|app| {
             app.instance(AgentRegistry::default());
             app.instance(Dns::default());
+            app.instance(SshPublishers::default());
         })
         .with_ticks(|ticks, _| {
             ticks
@@ -30,6 +32,10 @@ pub fn configure() -> ApplicationBuilder {
                 .every(15.seconds(), agent::grpc::maintain)
                 .name("agent-grpc-links")
                 .immediately()
+                .when(|host| host.is_server());
+            ticks
+                .every(1.seconds(), containers::publish_over_ssh)
+                .name("container-usage-ssh")
                 .when(|host| host.is_server());
         })
         .with_errors(|errors, _| ApiError::register(errors))

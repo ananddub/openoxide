@@ -1,5 +1,5 @@
 pub use crate::exec::SshAuth;
-pub use api::DockerApi;
+pub use api::{DockerApi, DockerIo, DockerSocket};
 pub use client::{DockerCli, RemoteDockerConfig, RemoteHostKey};
 pub use core::types::inspect::*;
 pub use error::{DockerError, DockerExitStatus, DockerOutput, DockerResult, DockerStreamEvent};
