@@ -1,5 +1,5 @@
 import { Combobox } from '@base-ui/react/combobox';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { CheckIcon, ChevronDownIcon, SearchIcon } from 'lucide-react';
 import { cn } from '../../lib/utils';
 
@@ -8,6 +8,8 @@ export type SearchSelectOption = {
     label: string;
     detail?: string;
     icon?: ReactNode;
+    /** Row buttons shown in place of the check on hover; they close the list without selecting. */
+    actions?: { label: string; icon: ReactNode; destructive?: boolean; onClick: () => void }[];
 };
 
 /** Rows mounted at once; the rest are reached by typing, so long lists stay fast. */
@@ -53,10 +55,18 @@ export function SearchSelect({
 }) {
     const selected = options.find((o) => o.value === value) ?? null;
     const toolbar = variant === 'toolbar';
+    const [open, setOpen] = useState(false);
+    // Opening highlights the selected row, so only arrow keys (not highlight alone) reveal its actions.
+    const [keyboardValue, setKeyboardValue] = useState<string | null>(null);
 
     return (
         <Combobox.Root
             items={options}
+            open={open}
+            onOpenChange={setOpen}
+            onItemHighlighted={(option, { reason }) =>
+                setKeyboardValue(reason === 'keyboard' ? (option?.value ?? null) : null)
+            }
             value={selected}
             onValueChange={(option) => option && onValueChange(option.value)}
             filter={matches}
@@ -120,7 +130,12 @@ export function SearchSelect({
                                 <Combobox.Item
                                     key={option.value}
                                     value={option}
-                                    className="relative flex cursor-pointer items-center rounded-lg py-1.5 pr-8 pl-2.5 text-[13px] transition-colors outline-none select-none data-highlighted:bg-accent/70 data-selected:font-medium data-highlighted:text-accent-foreground"
+                                    data-keyboard={option.value === keyboardValue || undefined}
+                                    className={cn(
+                                        'group/option relative flex cursor-pointer items-center rounded-lg py-1.5 pr-8 pl-2.5 text-[13px] transition-colors outline-none select-none data-highlighted:bg-accent/70 data-selected:font-medium data-highlighted:text-accent-foreground',
+                                        (option.actions?.length ?? 0) > 1 &&
+                                            'hover:pr-16 has-focus-visible:pr-16 data-keyboard:pr-16 pointer-coarse:pr-16',
+                                    )}
                                 >
                                     {option.icon && (
                                         <span className="mr-2 flex shrink-0 [&_svg:not([class*=size-])]:size-4">
@@ -135,9 +150,43 @@ export function SearchSelect({
                                             </span>
                                         )}
                                     </span>
-                                    <Combobox.ItemIndicator className="absolute right-2">
+                                    <Combobox.ItemIndicator
+                                        className={cn(
+                                            'absolute right-2',
+                                            option.actions?.length &&
+                                                'transition-opacity group-hover/option:opacity-0 group-has-focus-visible/option:opacity-0 group-data-keyboard/option:opacity-0 pointer-coarse:opacity-0',
+                                        )}
+                                    >
                                         <CheckIcon className="size-4" />
                                     </Combobox.ItemIndicator>
+                                    {option.actions && (
+                                        <span className="pointer-events-none absolute inset-y-0 right-1 flex items-center opacity-0 transition-opacity group-hover/option:pointer-events-auto group-hover/option:opacity-100 group-has-focus-visible/option:pointer-events-auto group-has-focus-visible/option:opacity-100 group-data-keyboard/option:pointer-events-auto group-data-keyboard/option:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100">
+                                            {option.actions.map((action) => (
+                                                <button
+                                                    key={action.label}
+                                                    type="button"
+                                                    aria-label={action.label}
+                                                    title={action.label}
+                                                    className={cn(
+                                                        'flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors focus-visible:outline-2 focus-visible:outline-ring',
+                                                        action.destructive
+                                                            ? 'hover:bg-red-500/10 hover:text-red-600 dark:hover:text-red-400'
+                                                            : 'hover:bg-foreground/[0.08] hover:text-foreground',
+                                                    )}
+                                                    onMouseUp={(e) => e.stopPropagation()}
+                                                    onKeyDown={(e) => e.stopPropagation()}
+                                                    onClick={(e) => {
+                                                        e.stopPropagation();
+                                                        setOpen(false);
+                                                        // Let the list paint closed before a blocking confirm().
+                                                        requestAnimationFrame(() => setTimeout(action.onClick));
+                                                    }}
+                                                >
+                                                    {action.icon}
+                                                </button>
+                                            ))}
+                                        </span>
+                                    )}
                                 </Combobox.Item>
                             )}
                         </Combobox.List>

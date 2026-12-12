@@ -264,6 +264,14 @@ export default function ProjectShow({
         setCreateOpen(true);
     };
 
+    const deleteEnv = (env: EnvironmentItem) => {
+        if (!confirm(`Delete environment "${env.name}"?`)) return;
+        router.delete(`/environments/${env.id}`, {
+            preserveScroll: true,
+            onError: (errors) => toast.error(Object.values(errors)[0]),
+        });
+    };
+
     const openLogs = async (service: ServiceItem) => {
         setLogsTarget(service);
         setLogsText('');
@@ -380,6 +388,23 @@ export default function ProjectShow({
                                     value: String(env.id),
                                     label: env.name === 'production' ? `${env.name} (Default)` : env.name,
                                     icon: <Layers className="size-3.5 text-muted-foreground" />,
+                                    actions: [
+                                        {
+                                            label: `Edit ${env.name}`,
+                                            icon: <Pencil className="size-3.5" />,
+                                            onClick: () => setEditingEnv(env),
+                                        },
+                                        ...(env.name !== 'production' && environments.length > 1
+                                            ? [
+                                                  {
+                                                      label: `Delete ${env.name}`,
+                                                      icon: <Trash2 className="size-3.5" />,
+                                                      destructive: true,
+                                                      onClick: () => deleteEnv(env),
+                                                  },
+                                              ]
+                                            : []),
+                                    ],
                                 })),
                                 {
                                     value: 'create',
@@ -388,37 +413,6 @@ export default function ProjectShow({
                                 },
                             ]}
                         />
-
-                        {activeEnv && (
-                            <Button
-                                variant="ghost"
-                                size="icon"
-                                title={`Edit ${activeEnv.name}`}
-                                className="size-8 text-muted-foreground"
-                                onClick={() => setEditingEnv(activeEnv)}
-                            >
-                                <Pencil className="size-3.5" />
-                            </Button>
-                        )}
-
-                        {activeEnv && activeEnv.name !== 'production' && (
-                            <Button
-                                variant="ghost"
-                                size="icon"
-                                title={`Delete ${activeEnv.name}`}
-                                className="size-8 text-muted-foreground hover:text-red-600 dark:hover:text-red-400"
-                                onClick={() => {
-                                    if (confirm(`Delete environment "${activeEnv.name}"?`)) {
-                                        router.delete(`/environments/${activeEnv.id}`, {
-                                            preserveScroll: true,
-                                            onError: (errors) => toast.error(Object.values(errors)[0]),
-                                        });
-                                    }
-                                }}
-                            >
-                                <Trash2 className="size-3.5" />
-                            </Button>
-                        )}
                     </div>
 
                     <div className="flex min-w-0 flex-1 animate-in flex-col items-stretch gap-3 duration-200 fade-in sm:flex-row sm:items-center">
