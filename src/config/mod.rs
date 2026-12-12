@@ -6,3 +6,4 @@ mod database;
 pub mod retention;
 pub mod servers;
 pub mod services;
+pub mod update;

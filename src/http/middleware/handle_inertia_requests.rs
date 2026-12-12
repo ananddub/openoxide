@@ -3,6 +3,7 @@ use laravel::prelude::*;
 
 use crate::http::handlers::notifications::unread_count;
 use crate::models::User;
+use crate::services::update::{current_version, release};
 
 pub struct HandleInertiaRequests;
 
@@ -15,7 +16,18 @@ impl inertia::Middleware for HandleInertiaRequests {
             None => 0,
         };
 
+        let current = current_version();
+        let latest = release::cached().await.manifest.map(|manifest| manifest.version);
+        let available = latest
+            .as_deref()
+            .is_some_and(|latest| release::is_newer(latest, &current));
+
         Ok(props! {
+            appVersion => props! {
+                current => current,
+                latest => latest,
+                updateAvailable => available,
+            },
             unreadNotifications => unread,
             name => laravel::config().app.name.clone(),
             auth => props! {

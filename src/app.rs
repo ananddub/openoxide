@@ -2,13 +2,17 @@ use laravel::foundation::ApplicationBuilder;
 use laravel::prelude::*;
 use laravel::{Application, inertia, model};
 
+use crate::actions::system_update;
 use crate::http::dto::errors::ApiError;
-use crate::http::middleware::{EncryptHistoryOnHttps, HandleInertiaRequests, reverb_proxy, terminal_proxy};
+use crate::http::middleware::{
+    EncryptHistoryOnHttps, HandleInertiaRequests, reverb_proxy, terminal_proxy, update_hold,
+};
 use crate::models::User;
 use crate::routes;
 use crate::services::agent::{self, AgentRegistry};
 use crate::services::containers::{self, SshPublishers};
 use crate::services::dns::Dns;
+use crate::services::update::{self, release};
 
 laravel::db::migrations!(fn migrations = "database/migrations");
 
@@ -29,13 +33,22 @@ pub fn configure() -> ApplicationBuilder {
                 .immediately()
                 .when(|host| host.is_server());
             ticks
-                .every(15.seconds(), agent::grpc::maintain)
+                .every(15.seconds(), maintain_agent_links)
                 .name("agent-grpc-links")
                 .immediately()
                 .when(|host| host.is_server());
             ticks
                 .every(1.seconds(), containers::publish_over_ssh)
                 .name("container-usage-ssh")
+                .when(|host| host.is_server());
+            ticks
+                .every(1.hour(), check_for_updates)
+                .name("update-check")
+                .immediately()
+                .when(|host| host.is_server());
+            ticks
+                .every(10.seconds(), system_update::finish_agents)
+                .name("update-agents")
                 .when(|host| host.is_server());
         })
         .with_errors(|errors, _| ApiError::register(errors))
@@ -52,6 +65,7 @@ pub fn configure() -> ApplicationBuilder {
         .with_middleware(|middleware, _| {
             // The panel is reached by IP, localhost or any domain, so it can't pin Host to APP_URL.
             middleware.trust_hosts(["*"]);
+            middleware.append(laravel::http::layer(axum::middleware::from_fn(update_hold)));
             middleware.append(laravel::http::layer(axum::middleware::from_fn(reverb_proxy)));
             middleware.append(laravel::http::layer(axum::middleware::from_fn(terminal_proxy)));
             middleware.web(|web| {
@@ -59,6 +73,22 @@ pub fn configure() -> ApplicationBuilder {
                 web.append(EncryptHistoryOnHttps);
             });
         })
+}
+
+/// Hosts write to the database once connected, so their links wait out an unproven update.
+async fn maintain_agent_links() -> laravel::Result<()> {
+    if update::store().is_held() {
+        return Ok(());
+    }
+    agent::grpc::maintain().await
+}
+
+/// Skipped without a signing key, since nothing fetched could be trusted.
+async fn check_for_updates() -> laravel::Result<()> {
+    if release::public_key().is_some() {
+        release::refresh().await?;
+    }
+    Ok(())
 }
 
 pub fn create() -> Application {

@@ -1,13 +1,11 @@
 #!/bin/sh
 set -eu
 
+# The dashboard updater runs Compose, whose interpolation would prefer a variable exported here over `.env`.
+[ "${1:-}" != update:run ] || exec openoxide-laravel "$@"
+
 mkdir -p storage/app storage/logs
 touch storage/database.sqlite
-
-# Restaged on every start so an upgraded image reaches an existing volume; server setup only
-# publishes builds it has never seen, so this cannot downgrade hosts.
-mkdir -p storage/app/agent
-cp -r /opt/openoxide/agent/. storage/app/agent/
 
 # A generated key is persisted on the volume so sessions survive restarts.
 if [ -z "${APP_KEY:-}" ]; then
@@ -19,6 +17,13 @@ fi
 
 # Publish to Reverb over loopback; REVERB_HOST is the public address and may not route from inside the VM.
 export REVERB_INTERNAL_URL="${REVERB_INTERNAL_URL:-http://127.0.0.1:${REVERB_SERVER_PORT:-8080}}"
+
+# One-off commands (`compose run panel migrate`) stop here.
+[ "$#" -eq 0 ] || exec openoxide-laravel "$@"
+
+# Stage the bundled host agent, replacing the previous release's so upgraded panels can update hosts.
+mkdir -p storage/app/agent
+cp -r /opt/openoxide/agent/. storage/app/agent/
 
 openoxide-laravel migrate --force
 

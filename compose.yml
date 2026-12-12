@@ -40,6 +40,9 @@ services:
             OPENOXIDE_CURRENT_HOST_USER: ${OPENOXIDE_CURRENT_HOST_USER:-root}
             OPENOXIDE_CURRENT_HOST_OWNER_ID: ${OPENOXIDE_CURRENT_HOST_OWNER_ID:-}
             OPENOXIDE_CURRENT_HOST_KEY: ${OPENOXIDE_CURRENT_HOST_KEY:-}
+            OPENOXIDE_UPDATE_PUBLIC_KEY: ${OPENOXIDE_UPDATE_PUBLIC_KEY:-}
+            # Key only, so the built-in release feed applies unless `.env` or the shell names another.
+            OPENOXIDE_UPDATE_FEED:
         volumes:
             - storage:/app/storage
             - ${OPENOXIDE_LOCAL_SSH_DIR:-./local-ssh}:/run/openoxide/local-ssh:ro

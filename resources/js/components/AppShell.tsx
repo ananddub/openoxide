@@ -44,6 +44,9 @@ import { dismissToast, toast } from '../lib/toast';
 import { Logo } from './Logo';
 import { NotificationInbox } from './NotificationInbox';
 import { ModeToggle, PaletteMenu, useDarkMode } from './ThemeMenu';
+import { type AppVersion, SidebarVersion } from './update/SidebarVersion';
+import { UpdateSheet } from './update/UpdateSheet';
+import { useSystemUpdate } from './update/useSystemUpdate';
 import {
     DropdownMenu,
     DropdownMenuContent,
@@ -56,6 +59,7 @@ import { Sheet, SheetContent, SheetTitle } from './ui/sheet';
 interface SharedProps {
     [key: string]: unknown;
     status?: string | null;
+    appVersion?: AppVersion;
     auth?: {
         user?: AccountUser | null;
     };
@@ -237,11 +241,15 @@ function SidebarPanel({
     sidebarContext,
     onNavigate,
     collapsed = false,
+    version,
+    onOpenUpdates,
 }: {
     currentPath: string;
     sidebarContext: SidebarContext | null;
     onNavigate?: () => void;
     collapsed?: boolean;
+    version?: AppVersion;
+    onOpenUpdates: () => void;
 }) {
     const shortcut = useShortcutLabel();
     return (
@@ -350,6 +358,16 @@ function SidebarPanel({
                 </nav>
                 <div className="pointer-events-none absolute inset-x-0 bottom-0 h-6 bg-gradient-to-t from-sidebar to-transparent" />
             </div>
+            {version && (
+                <SidebarVersion
+                    version={version}
+                    collapsed={collapsed}
+                    onOpen={() => {
+                        onNavigate?.();
+                        onOpenUpdates();
+                    }}
+                />
+            )}
         </>
     );
 }
@@ -368,6 +386,8 @@ export function AppShell({ title, actions, children }: { title?: string; actions
     const pageContext = usePageContext();
     const sidebarContext: SidebarContext | null = pageContext && 'items' in pageContext ? pageContext : null;
     const [accountOpen, setAccountOpen] = useState(false);
+    const version = props.appVersion;
+    const update = useSystemUpdate(!!user && !!version);
     const [navOpen, setNavOpen] = useState(false);
     const [collapsed, setCollapsed] = useState(() => {
         try {
@@ -431,7 +451,13 @@ export function AppShell({ title, actions, children }: { title?: string; actions
                 className={`relative hidden min-h-0 shrink-0 flex-col bg-sidebar transition-[width] duration-200 ease-out md:flex ${collapsed ? 'w-14' : 'w-60'}`}
             >
                 {/* Top workspace band: h-12 + border-b matching topbar */}
-                <SidebarPanel currentPath={currentPath} sidebarContext={sidebarContext} collapsed={collapsed} />
+                <SidebarPanel
+                    currentPath={currentPath}
+                    sidebarContext={sidebarContext}
+                    collapsed={collapsed}
+                    version={version}
+                    onOpenUpdates={() => update.setOpen(true)}
+                />
             </aside>
 
             {/* Main content */}
@@ -561,11 +587,14 @@ export function AppShell({ title, actions, children }: { title?: string; actions
                         currentPath={currentPath}
                         sidebarContext={sidebarContext}
                         onNavigate={() => setNavOpen(false)}
+                        version={version}
+                        onOpenUpdates={() => update.setOpen(true)}
                     />
                 </SheetContent>
             </Sheet>
 
             {user && <AccountSheet user={user} open={accountOpen} onOpenChange={setAccountOpen} />}
+            {version && <UpdateSheet version={version} update={update} />}
 
             <div
                 onContextMenu={(event) => {

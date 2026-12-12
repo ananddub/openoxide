@@ -22,4 +22,5 @@ pub mod ssh;
 pub mod ssh_agent;
 pub mod templates;
 pub mod terminal;
+pub mod update;
 pub mod vault;
