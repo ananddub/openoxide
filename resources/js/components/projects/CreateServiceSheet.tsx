@@ -560,7 +560,6 @@ function CreateDatabaseSheet({
                                         hint={envRows.length ? `${envRows.length} added` : 'None'}
                                     >
                                         <EnvRowsCard
-                                            flat
                                             rows={envRows}
                                             onRowsChange={updateEnvRows}
                                             fileName={`${data.name.trim() || 'database'}.env`}

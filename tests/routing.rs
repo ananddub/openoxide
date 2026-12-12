@@ -235,6 +235,26 @@ async fn stop_restart_and_logs_address_the_compose_project(app: Application) -> 
 }
 
 #[laravel::test]
+async fn logs_of_one_container_are_read_only_from_the_services_own_stack(app: Application) -> laravel::Result<()> {
+    let (user, service) = live_service(ServiceKind::Compose).await?;
+    let logs = |container: &str| app.get(format!("/services/{}/logs?container={container}", service.id));
+
+    // The fake agent answers the container listing with this one line.
+    let request = logs("running%7C0%7C").acting_as(&user);
+    let (response, commands) = agent(async { request.await }).await?;
+    response.assert_ok();
+    let project = format!("com.docker.compose.project={}", service.id);
+    find(&commands, &[r#""ls""#, &project]);
+    find(&commands, &[r#""container""#, r#""logs""#, r#""running|0|""#]);
+
+    let request = logs("openoxide-traefik").acting_as(&user);
+    let (response, commands) = agent(async { request.await }).await?;
+    response.assert_status(404);
+    assert!(!commands.iter().any(|command| command.contains("openoxide-traefik")));
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_stack_pinned_to_pasted_yaml_ignores_its_repository(_app: Application) -> laravel::Result<()> {
     let (_, mut service) = live_service(ServiceKind::Compose).await?;
     update!(service {

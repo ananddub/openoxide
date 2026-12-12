@@ -4,8 +4,10 @@ set -eu
 mkdir -p storage/app storage/logs
 touch storage/database.sqlite
 
-# Stage the bundled host agent so server setup finds something to publish.
-[ -d storage/app/agent ] || cp -r /opt/openoxide/agent storage/app/agent
+# Restaged on every start so an upgraded image reaches an existing volume; server setup only
+# publishes builds it has never seen, so this cannot downgrade hosts.
+mkdir -p storage/app/agent
+cp -r /opt/openoxide/agent/. storage/app/agent/
 
 # A generated key is persisted on the volume so sessions survive restarts.
 if [ -z "${APP_KEY:-}" ]; then

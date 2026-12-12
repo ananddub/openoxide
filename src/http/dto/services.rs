@@ -79,6 +79,12 @@ pub struct DeleteServiceQuery {
     pub remove_volumes: Option<bool>,
 }
 
+#[laravel::query]
+pub struct ContainerLogsQuery {
+    /// One container of a compose project, or one compose service of a Swarm stack.
+    pub container: Option<String>,
+}
+
 #[derive(Serialize)]
 pub struct ContainerLogsResponse {
     pub logs: String,

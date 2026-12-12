@@ -6,27 +6,31 @@ import {
     Box,
     ChevronDown,
     Database,
-    Info,
     KeyRound,
     Layers,
     Layers2,
     LayoutTemplate,
     Pencil,
     Plus,
-    RefreshCw,
     Rocket,
     Search,
     Trash2,
 } from 'lucide-react';
 import { type FormEvent, useEffect, useMemo, useState } from 'react';
 import { type EnvRow, EnvRowsCard, parseEnv, serializeEnv } from '../components/projects/EnvRowsCard';
+import {
+    VARIABLES_BODY_CLS,
+    VARIABLES_FOOTER_CLS,
+    VARIABLES_SHEET_CLS,
+    VariablesSheetHeader,
+} from '../components/projects/VariablesSheetHeader';
 import { CreateServiceSheet, RESOURCE_PRESETS } from '../components/projects/CreateServiceSheet';
 import { ServiceCard } from '../components/projects/ServiceCard';
 import { liveStatus, sumUsage, useLiveContainers } from '../components/shared/liveContainers';
 import { statsFromService } from '../components/shared/serviceStats';
 import { TemplateGallerySheet } from '../components/projects/TemplateGallerySheet';
 import { WizardField } from '../components/shared/StepTimeline';
-import { LogViewer } from '../components/services/LogViewer';
+import { ServiceLogViewer } from '../components/services/ServiceLogViewer';
 import { FilterMenu, SearchInput } from '../components/ListKit';
 import { Button } from '../components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../components/ui/dropdown';
@@ -70,6 +74,7 @@ interface ServiceItem {
     db_name: string | null;
     db_user: string | null;
     repo_url: string | null;
+    source_type?: string | null;
     branch: string;
     dockerfile_path: string | null;
     build_command: string | null;
@@ -219,11 +224,7 @@ export default function ProjectShow({
     // Env Vars quick modal/sheet
     const [envVarsSheetOpen, setEnvVarsSheetOpen] = useState(false);
 
-    // Logs Sheet state
     const [logsTarget, setLogsTarget] = useState<ServiceItem | null>(null);
-    const [logsText, setLogsText] = useState<string>('');
-    const [logsLoading, setLogsLoading] = useState(false);
-    const [logsError, setLogsError] = useState<string | null>(null);
 
     const activeEnv = useMemo(
         () => environments.find((e) => e.id === selectedEnvId) ?? environments[0] ?? null,
@@ -270,28 +271,6 @@ export default function ProjectShow({
             preserveScroll: true,
             onError: (errors) => toast.error(Object.values(errors)[0]),
         });
-    };
-
-    const openLogs = async (service: ServiceItem) => {
-        setLogsTarget(service);
-        setLogsText('');
-        setLogsError(null);
-        setLogsLoading(true);
-        try {
-            const res = await fetch(`/services/${service.id}/logs`, {
-                headers: { Accept: 'application/json' },
-            });
-            const json = await res.json();
-            if (!res.ok) {
-                setLogsError(json.error ?? 'Failed to fetch logs');
-            } else {
-                setLogsText(json.logs ?? '(no log output)');
-            }
-        } catch (err) {
-            setLogsError(err instanceof Error ? err.message : 'Network error');
-        } finally {
-            setLogsLoading(false);
-        }
     };
 
     return (
@@ -500,7 +479,7 @@ export default function ProjectShow({
                                 servers={servers}
                                 containers={containersFor(srv)}
                                 stats={usageOf(srv)}
-                                onOpenLogs={(target) => void openLogs(target as ServiceItem)}
+                                onOpenLogs={(target) => setLogsTarget(target as ServiceItem)}
                             />
                         ))}
                     </div>
@@ -578,33 +557,14 @@ export default function ProjectShow({
                         </SheetTitle>
                         <SheetDescription>Recent docker logs fetched via SSH from the target server.</SheetDescription>
                     </SheetHeader>
-                    {logsError && (
-                        <div className="mx-5 mb-3 rounded-lg border border-danger-border bg-danger-bg px-3 py-2 text-xs text-danger">
-                            {logsError}
-                        </div>
+                    {logsTarget && (
+                        <ServiceLogViewer
+                            key={logsTarget.id}
+                            service={logsTarget}
+                            containers={containersFor(logsTarget)}
+                            className="flex-1"
+                        />
                     )}
-                    <LogViewer
-                        key={logsTarget?.id}
-                        logs={logsText}
-                        live={logsLoading}
-                        emptyText={logsLoading ? 'Fetching logs via SSH...' : 'No log output.'}
-                        className="flex-1"
-                        actions={
-                            logsTarget && (
-                                <Button
-                                    type="button"
-                                    variant="ghost"
-                                    size="icon-sm"
-                                    aria-label="Refresh logs"
-                                    title="Refresh logs"
-                                    onClick={() => void openLogs(logsTarget)}
-                                    disabled={logsLoading}
-                                >
-                                    <RefreshCw className={cn('size-3.5', logsLoading && 'animate-spin')} />
-                                </Button>
-                            )
-                        }
-                    />
                 </SheetContent>
             </Sheet>
         </>
@@ -1153,54 +1113,39 @@ function EnvVariablesSheet({
         });
     };
 
+    const fileName = `${activeEnv.name}.env`;
+
     return (
         <Sheet open={open} onOpenChange={(o) => !o && onClose()}>
-            <SheetContent className="gap-0 p-0 sm:data-[side=right]:w-[640px]">
-                <SheetHeader className="px-5 pt-5 pb-4">
-                    <SheetTitle>{activeEnv.name} Variables</SheetTitle>
-                    <SheetDescription>
-                        Services in {activeEnv.name} inherit these variables on deployment. Service-specific values take
-                        precedence.
-                    </SheetDescription>
-                </SheetHeader>
+            <SheetContent className={VARIABLES_SHEET_CLS}>
+                <VariablesSheetHeader state={isModified ? 'unsaved' : null} fileName={fileName}>
+                    <span className="flex items-center gap-1.5 font-medium text-foreground">
+                        <Layers className="size-4" />
+                        {activeEnv.name}
+                    </span>
+                    <span>Inherited by its services on deploy</span>
+                </VariablesSheetHeader>
 
-                <form
-                    id="env-variables-sheet-form"
-                    onSubmit={handleSave}
-                    className="flex min-h-0 flex-1 flex-col px-5 pt-4 pb-5"
-                >
-                    <div className="mb-3 flex shrink-0 items-start gap-2.5 rounded-lg bg-muted/40 p-3">
-                        <Info className="mt-0.5 size-4 shrink-0 text-primary" />
-                        <div className="text-xs leading-relaxed text-muted-foreground">
-                            {vaultProviders.length > 0 ? (
-                                <span>
-                                    Reference Vault secrets using{' '}
-                                    <code className="rounded border border-border/60 bg-muted/80 px-1 py-px font-mono text-[10.5px] font-medium text-foreground">
-                                        {`\${{vault.${vaultProviders[0].name}.<path>:<field>}}`}
-                                    </code>
-                                </span>
-                            ) : (
-                                <span>
-                                    Manage KEY=VALUE pairs, import from a{' '}
-                                    <code className="rounded border border-border/60 bg-muted/80 px-1 py-px font-mono text-[10.5px] font-medium text-foreground">
-                                        .env
-                                    </code>{' '}
-                                    file, or export/copy directly.
-                                </span>
-                            )}
-                        </div>
-                    </div>
+                <form id="env-variables-sheet-form" onSubmit={handleSave} className={VARIABLES_BODY_CLS}>
+                    <EnvRowsCard rows={rows} onRowsChange={setRows} fileName={fileName} flush />
 
-                    <EnvRowsCard
-                        rows={rows}
-                        onRowsChange={setRows}
-                        fileName={`${activeEnv.name}.env`}
-                        isModified={isModified}
-                    />
-                    {form.errors.env_vars && <p className="mt-2 text-xs text-destructive">{form.errors.env_vars}</p>}
+                    {vaultProviders.length > 0 && (
+                        <p className="shrink-0 px-6 pt-3 text-xs leading-5 text-muted-foreground">
+                            Reference Vault secrets with{' '}
+                            <code className="font-mono break-all text-foreground">
+                                {`\${{vault.${vaultProviders[0].name}.<path>:<field>}}`}
+                            </code>
+                        </p>
+                    )}
+                    {form.errors.env_vars && (
+                        <p role="alert" className="shrink-0 px-6 pt-2 text-xs text-destructive">
+                            {form.errors.env_vars}
+                        </p>
+                    )}
                 </form>
 
-                <SheetFooter className="px-5 py-4">
+                <SheetFooter className={VARIABLES_FOOTER_CLS}>
+                    <p className="mr-auto text-xs text-muted-foreground">Service values take precedence.</p>
                     <Button
                         type="submit"
                         form="env-variables-sheet-form"

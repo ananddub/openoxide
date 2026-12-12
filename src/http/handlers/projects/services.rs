@@ -16,8 +16,8 @@ use crate::http::dto::deployments::ClearDeploymentsQuery;
 use crate::http::dto::errors::ApiError;
 use crate::http::dto::servers::OpenTerminalInput;
 use crate::http::dto::services::{
-    ContainerLogsResponse, DeleteServiceQuery, InstallTemplate, RotateWebhookResponse, ServiceView, StoreService,
-    UpdateService,
+    ContainerLogsQuery, ContainerLogsResponse, DeleteServiceQuery, InstallTemplate, RotateWebhookResponse, ServiceView,
+    StoreService, UpdateService,
 };
 use crate::http::handlers::{projects, servers};
 use crate::jobs::deploy_service::{ComposePlan, compose_plan, compose_service_names, container_name};
@@ -28,12 +28,14 @@ use crate::models::{
 };
 use crate::services::deploy::{
     LOG_DRIVERS, RESTART_POLICIES, compose_error, memory_limit, parse_labels, parse_networks, restart_stack,
-    stack_containers, stack_logs,
+    stack_containers, stack_logs, stack_services,
 };
 use crate::services::public_ip;
 use crate::services::server_executor::ServerExecutor;
 use crate::services::templates::{self, ResolveOptions, TemplateDefaults};
 use crate::services::terminal;
+use os::docker::DockerCli;
+use os::docker::query::filter::ContainerFilter;
 
 const CONTAINER_TIMEOUT: Duration = Duration::from_secs(60);
 
@@ -747,15 +749,63 @@ pub async fn clear_deployments(
     Ok(redirect!(show, &service).with("status", status))
 }
 
+/// The output of one member of a compose stack, looked up among the stack's own so a request cannot
+/// name any other container on the host.
+async fn member_logs(docker: &DockerCli, stack: &ComposePlan, member: &str) -> laravel::Result<String> {
+    let failed = |error| remote_failed("logs", error);
+    let gone = || {
+        ApiError::response(
+            StatusCode::NOT_FOUND,
+            "container_not_found",
+            "That container is no longer part of this stack.",
+        )
+    };
+
+    if stack.stack {
+        let name = format!("{}_{member}", stack.project);
+        if !stack_services(docker, &stack.project)
+            .await
+            .map_err(failed)?
+            .contains(&name)
+        {
+            return Err(gone());
+        }
+        let out = docker.services().logs(name).tail("200").run().await.map_err(failed)?;
+        return Ok(out.stdout + &out.stderr);
+    }
+
+    let listed = docker
+        .containers()
+        .ps()
+        .all()
+        .filter(ContainerFilter::Label(
+            "com.docker.compose.project".into(),
+            stack.project.clone(),
+        ))
+        .format("{{.Names}}")
+        .run()
+        .await
+        .map_err(failed)?;
+    if !listed.stdout.lines().any(|name| name.trim() == member) {
+        return Err(gone());
+    }
+    docker.container(member).logs().tail(200).output().await.map_err(failed)
+}
+
 pub async fn logs(
     Authenticated(user): Authenticated<User>,
     service: Service,
+    Query(query): Query<ContainerLogsQuery>,
 ) -> laravel::Result<Json<ContainerLogsResponse>> {
     let (service, executor) = load_authorized_service(&user, service.id, ServicePolicy::view).await?;
     let docker = executor.docker(CONTAINER_TIMEOUT);
     // `output` joins stdout with stderr, where `docker logs` replays the container's own stderr.
     let logs = if service.kind == ServiceKind::Compose {
         let stack = stack(&service)?;
+        if let Some(member) = &query.container {
+            let logs = member_logs(&docker, &stack, member).await?;
+            return Ok(Json(ContainerLogsResponse { logs }));
+        }
         if stack.stack {
             stack_logs(&docker, &stack.project, 200).await
         } else {

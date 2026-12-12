@@ -1,4 +1,4 @@
-use app::jobs::setup_server::ensure_traefik;
+use app::jobs::setup_server::{agent_note, ensure_traefik};
 use app::models::{
     AgentCommand, AgentCommandStatus, AgentStatus, ProxyStatus, Server, ServerSetup, ServerSetupStatus, User,
 };
@@ -195,4 +195,19 @@ async fn a_traefik_failure_is_only_a_warning(_app: Application) -> laravel::Resu
     assert_eq!(server.proxy_status, ProxyStatus::Error);
 
     Ok(())
+}
+
+#[test]
+fn the_completion_message_names_the_host_build_or_says_it_was_not_updated() {
+    let build = Some("0.1.1+5565edd76811");
+
+    assert_eq!(agent_note(build, true), "agent 0.1.1+5565edd76811 connected");
+    assert_eq!(
+        agent_note(build, false),
+        "agent 0.1.1+5565edd76811 installed, not connected yet"
+    );
+    assert_eq!(
+        agent_note(None, false),
+        "host agent not installed or updated, see the log"
+    );
 }

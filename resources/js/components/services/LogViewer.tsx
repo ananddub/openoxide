@@ -7,7 +7,7 @@ import { hasAnsi, parseJsonLine, renderMessage, stripAnsi } from '../../lib/logF
 import { Button } from '../ui/button';
 
 const TIME_PATTERN = /^\[?(?:\d{4}-\d{2}-\d{2}[T ])?\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?\]?\s+/;
-const SURFACE = 'bg-muted-solid dark:bg-sidebar';
+export const LOG_SURFACE = 'bg-muted-solid dark:bg-sidebar';
 
 function parseLine(line: string, index: number) {
     const time = TIME_PATTERN.exec(line)?.[0] ?? '';
@@ -38,6 +38,7 @@ export function LogViewer({
     live = false,
     emptyText,
     lineClassName,
+    filter,
     actions,
     className,
     bodyClassName,
@@ -46,6 +47,8 @@ export function LogViewer({
     live?: boolean;
     emptyText: ReactNode;
     lineClassName?: (line: string) => string;
+    /** Narrows which output `logs` holds; shown beside the line count. */
+    filter?: ReactNode;
     actions?: ReactNode;
     className?: string;
     bodyClassName?: string;
@@ -107,6 +110,8 @@ export function LogViewer({
                     {live && <span className="size-1.5 animate-pulse rounded-full bg-warning-solid" />}
                     {needle ? `${visible.length} of ${plural(lines.length, 'line')}` : plural(lines.length, 'line')}
                 </span>
+
+                {filter}
 
                 <div className="relative ml-auto min-w-40 flex-1 sm:max-w-64">
                     <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -176,7 +181,7 @@ export function LogViewer({
                 }}
                 className={cn(
                     'min-h-0 flex-1 overflow-auto py-2 font-mono text-xs leading-5 text-foreground',
-                    SURFACE,
+                    LOG_SURFACE,
                     bodyClassName,
                 )}
             >
@@ -189,7 +194,7 @@ export function LogViewer({
                                         style={{ minWidth: `calc(${gutter} + 1.5rem)` }}
                                         className={cn(
                                             'sticky left-0 shrink-0 border-r border-border pr-3 text-right text-muted-foreground/60 select-none',
-                                            SURFACE,
+                                            LOG_SURFACE,
                                         )}
                                     >
                                         {l.number}

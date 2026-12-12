@@ -1,10 +1,16 @@
 import { router } from '@inertiajs/react';
-import { Check } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { toast } from '../../lib/toast';
 import { type EnvRow, EnvRowsCard, parseEnv, serializeEnv } from '../projects/EnvRowsCard';
+import {
+    VARIABLES_BODY_CLS,
+    VARIABLES_FOOTER_CLS,
+    VARIABLES_SHEET_CLS,
+    VariablesSheetHeader,
+} from '../projects/VariablesSheetHeader';
+import { ServiceIcon } from '../shared/ServiceIcon';
 import { Button } from '../ui/button';
-import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '../ui/sheet';
+import { Sheet, SheetContent, SheetFooter } from '../ui/sheet';
 import { baseUpdatePayload, type ServiceDetail } from './types';
 
 interface EnvironmentSheetProps {
@@ -61,30 +67,24 @@ function EnvironmentSheetBody({ service }: { service: ServiceDetail }) {
         return () => window.removeEventListener('keydown', onKey);
     }, []);
 
-    return (
-        <SheetContent className="gap-0 p-0 sm:data-[side=right]:w-[640px]">
-            <SheetHeader className="px-5 pt-5 pb-4">
-                <SheetTitle>Environment variables</SheetTitle>
-                <SheetDescription>
-                    KEY=VALUE pairs injected at build and runtime — redeploy or rebuild this service to apply them.
-                </SheetDescription>
-            </SheetHeader>
+    const fileName = envFileName(service);
 
-            <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-5 pt-4 pb-5">
-                <EnvRowsCard
-                    rows={rows}
-                    onRowsChange={setRows}
-                    fileName={envFileName(service)}
-                    isModified={isModified}
-                />
+    return (
+        <SheetContent className={VARIABLES_SHEET_CLS}>
+            <VariablesSheetHeader state={isModified ? 'unsaved' : saved ? 'saved' : null} fileName={fileName}>
+                <span className="flex items-center gap-1.5 font-medium text-foreground">
+                    <ServiceIcon service={service} className="size-4" />
+                    {service.name}
+                </span>
+                <span>Injected at build and runtime</span>
+            </VariablesSheetHeader>
+
+            <div className={VARIABLES_BODY_CLS}>
+                <EnvRowsCard rows={rows} onRowsChange={setRows} fileName={fileName} flush />
             </div>
 
-            <SheetFooter className="px-5 py-4">
-                {saved && (
-                    <span className="mr-auto flex items-center gap-1 text-xs font-medium text-emerald-700 dark:text-emerald-400">
-                        <Check className="size-3.5" /> Saved
-                    </span>
-                )}
+            <SheetFooter className={VARIABLES_FOOTER_CLS}>
+                <p className="mr-auto text-xs text-muted-foreground">Redeploy or rebuild to apply changes.</p>
                 <Button
                     type="button"
                     onClick={handleSave}
