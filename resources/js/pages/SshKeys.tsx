@@ -1,19 +1,6 @@
 import { RowMenu } from '../components/ListKit';
 import { Head, router, useForm, useHttp } from '@inertiajs/react';
-import {
-    Check,
-    Copy,
-    Download,
-    Eye,
-    EyeOff,
-    Filter,
-    Loader2,
-    Plus,
-    RefreshCw,
-    ShieldCheck,
-    Sparkles,
-    Terminal,
-} from 'lucide-react';
+import { Check, Copy, Download, Eye, EyeOff, Filter, Loader2, Plus, RefreshCw, Sparkles, Terminal } from 'lucide-react';
 import { type FormEvent, useMemo, useState } from 'react';
 import { toast } from '../lib/toast';
 import {
@@ -38,6 +25,7 @@ import { Button } from '../components/ui/button';
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '../components/ui/sheet';
 import { copyText } from '../lib/clipboard';
 import { DataTable, PaginationFooter, Th, Tr, Td, usePagination, CellTitle } from '../components/ui/table';
+import { type SearchSelectOption } from '../components/ui/search-select';
 import { SshKeyIcon } from '../components/shared/ResourceIcons';
 
 interface SshKeyDetails {
@@ -57,14 +45,7 @@ interface SshKey {
     updated_at?: string;
 }
 
-const TYPE_FILTERS = [
-    { value: 'All', label: 'All Types' },
-    { value: 'ED25519', label: 'Ed25519' },
-    { value: 'RSA', label: 'RSA' },
-    { value: 'ECDSA', label: 'ECDSA' },
-] as const;
-
-type TypeFilter = (typeof TYPE_FILTERS)[number]['value'];
+type TypeFilter = 'All' | 'ED25519' | 'RSA';
 
 function getKeyType(pubKey: string): string {
     const trimmed = pubKey.trim();
@@ -74,11 +55,30 @@ function getKeyType(pubKey: string): string {
     return 'KEY';
 }
 
+const KEY_TYPE_DOT_COLORS: Record<string, string> = {
+    RSA: 'bg-emerald-500',
+    ED25519: 'bg-sky-500',
+    ECDSA: 'bg-amber-500',
+};
+
+function KeyTypeDot({ keyType }: { keyType: string }) {
+    const dotColor = KEY_TYPE_DOT_COLORS[keyType] ?? 'bg-zinc-400 dark:bg-zinc-500';
+    return <span className={`size-1.5 rounded-full ${dotColor}`} aria-hidden="true" />;
+}
+
+const TYPE_FILTERS: ReadonlyArray<SearchSelectOption & { value: TypeFilter }> = [
+    { value: 'All', label: 'All Types' },
+    { value: 'ED25519', label: 'Ed25519', icon: <KeyTypeDot keyType="ED25519" /> },
+    { value: 'RSA', label: 'RSA', icon: <KeyTypeDot keyType="RSA" /> },
+];
+
 function KeyTypeBadge({ pubKey }: { pubKey: string }) {
+    const keyType = getKeyType(pubKey);
+
     return (
-        <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] text-emerald-700 dark:text-emerald-400">
-            <ShieldCheck className="size-2.5" />
-            {getKeyType(pubKey)}
+        <span className="inline-flex shrink-0 items-center gap-1.5 font-mono text-[11px] text-foreground/80">
+            <KeyTypeDot keyType={keyType} />
+            {keyType}
         </span>
     );
 }
