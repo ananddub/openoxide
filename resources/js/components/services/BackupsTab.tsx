@@ -83,6 +83,11 @@ export function BackupsTab({
     const [query, setQuery] = useState('');
     const [view, setView] = useViewMode('backupstab', 'grid');
     const [sheetOpen, setSheetOpen] = useState(false);
+    const [editing, setEditing] = useState<ServiceBackupItem | null>(null);
+    const openEdit = (b: ServiceBackupItem) => {
+        setEditing(b);
+        setSheetOpen(true);
+    };
 
     const q = query.trim().toLowerCase();
     const visible = useMemo(
@@ -188,7 +193,7 @@ export function BackupsTab({
                                     </span>
                                 }
                             >
-                                <CardMenu label={b.name} onDelete={() => deleteBackup(b.id)}>
+                                <CardMenu label={b.name} onEdit={() => openEdit(b)} onDelete={() => deleteBackup(b.id)}>
                                     {backupItems(b)}
                                 </CardMenu>
                             </CardHeader>
@@ -258,7 +263,7 @@ export function BackupsTab({
                                 <LastRun backup={b} />
                             </Td>
                             <Td align="right">
-                                <RowMenu label={b.name} onDelete={() => deleteBackup(b.id)}>
+                                <RowMenu label={b.name} onEdit={() => openEdit(b)} onDelete={() => deleteBackup(b.id)}>
                                     {backupItems(b)}
                                 </RowMenu>
                             </Td>
@@ -271,9 +276,13 @@ export function BackupsTab({
                 service={service}
                 mounts={mounts}
                 destinations={destinations}
-                backup={null}
+                key={editing?.id ?? 'new'}
+                backup={editing}
                 open={sheetOpen}
-                onOpenChange={setSheetOpen}
+                onOpenChange={(open) => {
+                    setSheetOpen(open);
+                    if (!open) setEditing(null);
+                }}
             />
         </div>
     );

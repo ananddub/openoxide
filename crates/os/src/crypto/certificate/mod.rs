@@ -1,7 +1,6 @@
 mod expiry;
 mod handle;
 mod public_key;
-mod temp_files;
 mod types;
 mod validate;
 
@@ -12,7 +11,6 @@ pub use validate::CertificatePairValidationBuilder;
 
 pub(crate) use expiry::certificate_expiry;
 pub(crate) use public_key::{PublicKeyBuilder, PublicKeySource};
-pub(crate) use temp_files::TemporaryPemFiles;
 
 use crate::exec::{ExecError, ExecResult};
 

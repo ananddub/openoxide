@@ -175,6 +175,9 @@ function DomainCardItem({
                         <MoreVertical className="size-4" />
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end" className="w-44">
+                        <DropdownMenuItem className="cursor-pointer gap-2" onClick={onEdit}>
+                            <Edit2 className="size-3.5" /> Edit route
+                        </DropdownMenuItem>
                         <DropdownMenuItem
                             className="cursor-pointer gap-2"
                             onClick={() => window.open(url, '_blank', 'noopener,noreferrer')}
@@ -196,9 +199,6 @@ function DomainCardItem({
                                 <ShieldCheck className="size-3.5" />
                             )}
                             {validating ? 'Validating…' : 'Validate DNS'}
-                        </DropdownMenuItem>
-                        <DropdownMenuItem className="cursor-pointer gap-2" onClick={onEdit}>
-                            <Edit2 className="size-3.5" /> Edit route
                         </DropdownMenuItem>
                         <DropdownMenuSeparator />
                         <DropdownMenuItem

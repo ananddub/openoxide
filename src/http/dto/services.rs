@@ -294,6 +294,16 @@ pub struct SaveServiceSecurity {
 
 #[laravel::input]
 #[validate(authenticated)]
+pub struct UpdateServiceSecurity {
+    #[validate(required, max_length(120))]
+    pub username: String,
+    // Blank keeps the current password.
+    #[validate(max_length(72))]
+    pub password: Option<String>,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
 pub struct SaveServiceBackup {
     pub destination_id: Option<u64>,
     #[validate(required, max_length(120))]

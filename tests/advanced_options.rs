@@ -184,6 +184,25 @@ async fn basic_auth_and_redirects_are_saved_and_routed(app: Application) -> lara
 
     let users = ServiceSecurity::query().get().await?;
     assert!(users[0].password_hash.starts_with("$2"), "the proxy verifies bcrypt");
+
+    let original_hash = users[0].password_hash.clone();
+    app.patch(format!("/service-security/{}", users[0].id))
+        .acting_as(&user)
+        .json(serde_json::json!({ "username": "root", "password": "" }))
+        .await
+        .assert_redirect_to(format!("/services/{}", service.id));
+    let renamed = ServiceSecurity::find_or_fail(users[0].id).await?;
+    assert_eq!(renamed.username, "root");
+    assert_eq!(renamed.password_hash, original_hash, "blank password keeps the hash");
+    app.patch(format!("/service-security/{}", users[0].id))
+        .acting_as(&user)
+        .json(serde_json::json!({ "username": "root", "password": "new-secret-pass" }))
+        .await
+        .assert_redirect_to(format!("/services/{}", service.id));
+    assert_ne!(
+        ServiceSecurity::find_or_fail(users[0].id).await?.password_hash,
+        original_hash
+    );
     let redirects = ServiceRedirect::query().get().await?;
     let domain = create!(ServiceDomain {
         service_id: service.id,

@@ -19,7 +19,7 @@ pub use crate::services::deploy::{
 };
 use crate::services::deploy::{
     RepositoryAuth, apply_options, execute, generate_password, needs_password, registry_sign_in, released,
-    resolve_auth, restore_previous, secret_values, stack_env,
+    resolve_auth, restore_previous, secret_values,
 };
 use crate::services::server_executor::{Route, ServerExecutor};
 use crate::services::{routing, vault};
@@ -111,17 +111,11 @@ async fn deploy(
         }
         let auth = resolve_auth(service, &plan).await?;
         let server_executor = ServerExecutor::new(&server)?;
-        // The gRPC host only runs docker, git, mkdir, test, tee and a few archive commands, and refuses git
-        // credentials, so buildpack tools and private repositories need SSH.
-        // Stack variables are passed through `env`, which it does not run either.
-        let needs_ssh = auth.is_some()
-            || matches!(&plan, DeployPlan::App { build, .. } if build.tool.is_some())
-            || matches!(&plan, DeployPlan::Compose(compose) if compose.stack && !stack_env(&compose.env_file).is_empty());
-        let (executor, via) = if needs_ssh || server_executor.route() == Route::Ssh {
-            (server_executor.ssh_command_executor().await?, "SSH")
-        } else {
-            (server_executor.command_executor().await?, "gRPC host")
+        let via = match server_executor.route() {
+            Route::Grpc => "gRPC host",
+            Route::Ssh => "SSH",
         };
+        let executor = server_executor.command_executor().await?;
         let mut secrets = secret_values(service, &env_text);
         secrets.extend(vault_secrets.into_iter().filter(|secret| secret.len() >= 3));
         secrets.extend(registry.iter().map(|registry| registry.password.clone()));

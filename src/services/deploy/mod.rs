@@ -2,6 +2,7 @@
 
 pub mod archive;
 pub mod detect;
+mod dump;
 mod engine;
 mod execute;
 mod options;
@@ -13,6 +14,7 @@ mod secrets;
 mod source;
 mod stack;
 
+pub use dump::DatabaseDump;
 pub use options::{
     Healthcheck, LOG_DRIVERS, RESTART_POLICIES, RuntimeOptions, apply_options, is_file_name, parse_labels,
     parse_networks,

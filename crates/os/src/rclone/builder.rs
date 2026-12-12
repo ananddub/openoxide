@@ -383,7 +383,23 @@ impl RcloneBuilder {
         }
     }
 
+    /// `env NAME=value… rclone <args>`: the program-and-arguments form for hosts that have no shell
+    /// to hand a command string to (the gRPC host, which runs rclone from its toolbox).
+    pub fn to_env_command(&self) -> Vec<String> {
+        let (args, envs) = self.build();
+        let mut envs: Vec<_> = envs.into_iter().map(|(k, v)| format!("{k}={v}")).collect();
+        envs.sort();
+        let mut command = vec!["env".to_string()];
+        command.extend(envs);
+        command.push("rclone".to_string());
+        command.extend(args);
+        command
+    }
+
     pub async fn execute(self, executor: &CommandExecutor) -> ExecResult<ExecOutput> {
+        if matches!(executor, CommandExecutor::Agent(_)) {
+            return executor.run("env", &self.to_env_command()[1..]).await;
+        }
         let cmd = self.to_command_string();
         executor.run("sh", &["-c", &cmd]).await
     }
@@ -393,6 +409,9 @@ impl RcloneBuilder {
         executor: &CommandExecutor,
         cancel: &CancellationToken,
     ) -> ExecResult<ExecOutput> {
+        if matches!(executor, CommandExecutor::Agent(_)) {
+            return executor.run_cancelled("env", &self.to_env_command()[1..], cancel).await;
+        }
         let cmd = self.to_command_string();
         executor.run_cancelled("sh", &["-c", &cmd], cancel).await
     }

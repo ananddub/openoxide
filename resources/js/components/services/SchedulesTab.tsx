@@ -53,6 +53,11 @@ export function SchedulesTab({ service, schedules }: { service: ServiceDetail; s
     const [stateFilter, setStateFilter] = useState('all');
     const [view, setView] = useViewMode('schedulestab', 'grid');
     const [sheetOpen, setSheetOpen] = useState(false);
+    const [editing, setEditing] = useState<ScheduleItem | null>(null);
+    const openEdit = (job: ScheduleItem) => {
+        setEditing(job);
+        setSheetOpen(true);
+    };
     const [historyId, setHistoryId] = useState<number | null>(null);
 
     const q = query.trim().toLowerCase();
@@ -178,7 +183,11 @@ export function SchedulesTab({ service, schedules }: { service: ServiceDetail; s
                                     </span>
                                 }
                             >
-                                <CardMenu label={job.name} onDelete={() => deleteSchedule(service.id, job.id)}>
+                                <CardMenu
+                                    label={job.name}
+                                    onEdit={() => openEdit(job)}
+                                    onDelete={() => deleteSchedule(service.id, job.id)}
+                                >
                                     {jobItems(job)}
                                 </CardMenu>
                             </CardHeader>
@@ -239,7 +248,11 @@ export function SchedulesTab({ service, schedules }: { service: ServiceDetail; s
                                 </StatusBadge>
                             </Td>
                             <Td align="right">
-                                <RowMenu label={job.name} onDelete={() => deleteSchedule(service.id, job.id)}>
+                                <RowMenu
+                                    label={job.name}
+                                    onEdit={() => openEdit(job)}
+                                    onDelete={() => deleteSchedule(service.id, job.id)}
+                                >
                                     {jobItems(job)}
                                 </RowMenu>
                             </Td>
@@ -252,7 +265,16 @@ export function SchedulesTab({ service, schedules }: { service: ServiceDetail; s
                 schedule={schedules.find((s) => s.id === historyId) ?? null}
                 onClose={() => setHistoryId(null)}
             />
-            <ScheduleSheet service={service} schedule={null} open={sheetOpen} onOpenChange={setSheetOpen} />
+            <ScheduleSheet
+                key={editing?.id ?? 'new'}
+                service={service}
+                schedule={editing}
+                open={sheetOpen}
+                onOpenChange={(open) => {
+                    setSheetOpen(open);
+                    if (!open) setEditing(null);
+                }}
+            />
         </div>
     );
 }

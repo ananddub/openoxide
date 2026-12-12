@@ -159,11 +159,49 @@ fn golden_generated_scripts_for_every_engine() {
     );
     assert_eq!(check(&libsql), "set -e\ntest '-d' '/var/lib/sqld'\n");
 
-    let redis = DatabaseDumper::Redis { target: target() };
+    let redis = DatabaseDumper::Redis {
+        target: target(),
+        password: None,
+    };
     assert_eq!(
         dump(&redis),
         "set -eo pipefail\nredis-cli 'BGSAVE'\nsleep '1'\ncat '/data/dump.rdb' | gzip\n"
     );
     assert_eq!(restore(&redis), "set -eo pipefail\ngunzip > '/data/dump.rdb'\n");
     assert_eq!(check(&redis), "set -e\nredis-cli 'PING'\n");
+}
+
+#[test]
+fn containers_are_found_by_swarm_label_name_or_openoxide_labels() {
+    let dumper = DatabaseDumper::Postgres {
+        creds: DbCredentials {
+            user: "u".into(),
+            password: "p".into(),
+            database: "d".into(),
+        },
+        target: ContainerTarget {
+            service_name: "openoxide-svc-12".into(),
+        },
+    };
+    let filters: Vec<String> = dumper.container_filters().iter().map(ToString::to_string).collect();
+    assert_eq!(
+        filters,
+        [
+            "label=com.docker.swarm.service.name=openoxide-svc-12",
+            "name=^openoxide-svc-12$",
+            "label=io.openoxide.service=openoxide-svc-12",
+            "label=openoxide.service_id=12",
+        ]
+    );
+    assert_eq!(pg("u", "p", "d").container_filters().len(), 3);
+}
+
+#[test]
+fn a_redis_password_travels_in_the_environment() {
+    let redis = DatabaseDumper::Redis {
+        target: target(),
+        password: Some("s3cret".into()),
+    };
+    assert_eq!(redis.secret_env(), Some(("REDISCLI_AUTH", "s3cret".into())));
+    assert!(!redis.inner_dump_command(&executor()).contains("s3cret"));
 }

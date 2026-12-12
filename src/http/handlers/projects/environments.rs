@@ -1,10 +1,10 @@
 use laravel::auth::Authenticated;
-use laravel::model::create;
+use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::validation::invalid;
 
 use crate::events::AuditRecorded;
-use crate::http::dto::environments::SaveEnvironment;
+use crate::http::dto::environments::{SaveEnvironment, UpdateEnvironment};
 use crate::http::handlers::projects;
 use crate::models::{Environment, EnvironmentPolicy, Project, ProjectPolicy, Service, User};
 
@@ -34,6 +34,37 @@ pub async fn store(
     .await;
 
     Ok(redirect!(projects::show, &project).with("status", "Environment created."))
+}
+
+pub async fn update(
+    Authenticated(user): Authenticated<User>,
+    environment: Environment,
+    Valid(form): Valid<UpdateEnvironment>,
+) -> laravel::Result<Redirect> {
+    let mut env = Environment::query()
+        .with(Environment::project)
+        .find_or_fail(environment.id)
+        .await?;
+    user.authorize(EnvironmentPolicy::update, &env).await?;
+    let project_id = env.project_id;
+
+    update!(env {
+        name: &form.name,
+        description: form.description.as_deref(),
+    })
+    .await?;
+
+    AuditRecorded::emit(
+        &user,
+        "environment.updated",
+        "deployments",
+        "environment",
+        Some(&form.name),
+        None,
+    )
+    .await;
+
+    Ok(redirect!(projects::show, project_id).with("status", "Environment updated."))
 }
 
 pub async fn destroy(Authenticated(user): Authenticated<User>, environment: Environment) -> laravel::Result<Redirect> {

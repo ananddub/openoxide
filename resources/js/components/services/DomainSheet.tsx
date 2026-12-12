@@ -1,5 +1,5 @@
 import { router } from '@inertiajs/react';
-import { CheckCircle2, KeyRound, Loader2, LockOpen, ShieldCheck, Trash2, TriangleAlert, Wand2 } from 'lucide-react';
+import { CheckCircle2, KeyRound, Loader2, LockOpen, ShieldCheck, TriangleAlert, Wand2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { csrfToken } from '../../lib/csrfToken';
 import { toast } from '../../lib/toast';
@@ -354,19 +354,7 @@ function DomainForm({ service, servers, domain, defaultServiceName, onClose }: D
                     </label>
                 </div>
             </div>
-            <SheetFooter className="justify-between">
-                <div>
-                    {domain && (
-                        <Button
-                            type="button"
-                            variant="outline"
-                            onClick={() => deleteDomain(domain.id, onClose)}
-                            className="text-destructive hover:text-destructive"
-                        >
-                            <Trash2 className="size-4" /> Delete
-                        </Button>
-                    )}
-                </div>
+            <SheetFooter>
                 <Button type="button" onClick={saveDomain} disabled={saving}>
                     {saving ? 'Saving…' : domain ? 'Save changes' : 'New Domain'}
                 </Button>

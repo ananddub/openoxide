@@ -11,6 +11,8 @@ RUN apk add --no-cache \
     docker-cli-compose \
     git \
     openssh-client \
+    openssl \
+    rclone \
     tar
 
 CMD ["sleep", "infinity"]

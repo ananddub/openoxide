@@ -82,6 +82,21 @@ async fn owner_can_save_and_clear_variables_in_an_environment_without_services(
     let environment = project.environments().first().await?.expect("environment should exist");
     assert_eq!(environment.services().count().await?, 0);
 
+    let environment_url = format!("/environments/{}", environment.id);
+    app.patch(&environment_url)
+        .acting_as(&other_user)
+        .form([("name", "hijacked")])
+        .await
+        .assert_status(403);
+    app.patch(&environment_url)
+        .acting_as(&owner)
+        .form([("name", "staging"), ("description", "Pre-prod")])
+        .await
+        .assert_redirect_to(format!("/projects/{}", project.id));
+    let renamed = Environment::find_or_fail(environment.id).await?;
+    assert_eq!(renamed.name, "staging");
+    assert_eq!(renamed.description.as_deref(), Some("Pre-prod"));
+
     let variables_url = format!("/environments/{}/variables", environment.id);
     let project_url = format!("/projects/{}", project.id);
     let variables = "APP_MODE=production\nEMPTY=\nTOKEN=a=b";

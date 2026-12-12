@@ -11,6 +11,7 @@ import {
     Layers,
     Layers2,
     LayoutTemplate,
+    Pencil,
     Plus,
     RefreshCw,
     Rocket,
@@ -213,6 +214,7 @@ export default function ProjectShow({
 
     // Create Environment Sheet state
     const [envSheetOpen, setEnvSheetOpen] = useState(false);
+    const [editingEnv, setEditingEnv] = useState<EnvironmentItem | null>(null);
 
     // Env Vars quick modal/sheet
     const [envVarsSheetOpen, setEnvVarsSheetOpen] = useState(false);
@@ -387,6 +389,18 @@ export default function ProjectShow({
                             ]}
                         />
 
+                        {activeEnv && (
+                            <Button
+                                variant="ghost"
+                                size="icon"
+                                title={`Edit ${activeEnv.name}`}
+                                className="size-8 text-muted-foreground"
+                                onClick={() => setEditingEnv(activeEnv)}
+                            >
+                                <Pencil className="size-3.5" />
+                            </Button>
+                        )}
+
                         {activeEnv && activeEnv.name !== 'production' && (
                             <Button
                                 variant="ghost"
@@ -539,7 +553,15 @@ export default function ProjectShow({
             )}
 
             {/* Create Environment Sheet */}
-            <CreateEnvSheet open={envSheetOpen} projectId={project.id} onClose={() => setEnvSheetOpen(false)} />
+            <CreateEnvSheet
+                open={envSheetOpen || editingEnv !== null}
+                projectId={project.id}
+                environment={editingEnv}
+                onClose={() => {
+                    setEnvSheetOpen(false);
+                    setEditingEnv(null);
+                }}
+            />
 
             {/* Environment Variables Sheet (matching openoxide EnvVariablesSheet + EnvRowsCard) */}
             {envVarsSheetOpen && activeEnv && (
@@ -1033,27 +1055,50 @@ function EditServiceSheet({
     );
 }
 
-function CreateEnvSheet({ open, projectId, onClose }: { open: boolean; projectId: number; onClose: () => void }) {
+function CreateEnvSheet({
+    open,
+    projectId,
+    environment,
+    onClose,
+}: {
+    open: boolean;
+    projectId: number;
+    environment: EnvironmentItem | null;
+    onClose: () => void;
+}) {
     const form = useForm({ name: '', description: '' });
+    const { setData, reset } = form;
+
+    useEffect(() => {
+        if (open)
+            setData({
+                name: environment?.name ?? '',
+                description: environment?.description ?? '',
+            });
+    }, [open, environment, setData]);
 
     const submit = (e: FormEvent) => {
         e.preventDefault();
-        form.post(`/projects/${projectId}/environments`, {
+        const options = {
             preserveScroll: true,
             onSuccess: () => {
-                form.reset();
+                reset();
                 onClose();
             },
-        });
+        };
+        if (environment) form.patch(`/environments/${environment.id}`, options);
+        else form.post(`/projects/${projectId}/environments`, options);
     };
 
     return (
         <Sheet open={open} onOpenChange={(o) => !o && onClose()}>
             <SheetContent>
                 <SheetHeader>
-                    <SheetTitle>New Environment</SheetTitle>
+                    <SheetTitle>{environment ? 'Edit Environment' : 'New Environment'}</SheetTitle>
                     <SheetDescription>
-                        Create an isolated environment (e.g. staging, preview, qa) inside this project.
+                        {environment
+                            ? 'Rename this environment or update its description.'
+                            : 'Create an isolated environment (e.g. staging, preview, qa) inside this project.'}
                     </SheetDescription>
                 </SheetHeader>
                 <form id="create-env-form" onSubmit={submit} className="flex-1 space-y-4 px-6 py-5">
@@ -1066,6 +1111,7 @@ function CreateEnvSheet({ open, projectId, onClose }: { open: boolean; projectId
                             onChange={(e) => form.setData('name', e.target.value)}
                             className={INPUT_CLS}
                         />
+                        {form.errors.name && <p className="text-xs text-danger">{form.errors.name}</p>}
                     </WizardField>
                     <WizardField label="Description" optional>
                         <textarea
@@ -1079,7 +1125,7 @@ function CreateEnvSheet({ open, projectId, onClose }: { open: boolean; projectId
                 </form>
                 <SheetFooter>
                     <Button type="submit" form="create-env-form" disabled={form.processing || !form.data.name.trim()}>
-                        Create Environment
+                        {environment ? 'Save Changes' : 'Create Environment'}
                     </Button>
                 </SheetFooter>
             </SheetContent>

@@ -5,6 +5,7 @@ import {
     Copy,
     Download,
     Eye,
+    EyeOff,
     Filter,
     Loader2,
     Plus,
@@ -38,6 +39,14 @@ import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetT
 import { copyText } from '../lib/clipboard';
 import { DataTable, PaginationFooter, Th, Tr, Td, usePagination, CellTitle } from '../components/ui/table';
 import { SshKeyIcon } from '../components/shared/ResourceIcons';
+
+interface SshKeyDetails {
+    id: number;
+    name: string;
+    public_key: string;
+    private_key: string;
+    fingerprint?: string | null;
+}
 
 interface SshKey {
     id: number;
@@ -135,6 +144,13 @@ export default function SshKeys({ keys }: { keys: SshKey[] }) {
     const [view, setView] = useViewMode('sshkeys', 'grid');
     const [createOpen, setCreateOpen] = useState(false);
     const [viewTarget, setViewTarget] = useState<SshKey | null>(null);
+    const [editTarget, setEditTarget] = useState<SshKey | null>(null);
+    const editForm = useForm({ name: '', public_key: '', private_key: '' });
+    const detailsHttp = useHttp<Record<string, never>, SshKeyDetails>({});
+    const [details, setDetails] = useState<SshKeyDetails | null>(null);
+    const [detailsLoading, setDetailsLoading] = useState(false);
+    const [revealPrivate, setRevealPrivate] = useState(false);
+    const [copiedPrivate, setCopiedPrivate] = useState(false);
     const [deleteTarget, setDeleteTarget] = useState<SshKey | null>(null);
     const [copiedId, setCopiedId] = useState<number | null>(null);
     const [copiedAuth, setCopiedAuth] = useState(false);
@@ -207,6 +223,60 @@ export default function SshKeys({ keys }: { keys: SshKey[] }) {
         setTimeout(() => setCopiedAuth(false), 1500);
     };
 
+    const loadDetails = (key: SshKey, onLoaded?: (loaded: SshKeyDetails) => void) => {
+        setDetails(null);
+        setRevealPrivate(false);
+        setDetailsLoading(true);
+        void detailsHttp.get(`/ssh-keys/${key.id}`, {
+            onSuccess: (response: unknown) => {
+                const loaded = response as SshKeyDetails;
+                setDetails(loaded);
+                onLoaded?.(loaded);
+            },
+            onError: () => toast.error('Failed to load SSH key'),
+            onFinish: () => setDetailsLoading(false),
+        });
+    };
+
+    const openView = (key: SshKey | null) => {
+        setViewTarget(key);
+        if (key) loadDetails(key);
+        else setDetails(null);
+    };
+
+    const openEdit = (key: SshKey | null) => {
+        setEditTarget(key);
+        setRevealPrivate(false);
+        editForm.setData({ name: key?.name ?? '', public_key: key?.public_key ?? '', private_key: '' });
+        editForm.clearErrors();
+        if (key) {
+            loadDetails(key, (loaded) =>
+                editForm.setData({
+                    name: loaded.name,
+                    public_key: loaded.public_key,
+                    private_key: loaded.private_key,
+                }),
+            );
+        } else {
+            setDetails(null);
+        }
+    };
+
+    const copyPrivateKey = async () => {
+        if (!details?.private_key || !(await copyText(details.private_key))) return;
+        setCopiedPrivate(true);
+        toast.success('Private key copied!');
+        setTimeout(() => setCopiedPrivate(false), 1500);
+    };
+
+    const submitEdit = (e: FormEvent) => {
+        e.preventDefault();
+        if (!editTarget) return;
+        editForm.patch(`/ssh-keys/${editTarget.id}`, {
+            onSuccess: () => openEdit(null),
+        });
+    };
+
     const confirmDelete = () => {
         if (!deleteTarget) return;
         router.delete(`/ssh-keys/${deleteTarget.id}`, {
@@ -270,9 +340,13 @@ export default function SshKeys({ keys }: { keys: SshKey[] }) {
                                     title={key.name}
                                     subtitle={`${keyTypeLabel(key.public_key)} key pair`}
                                 >
-                                    <CardMenu label={key.name} onDelete={() => setDeleteTarget(key)}>
-                                        <DropdownMenuItem onClick={() => setViewTarget(key)} className="gap-2 text-xs">
-                                            <Eye className="size-3.5" /> View details
+                                    <CardMenu
+                                        label={key.name}
+                                        onEdit={() => openEdit(key)}
+                                        onDelete={() => setDeleteTarget(key)}
+                                    >
+                                        <DropdownMenuItem onClick={() => openView(key)} className="gap-2 text-xs">
+                                            <Eye className="size-3.5" /> View
                                         </DropdownMenuItem>
                                         <DropdownMenuItem onClick={() => copyKey(key)} className="gap-2 text-xs">
                                             {copiedId === key.id ? (
@@ -293,7 +367,7 @@ export default function SshKeys({ keys }: { keys: SshKey[] }) {
                                         ))}
                                 </CardBody>
                                 <CardFooter at={key.updated_at ?? key.created_at}>
-                                    {getKeyType(key.public_key)}
+                                    <KeyTypeBadge pubKey={key.public_key} />
                                 </CardFooter>
                             </ViewCard>
                         ))}
@@ -317,7 +391,7 @@ export default function SshKeys({ keys }: { keys: SshKey[] }) {
                         footer={<PaginationFooter pagination={pagination} noun="key" />}
                     >
                         {pagination.paged.map((key) => (
-                            <Tr key={key.id} onClick={() => setViewTarget(key)}>
+                            <Tr key={key.id} onClick={() => openView(key)}>
                                 <Td first>
                                     <CellTitle
                                         icon={<SshKeyIcon id={key.id} />}
@@ -336,9 +410,13 @@ export default function SshKeys({ keys }: { keys: SshKey[] }) {
                                     {new Date(key.created_at).toLocaleDateString()}
                                 </Td>
                                 <Td align="right">
-                                    <RowMenu label={key.name} onDelete={() => setDeleteTarget(key)}>
-                                        <DropdownMenuItem onClick={() => setViewTarget(key)} className="gap-2 text-xs">
-                                            <Eye className="size-3.5" /> View details
+                                    <RowMenu
+                                        label={key.name}
+                                        onEdit={() => openEdit(key)}
+                                        onDelete={() => setDeleteTarget(key)}
+                                    >
+                                        <DropdownMenuItem onClick={() => openView(key)} className="gap-2 text-xs">
+                                            <Eye className="size-3.5" /> View
                                         </DropdownMenuItem>
                                         <DropdownMenuItem onClick={() => copyKey(key)} className="gap-2 text-xs">
                                             {copiedId === key.id ? (
@@ -497,18 +575,116 @@ export default function SshKeys({ keys }: { keys: SshKey[] }) {
                 </SheetContent>
             </Sheet>
 
+            <Sheet open={!!editTarget} onOpenChange={(open) => !open && openEdit(null)}>
+                <SheetContent side="right">
+                    <SheetHeader>
+                        <SheetTitle>Edit SSH Key</SheetTitle>
+                        <SheetDescription>
+                            Rename this key or replace its key material. The fingerprint is recomputed on save.
+                        </SheetDescription>
+                    </SheetHeader>
+                    <form
+                        id="ssh-key-edit-form"
+                        onSubmit={submitEdit}
+                        className="flex flex-1 flex-col gap-5 overflow-y-auto px-6 py-6"
+                    >
+                        <div className="flex flex-col gap-1.5">
+                            <label htmlFor="ssh-key-edit-name" className="text-xs font-semibold text-foreground">
+                                Name
+                            </label>
+                            <input
+                                id="ssh-key-edit-name"
+                                type="text"
+                                value={editForm.data.name}
+                                onChange={(e) => editForm.setData('name', e.target.value)}
+                                disabled={editForm.processing}
+                                className="h-9 w-full rounded-md border border-input bg-card px-3 text-sm text-foreground focus:border-ring focus:outline-none"
+                                required
+                                autoFocus
+                            />
+                            {editForm.errors.name && <p className="text-xs text-danger">{editForm.errors.name}</p>}
+                        </div>
+                        <div className="flex flex-col gap-1.5">
+                            <label htmlFor="ssh-key-edit-public" className="text-xs font-semibold text-foreground">
+                                Public Key
+                            </label>
+                            <textarea
+                                id="ssh-key-edit-public"
+                                placeholder="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5..."
+                                value={editForm.data.public_key}
+                                onChange={(e) => editForm.setData('public_key', e.target.value)}
+                                disabled={editForm.processing}
+                                rows={3}
+                                className="max-h-32 min-h-[64px] w-full overflow-y-auto rounded-lg border border-input bg-card p-3 font-mono text-xs break-all text-foreground focus:border-ring focus:outline-none"
+                            />
+                            {editForm.errors.public_key && (
+                                <p className="text-xs text-danger">{editForm.errors.public_key}</p>
+                            )}
+                        </div>
+                        <div className="flex flex-col gap-1.5">
+                            <div className="flex items-center justify-between">
+                                <label htmlFor="ssh-key-edit-private" className="text-xs font-semibold text-foreground">
+                                    Private Key
+                                </label>
+                                <button
+                                    type="button"
+                                    onClick={() => setRevealPrivate((v) => !v)}
+                                    className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+                                >
+                                    {revealPrivate ? <EyeOff className="size-3" /> : <Eye className="size-3" />}
+                                    {revealPrivate ? 'Hide' : 'Reveal'}
+                                </button>
+                            </div>
+                            <textarea
+                                id="ssh-key-edit-private"
+                                placeholder={detailsLoading ? 'Loading…' : '-----BEGIN OPENSSH PRIVATE KEY-----...'}
+                                value={editForm.data.private_key}
+                                onChange={(e) => editForm.setData('private_key', e.target.value)}
+                                disabled={editForm.processing || detailsLoading}
+                                rows={5}
+                                spellCheck={false}
+                                style={
+                                    revealPrivate ? undefined : ({ WebkitTextSecurity: 'disc' } as React.CSSProperties)
+                                }
+                                className="max-h-40 min-h-[96px] w-full overflow-y-auto rounded-lg border border-input bg-card p-3 font-mono text-xs break-all text-foreground focus:border-ring focus:outline-none"
+                            />
+                            {editForm.errors.private_key && (
+                                <p className="text-xs text-danger">{editForm.errors.private_key}</p>
+                            )}
+                        </div>
+                    </form>
+                    <SheetFooter>
+                        <Button
+                            type="submit"
+                            form="ssh-key-edit-form"
+                            disabled={editForm.processing || detailsLoading || !editForm.data.name.trim()}
+                            className="h-10 gap-1.5 px-5"
+                        >
+                            {editForm.processing ? (
+                                <>
+                                    <Loader2 className="size-3.5 animate-spin" />
+                                    Saving…
+                                </>
+                            ) : (
+                                <span>Save Changes</span>
+                            )}
+                        </Button>
+                    </SheetFooter>
+                </SheetContent>
+            </Sheet>
+
             {/* View SSH Key Sheet */}
             <Sheet
                 open={!!viewTarget}
                 onOpenChange={(open) => {
-                    if (!open) setViewTarget(null);
+                    if (!open) openView(null);
                 }}
             >
                 <SheetContent side="right">
                     <SheetHeader>
                         <SheetTitle>{viewTarget?.name}</SheetTitle>
                         <SheetDescription>
-                            Public key, SHA-256 fingerprint, and server authorization command.
+                            Public and private key, SHA-256 fingerprint, and server authorization command.
                         </SheetDescription>
                     </SheetHeader>
                     {viewTarget && (
@@ -564,6 +740,48 @@ export default function SshKeys({ keys }: { keys: SshKey[] }) {
                                 </div>
                                 <pre className="rounded-lg border border-border bg-[#0d1117] p-3 font-mono text-xs break-all whitespace-pre-wrap">
                                     <HighlightedPublicKey pubKey={viewTarget.public_key} />
+                                </pre>
+                            </div>
+                            <div className="flex flex-col gap-1.5">
+                                <div className="flex items-center justify-between">
+                                    <span className="text-xs font-semibold text-foreground">Private Key</span>
+                                    <div className="flex items-center gap-1">
+                                        <Button
+                                            type="button"
+                                            variant="ghost"
+                                            size="sm"
+                                            disabled={!details}
+                                            onClick={() => setRevealPrivate((v) => !v)}
+                                        >
+                                            {revealPrivate ? (
+                                                <EyeOff className="size-3.5" />
+                                            ) : (
+                                                <Eye className="size-3.5" />
+                                            )}
+                                            {revealPrivate ? 'Hide' : 'Reveal'}
+                                        </Button>
+                                        <Button
+                                            type="button"
+                                            variant="ghost"
+                                            size="sm"
+                                            disabled={!details}
+                                            onClick={copyPrivateKey}
+                                        >
+                                            {copiedPrivate ? (
+                                                <Check className="size-3.5 text-emerald-700 dark:text-emerald-400" />
+                                            ) : (
+                                                <Copy className="size-3.5" />
+                                            )}
+                                            {copiedPrivate ? 'Copied' : 'Copy'}
+                                        </Button>
+                                    </div>
+                                </div>
+                                <pre className="max-h-48 overflow-y-auto rounded-lg border border-border bg-[#0d1117] p-3 font-mono text-xs break-all whitespace-pre-wrap text-[#e6edf3]">
+                                    {detailsLoading || !details
+                                        ? 'Loading…'
+                                        : revealPrivate
+                                          ? details.private_key
+                                          : '•'.repeat(48)}
                                 </pre>
                             </div>
                             <div className="overflow-hidden rounded-lg border border-border bg-[#0d1117]">

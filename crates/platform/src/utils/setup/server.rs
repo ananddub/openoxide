@@ -597,11 +597,13 @@ impl ServerSetup {
                 os.service("docker").start();
             }
             cmd("docker", "info");
-            if !os.has_command("rclone") {
+        ));
+        if !self.config.toolbox {
+            steps.extend(sh!(if !os.has_command("rclone") {
                 info!("Installing rclone");
                 os.package("rclone").install().update(true).yes(true);
-            }
-        ));
+            }));
+        }
     }
 
     fn append_build_tool_steps(&self, _steps: &mut Vec<ShellIR>, _os: &OsCli<'_>) {}

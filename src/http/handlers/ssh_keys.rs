@@ -1,12 +1,12 @@
 use laravel::auth::Authenticated;
 use laravel::http::Json;
 use laravel::inertia::{self, Page, props};
-use laravel::model::create;
+use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::validation::invalid;
 
 use crate::events::AuditRecorded;
-use crate::http::dto::ssh_keys::{GenerateSshKey, GeneratedKeyPair, StoreSshKey};
+use crate::http::dto::ssh_keys::{GenerateSshKey, GeneratedKeyPair, SshKeyDetails, StoreSshKey, UpdateSshKey};
 use crate::models::{Server, SshKey, SshKeyPolicy, User};
 
 pub async fn generate(
@@ -81,6 +81,84 @@ pub async fn store(
     .await;
 
     Ok(redirect!(index).with("status", "SSH key saved."))
+}
+
+pub async fn show(Authenticated(user): Authenticated<User>, key: SshKey) -> laravel::Result<Json<SshKeyDetails>> {
+    user.authorize(SshKeyPolicy::view, &key).await?;
+
+    Ok(Json(SshKeyDetails {
+        id: key.id,
+        name: key.name.clone(),
+        public_key: key.public_key.clone(),
+        private_key: key.private_key_encrypted.to_string(),
+        fingerprint: key.fingerprint.clone(),
+    }))
+}
+
+/// The algorithm and base64 body of an OpenSSH public key, ignoring the comment.
+fn key_material(public_key: &str) -> Vec<&str> {
+    public_key.split_whitespace().take(2).collect()
+}
+
+pub async fn update(
+    Authenticated(user): Authenticated<User>,
+    mut key: SshKey,
+    Valid(form): Valid<UpdateSshKey>,
+) -> laravel::Result<Redirect> {
+    user.authorize(SshKeyPolicy::update, &key).await?;
+
+    let new_private = form.private_key.as_deref().map(str::trim).filter(|k| !k.is_empty());
+    let new_public = form.public_key.as_deref().map(str::trim).filter(|k| !k.is_empty());
+
+    if new_private.is_some() || new_public.is_some() {
+        let current_private = key.private_key_encrypted.to_string();
+        let private_key = new_private.unwrap_or(current_private.as_str());
+        // Replacing only the private key re-derives the public key unless one is supplied.
+        let requested_public = new_public.unwrap_or("");
+
+        let (public_key, fingerprint) = match os::ssh::inspect_keypair(private_key, requested_public) {
+            Ok(inspected) => inspected,
+            Err(error) => invalid!(private_key => format!("Invalid SSH key: {error}")),
+        };
+
+        let derived = match os::ssh::inspect_keypair(private_key, "") {
+            Ok((derived, _)) => derived,
+            Err(error) => invalid!(private_key => format!("Invalid SSH key: {error}")),
+        };
+        if key_material(&derived) != key_material(&public_key) {
+            invalid!(public_key => "The public key does not match the private key.");
+        }
+
+        if SshKey::query()
+            .filter(SshKey::user_id.eq(user.id) & SshKey::fingerprint.eq(&fingerprint) & SshKey::id.ne(key.id))
+            .exists()
+            .await?
+        {
+            invalid!(private_key => "This SSH key is already saved.");
+        }
+
+        update!(key {
+            name: &form.name,
+            public_key: &public_key,
+            private_key_encrypted: private_key,
+            fingerprint: Some(fingerprint),
+        })
+        .await?;
+    } else {
+        update!(key { name: &form.name }).await?;
+    }
+
+    AuditRecorded::emit(
+        &user,
+        "ssh_key.updated",
+        "infrastructure",
+        "ssh_key",
+        Some(&form.name),
+        None,
+    )
+    .await;
+
+    Ok(redirect!(index).with("status", "SSH key updated."))
 }
 
 pub async fn destroy(Authenticated(user): Authenticated<User>, key: SshKey) -> laravel::Result<Redirect> {

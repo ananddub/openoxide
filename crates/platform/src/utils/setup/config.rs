@@ -66,6 +66,8 @@ pub struct SetupConfig {
     /// Build servers only need Docker and build tooling; they must not run
     /// Swarm, Traefik, or the monitoring agent setup.
     pub build_server: bool,
+    /// The gRPC host's toolbox supplies rclone, so it is not installed on the host OS.
+    pub toolbox: bool,
     pub paths: SetupPaths,
     pub network_name: String,
     pub traefik_name: String,
@@ -93,6 +95,7 @@ impl Default for SetupConfig {
     fn default() -> Self {
         Self {
             build_server: false,
+            toolbox: false,
             paths: SetupPaths::new(crate::utils::paths::openoxide_paths().base),
             network_name: "openoxide-network".into(),
             traefik_name: "openoxide-traefik".into(),

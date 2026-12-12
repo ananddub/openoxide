@@ -498,6 +498,9 @@ export default function Vault({ providers }: { providers: VaultProvider[] }) {
                                                 }
                                             />
                                             <DropdownMenuContent align="end" className="w-52">
+                                                <DropdownMenuItem onClick={() => openEdit(p)}>
+                                                    <Pencil className="size-3.5" /> Edit provider
+                                                </DropdownMenuItem>
                                                 <DropdownMenuItem
                                                     disabled={isTesting}
                                                     onClick={() => testSavedProvider(p)}
@@ -514,9 +517,6 @@ export default function Vault({ providers }: { providers: VaultProvider[] }) {
                                                     {copied ? 'Copied!' : 'Copy reference syntax'}
                                                 </DropdownMenuItem>
                                                 <DropdownMenuSeparator />
-                                                <DropdownMenuItem onClick={() => openEdit(p)}>
-                                                    <Pencil className="size-3.5" /> Edit provider
-                                                </DropdownMenuItem>
                                                 <DropdownMenuItem
                                                     variant="destructive"
                                                     onClick={() => setDeleteTarget(p)}

@@ -1,6 +1,6 @@
 import { RowMenu } from '../components/ListKit';
 import { Head, router, useForm, useHttp } from '@inertiajs/react';
-import { Eye, Filter, EyeOff, HardDrive, Loader2, MoreVertical, Plus, Search } from 'lucide-react';
+import { Eye, Filter, EyeOff, HardDrive, Loader2, MoreVertical, Pencil, Plus, Search } from 'lucide-react';
 import { type FormEvent, useMemo, useState } from 'react';
 import { toast } from '../lib/toast';
 import {
@@ -163,11 +163,11 @@ function KebabMenu({ onTest, onEdit, onDelete }: { onTest: () => void; onEdit: (
                 }
             />
             <DropdownMenuContent align="end" className="w-44">
+                <DropdownMenuItem className="gap-2" onClick={onEdit}>
+                    <Pencil className="size-3.5" /> Edit Destination
+                </DropdownMenuItem>
                 <DropdownMenuItem className="gap-2" onClick={onTest}>
                     <TestConnectionIcon testing={false} /> Test connection
-                </DropdownMenuItem>
-                <DropdownMenuItem className="gap-2" onClick={onEdit}>
-                    Edit Destination
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem variant="destructive" className="gap-2" onClick={onDelete}>

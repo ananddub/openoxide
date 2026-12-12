@@ -89,6 +89,17 @@ impl Toolbox {
 
     /// Body of `POST /containers/{name}/exec`.
     pub fn exec_body(&self, policy: &Policy, req: &ExecRequest, cwd: Option<&Path>) -> Value {
+        self.exec_body_with_env(policy, req, &[], cwd)
+    }
+
+    /// Like [`exec_body`](Self::exec_body), with the variables an `env` wrapper asked for.
+    pub fn exec_body_with_env(
+        &self,
+        policy: &Policy,
+        req: &ExecRequest,
+        extra_env: &[(String, String)],
+        cwd: Option<&Path>,
+    ) -> Value {
         let mut env = vec!["GIT_TERMINAL_PROMPT=0".to_string()];
         // Host values are forwarded only when they still resolve inside the container.
         if let Ok(host) = std::env::var("DOCKER_HOST")
@@ -101,6 +112,7 @@ impl Toolbox {
         {
             env.push(format!("DOCKER_CONFIG={}", config.display()));
         }
+        env.extend(extra_env.iter().map(|(key, value)| format!("{key}={value}")));
         let mut cmd = vec![req.program.clone()];
         cmd.extend(req.args.iter().cloned());
         let mut body = json!({
@@ -209,6 +221,7 @@ pub(crate) fn run(
     policy: &Policy,
     toolbox: &Toolbox,
     req: &ExecRequest,
+    env: &[(String, String)],
     cwd: Option<&Path>,
     timeout: Duration,
     sink: &mut dyn Sink,
@@ -219,7 +232,7 @@ pub(crate) fn run(
         deadline: Instant::now() + timeout,
     };
     ensure(&engine, toolbox, &|| sink.cancelled())?;
-    let body = toolbox.exec_body(policy, req, cwd);
+    let body = toolbox.exec_body_with_env(policy, req, env, cwd);
     let id = create_exec(&engine, &toolbox.container, body, &|| sink.cancelled())?;
     let outcome = attach(&engine, &id, req.stdin.as_deref(), sink).and_then(|()| exit_code(&engine, &id, sink));
     if outcome.is_err() {

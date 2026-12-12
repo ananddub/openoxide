@@ -444,7 +444,22 @@ export function ScriptSchedules({
                     </form>
 
                     <FormErrors errors={errors} />
-                    <SheetFooter>
+                    <SheetFooter className={editing ? 'justify-between' : undefined}>
+                        {editing && (
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="icon"
+                                className="size-9"
+                                title="Run now (runs the saved settings)"
+                                aria-label="Run now"
+                                onClick={() =>
+                                    router.post(`/schedules/${editing.id}/run`, {}, { preserveScroll: true })
+                                }
+                            >
+                                <Play className="size-4" />
+                            </Button>
+                        )}
                         <Button
                             type="submit"
                             form="script-schedule-form"

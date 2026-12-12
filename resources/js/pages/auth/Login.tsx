@@ -4,7 +4,7 @@ import type { FormEvent } from 'react';
 import { AuthLayout } from '../../components/AuthLayout';
 import { Checkbox } from '../../components/ui/checkbox';
 
-export default function Login() {
+export default function Login({ canRegister }: { canRegister: boolean }) {
     const { data, setData, post, processing, errors } = useForm({
         email: '',
         password: '',
@@ -89,12 +89,17 @@ export default function Login() {
                     </button>
                 </form>
 
-                <p className="mt-6 text-center text-xs text-muted-foreground">
-                    Don&apos;t have an account?{' '}
-                    <Link href="/register" className="font-medium text-foreground underline-offset-4 hover:underline">
-                        Create one
-                    </Link>
-                </p>
+                {canRegister && (
+                    <p className="mt-6 text-center text-xs text-muted-foreground">
+                        Don&apos;t have an account?{' '}
+                        <Link
+                            href="/register"
+                            className="font-medium text-foreground underline-offset-4 hover:underline"
+                        >
+                            Create one
+                        </Link>
+                    </p>
+                )}
             </AuthLayout>
         </>
     );

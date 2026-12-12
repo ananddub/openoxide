@@ -898,4 +898,4 @@ pub fn sha_of(bytes: &[u8]) -> String {
     sha256_hex(bytes)
 }
 
-pub const ALLOWED: [&str; 8] = EXEC_ALLOWED_PROGRAMS;
+pub const ALLOWED: [&str; 14] = EXEC_ALLOWED_PROGRAMS;

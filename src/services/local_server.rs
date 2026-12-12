@@ -2,8 +2,9 @@ use laravel::db;
 use laravel::model::{create, row, update};
 
 use crate::config::servers::Servers;
-use crate::models::{Server, SshKey, User};
-use crate::services::public_ip;
+use crate::jobs::SetupServer;
+use crate::models::{Server, ServerSetup, SshKey, User};
+use crate::services::{agent, public_ip};
 
 pub async fn ensure(user: &User) -> laravel::Result<()> {
     let config = laravel::config();
@@ -70,7 +71,30 @@ pub async fn ensure(user: &User) -> laravel::Result<()> {
 
     sync_key(&mut server, settings, host).await?;
     public_ip::ensure_stored(&mut server).await;
-    Ok(())
+    queue_first_setup(user, &mut server).await
+}
+
+/// Installs the host agent on the local server once, so deployments, shells and files use the gRPC
+/// host from the first visit. A failed run is left for the user to retry.
+async fn queue_first_setup(user: &User, server: &mut Server) -> laravel::Result<()> {
+    if server.ssh_key_id.is_none() || agent::is_live(server) {
+        return Ok(());
+    }
+    let tried = ServerSetup::query()
+        .filter(ServerSetup::server_id.eq(server.id))
+        .first()
+        .await?
+        .is_some();
+    if tried {
+        return Ok(());
+    }
+    agent::ensure_token(server).await?;
+    let setup = create!(ServerSetup {
+        server_id: server.id,
+        user_id: user.id,
+    })
+    .await?;
+    SetupServer { setup_id: setup.id }.dispatch().await.map(drop)
 }
 
 pub async fn repair(server: &mut Server) -> laravel::Result<()> {

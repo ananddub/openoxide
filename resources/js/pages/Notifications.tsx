@@ -22,7 +22,13 @@ import {
     testOutcome,
 } from '../components/ListKit';
 import { Button } from '../components/ui/button';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../components/ui/dropdown';
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuSeparator,
+    DropdownMenuTrigger,
+} from '../components/ui/dropdown';
 import {
     DataTable,
     PaginationFooter,
@@ -312,17 +318,15 @@ function ChannelMenu({
                 }
             />
             <DropdownMenuContent align="end" className="w-44">
+                <DropdownMenuItem onClick={onEdit} className="cursor-pointer gap-2 text-xs">
+                    <Pencil className="size-3.5" /> Edit
+                </DropdownMenuItem>
                 <DropdownMenuItem disabled={testing} onClick={onTest} className="cursor-pointer gap-2 text-xs">
                     <TestConnectionIcon testing={testing} />
                     {testing ? 'Sending…' : 'Send test'}
                 </DropdownMenuItem>
-                <DropdownMenuItem onClick={onEdit} className="cursor-pointer gap-2 text-xs">
-                    <Pencil className="size-3.5" /> Edit
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                    onClick={onDelete}
-                    className="cursor-pointer gap-2 text-xs text-red-700 dark:text-red-400 focus:text-red-600 dark:focus:text-red-400"
-                >
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onClick={onDelete} variant="destructive" className="cursor-pointer gap-2 text-xs">
                     <Trash2 className="size-3.5" /> Delete
                 </DropdownMenuItem>
             </DropdownMenuContent>

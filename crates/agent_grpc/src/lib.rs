@@ -28,7 +28,10 @@ pub fn tune_tcp(stream: &tokio::net::TcpStream) {
 
 pub const PROTOCOL_VERSION: &str = "1";
 /// Binaries `exec`/`ExecTask` may spawn; enforced by the host, not only the panel.
-pub const EXEC_ALLOWED_PROGRAMS: [&str; 8] = ["docker", "git", "mkdir", "test", "tee", "tar", "unzip", "rm"];
+pub const EXEC_ALLOWED_PROGRAMS: [&str; 14] = [
+    "docker", "git", "mkdir", "test", "tee", "tar", "unzip", "rm", "env", "nixpacks", "railpack", "pack", "rclone",
+    "openssl",
+];
 /// Module chunks are capped so heartbeats are never starved on the shared stream.
 pub const MAX_CHUNK_BYTES: usize = 64 * 1024;
 

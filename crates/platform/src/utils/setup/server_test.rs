@@ -222,3 +222,16 @@ fn generated_build_server_setup_stops_before_deploy_only_steps() {
     assert!(!script.contains("traefik:v"));
     assert!(!script.contains("dubeyanand/openoxide-agent:latest"));
 }
+
+#[test]
+fn toolbox_hosts_do_not_get_rclone_installed_on_the_os() {
+    let host = ServerSetup::new_local(SetupConfig::default()).compile_oneshot_script(true);
+    assert!(host.contains("rclone"));
+
+    let toolbox = ServerSetup::new_local(SetupConfig {
+        toolbox: true,
+        ..Default::default()
+    })
+    .compile_oneshot_script(true);
+    assert!(!toolbox.contains("rclone"));
+}

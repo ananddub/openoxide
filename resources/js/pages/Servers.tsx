@@ -758,6 +758,18 @@ export default function Servers({
                         onClick={() => {
                             const srv = contextMenu.server;
                             setContextMenu(null);
+                            openEdit(srv);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-medium hover:bg-muted"
+                    >
+                        <Pencil className="size-3.5" />
+                        Edit
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => {
+                            const srv = contextMenu.server;
+                            setContextMenu(null);
                             setAgentServer(srv);
                         }}
                         className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-medium hover:bg-muted"
@@ -776,18 +788,6 @@ export default function Servers({
                     >
                         <Terminal className="size-3.5" />
                         Terminal
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => {
-                            const srv = contextMenu.server;
-                            setContextMenu(null);
-                            openEdit(srv);
-                        }}
-                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-medium hover:bg-muted"
-                    >
-                        <Pencil className="size-3.5" />
-                        Edit
                     </button>
                     <button
                         type="button"

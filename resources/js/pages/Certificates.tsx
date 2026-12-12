@@ -171,6 +171,9 @@ function CertificateMenu({
                 <MoreVertical className="size-4" />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-48">
+                <DropdownMenuItem onClick={() => onEdit(item)} className="cursor-pointer gap-2 text-xs">
+                    <Pencil className="size-3.5" /> Edit certificate
+                </DropdownMenuItem>
                 {item.server_id && (
                     <DropdownMenuItem
                         onClick={() =>
@@ -193,9 +196,6 @@ function CertificateMenu({
                 )}
                 <DropdownMenuItem onClick={() => onHistory(item)} className="cursor-pointer gap-2 text-xs">
                     <Clock3 className="size-3.5" /> Renewal history
-                </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => onEdit(item)} className="cursor-pointer gap-2 text-xs">
-                    <Pencil className="size-3.5" /> Edit certificate
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem

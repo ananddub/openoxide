@@ -5,6 +5,7 @@ import { Dialog as DialogPrimitive } from '@base-ui/react/dialog';
 import { Head, Link, router, useHttp } from '@inertiajs/react';
 import {
     ChevronDown,
+    ChevronLeft,
     ChevronRight,
     Copy,
     FileCode,
@@ -27,8 +28,9 @@ import {
     TriangleAlert,
     X,
 } from 'lucide-react';
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, type WheelEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from '../lib/toast';
+import { copyText } from '../lib/clipboard';
 import { SectionHeader } from '../components/ListKit';
 import { YamlCodeEditor } from '../components/YamlCodeEditor';
 import { LogViewer } from '../components/services/LogViewer';
@@ -562,11 +564,9 @@ function TraefikLogsModal({
 }
 
 function copyPath(label: string, path: string) {
-    // The clipboard API is missing on plain-HTTP origins.
-    Promise.resolve()
-        .then(() => navigator.clipboard.writeText(path))
-        .then(() => toast.success(`${label} path copied`))
-        .catch(() => toast.error('Could not copy the path.'));
+    void copyText(path).then((ok) => {
+        if (ok) toast.success(`${label} path copied`);
+    });
 }
 
 function EditorTabs({
@@ -582,9 +582,67 @@ function EditorTabs({
     onClose: (tab: OpenFile) => void;
     trailing?: ReactNode;
 }) {
+    const stripRef = useRef<HTMLDivElement>(null);
+    const [canScrollLeft, setCanScrollLeft] = useState(false);
+    const [canScrollRight, setCanScrollRight] = useState(false);
+
+    const updateScroll = useCallback(() => {
+        const el = stripRef.current;
+        if (!el) return;
+        setCanScrollLeft(el.scrollLeft > 0);
+        setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 1);
+    }, []);
+
+    useEffect(() => {
+        const el = stripRef.current;
+        if (!el) return;
+        updateScroll();
+        const observer = new ResizeObserver(updateScroll);
+        observer.observe(el);
+        return () => observer.disconnect();
+    }, [updateScroll, tabs]);
+
+    useEffect(() => {
+        if (!activePath) return;
+        const active = Array.from(stripRef.current?.querySelectorAll<HTMLElement>('[role="tab"]') ?? []).find(
+            (node) => node.title === activePath,
+        );
+        active?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+    }, [activePath, tabs.length]);
+
+    const scrollByPage = (direction: -1 | 1) => {
+        const el = stripRef.current;
+        el?.scrollBy({ left: direction * Math.max(el.clientWidth * 0.6, 120), behavior: 'smooth' });
+    };
+
+    const onWheel = (event: WheelEvent<HTMLDivElement>) => {
+        const el = event.currentTarget;
+        if (el.scrollWidth <= el.clientWidth || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+        el.scrollLeft += event.deltaY;
+    };
+
+    const arrowClass =
+        'flex w-7 shrink-0 cursor-pointer items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground';
+
     return (
         <div className="flex h-9 shrink-0 items-stretch border-b border-border/60 bg-muted/30">
-            <div role="tablist" className="no-scrollbar flex min-w-0 flex-1 overflow-x-auto overflow-y-hidden">
+            {canScrollLeft && (
+                <button
+                    type="button"
+                    aria-label="Scroll tabs left"
+                    onClick={() => scrollByPage(-1)}
+                    className={`${arrowClass} border-r border-border/60`}
+                >
+                    <ChevronLeft className="size-4" />
+                </button>
+            )}
+            <div
+                ref={stripRef}
+                role="tablist"
+                onScroll={updateScroll}
+                onWheel={onWheel}
+                className="no-scrollbar flex min-w-0 flex-1 overflow-x-auto overflow-y-hidden"
+            >
                 {tabs.map((tab) => {
                     const active = tab.path === activePath;
                     const modified = isModified(tab);
@@ -633,6 +691,16 @@ function EditorTabs({
                     );
                 })}
             </div>
+            {canScrollRight && (
+                <button
+                    type="button"
+                    aria-label="Scroll tabs right"
+                    onClick={() => scrollByPage(1)}
+                    className={`${arrowClass} border-l border-border/60`}
+                >
+                    <ChevronRight className="size-4" />
+                </button>
+            )}
             {trailing && <div className="flex shrink-0 items-center gap-1.5 px-2">{trailing}</div>}
         </div>
     );

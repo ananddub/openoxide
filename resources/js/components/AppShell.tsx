@@ -88,7 +88,7 @@ const GROUPS: NavGroup[] = [
         title: 'Infrastructure',
         items: [
             { label: 'Remote Servers', href: '/servers', icon: Server },
-            { label: 'Web Server', href: '/infra', icon: Activity },
+            { label: 'Traefik File System', href: '/infra', icon: Activity },
             { label: 'Registry', href: '/registries', icon: Package },
             { label: 'Certificates', href: '/certificates', icon: FileKey },
             { label: 'DNS Providers', href: '/dns-providers', icon: Globe },

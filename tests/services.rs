@@ -207,6 +207,22 @@ async fn user_can_manage_project_services(app: Application) -> laravel::Result<(
         .unwrap();
     assert_eq!(port.published_port, 8443);
 
+    app.patch(format!("/service-ports/{}", port.id))
+        .acting_as(&other)
+        .json(serde_json::json!({ "published_port": 9000, "target_port": 80, "protocol": "UDP" }))
+        .await
+        .assert_forbidden();
+    app.patch(format!("/service-ports/{}", port.id))
+        .acting_as(&user)
+        .json(serde_json::json!({ "published_port": 9000, "target_port": 80, "protocol": "UDP" }))
+        .await
+        .assert_redirect_to(format!("/services/{}", service.id));
+    let port = ServicePort::find_or_fail(port.id).await?;
+    assert_eq!(
+        (port.published_port, port.target_port, port.protocol.as_str()),
+        (9000, 80, "UDP")
+    );
+
     app.delete(format!("/service-ports/{}", port.id))
         .acting_as(&user)
         .await

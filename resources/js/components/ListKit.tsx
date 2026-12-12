@@ -4,7 +4,13 @@ import { useCallback, useEffect, useRef, useState, type ComponentProps, type Rea
 import { statusDotClass, testStatusLabel } from '../lib/connectionTest';
 import { formatWhen, fullDate } from '../lib/deployment-format';
 import { cn } from '../lib/utils';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from './ui/dropdown';
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuSeparator,
+    DropdownMenuTrigger,
+} from './ui/dropdown';
 import { SearchSelect, type SearchSelectOption } from './ui/search-select';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from './ui/sheet';
 
@@ -549,7 +555,7 @@ export function ConfirmDialog({
     );
 }
 
-/** 3-dot card menu. Edit/Delete are built in; `children` adds extra DropdownMenuItems above them. */
+/** 3-dot card menu. Edit/Delete are built in; `children` adds extra DropdownMenuItems between them; Edit is first, Delete last. */
 export function CardMenu({
     label,
     onEdit,
@@ -584,16 +590,19 @@ export function CardMenu({
                     }
                 />
                 <DropdownMenuContent align="end" className="w-40">
-                    {children}
                     {onEdit && (
                         <DropdownMenuItem onClick={onEdit} className="gap-2 text-xs">
                             <Pencil className="size-3.5" /> Edit
                         </DropdownMenuItem>
                     )}
+                    {children}
                     {onDelete && (
-                        <DropdownMenuItem onClick={onDelete} variant="destructive" className="gap-2 text-xs">
-                            <Trash2 className="size-3.5" /> Delete
-                        </DropdownMenuItem>
+                        <>
+                            {(onEdit || children) && <DropdownMenuSeparator />}
+                            <DropdownMenuItem onClick={onDelete} variant="destructive" className="gap-2 text-xs">
+                                <Trash2 className="size-3.5" /> Delete
+                            </DropdownMenuItem>
+                        </>
                     )}
                 </DropdownMenuContent>
             </DropdownMenu>

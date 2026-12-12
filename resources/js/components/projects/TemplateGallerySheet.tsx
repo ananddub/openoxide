@@ -663,20 +663,6 @@ export function TemplateGallerySheet({
                                         Back
                                     </Button>
                                     <div className="flex items-center gap-2">
-                                        {environments.length > 0 && (
-                                            <SearchSelect
-                                                aria-label="Environment"
-                                                className="w-44"
-                                                searchPlaceholder="Search environments…"
-                                                value={environmentId}
-                                                onValueChange={setEnvironmentId}
-                                                searchable
-                                                options={environments.map((env) => ({
-                                                    value: String(env.id),
-                                                    label: env.name,
-                                                }))}
-                                            />
-                                        )}
                                         <Button
                                             type="submit"
                                             disabled={!canContinue || submitting}

@@ -28,6 +28,34 @@ impl ValidatesRequest for SaveEnvironment {
 }
 
 #[laravel::input]
+pub struct UpdateEnvironment {
+    #[validate(required, max_length(60))]
+    pub name: String,
+    #[validate(max_length(500))]
+    pub description: Option<String>,
+}
+
+impl ValidatesRequest for UpdateEnvironment {
+    async fn authorize(request: &Request) -> laravel::Result<bool> {
+        request.authenticated().await
+    }
+
+    async fn rules(&self, request: &Request, rules: Rules) -> laravel::Result<Rules> {
+        let id: u64 = request
+            .route("environment")
+            .and_then(|id| id.parse().ok())
+            .or_abort(404)?;
+        let project = Environment::find_or_fail(id).await?.project_id;
+        let unique = Rule::unique(Environment::name)
+            .filter(Environment::project_id.eq(project))
+            .ignore(Some(id))
+            .message("An environment with this name already exists.");
+
+        Ok(rules.field("name", [unique]))
+    }
+}
+
+#[laravel::input]
 #[validate(authenticated)]
 pub struct SaveEnvironmentVariables {
     pub env_vars: Option<String>,

@@ -19,6 +19,7 @@ import {
     usePagination,
 } from '../components/ui/table';
 import { setPageContext } from '../lib/pageContextNav';
+import { copyText } from '../lib/clipboard';
 
 export default function DnsZones({
     provider,
@@ -126,7 +127,7 @@ export default function DnsZones({
                                             <RefreshCw className="size-3.5" /> Sync records
                                         </DropdownMenuItem>
                                         <DropdownMenuItem
-                                            onClick={() => void navigator.clipboard.writeText(zone.zone_id)}
+                                            onClick={() => void copyText(zone.zone_id)}
                                             className="gap-2 text-xs"
                                         >
                                             <Copy className="size-3.5" /> Copy zone ID

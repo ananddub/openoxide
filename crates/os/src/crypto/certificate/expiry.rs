@@ -1,4 +1,4 @@
-use super::{TemporaryPemFiles, validate_pem, validation_error};
+use super::{validate_pem, validation_error};
 use crate::exec::{CommandExecutor, ExecResult};
 
 pub struct CertificateExpiryBuilder<'a> {
@@ -13,16 +13,13 @@ impl<'a> CertificateExpiryBuilder<'a> {
 
     pub async fn run(self) -> ExecResult<i64> {
         validate_pem(&self.certificate, "BEGIN CERTIFICATE", "invalid PEM certificate")?;
-        let files = TemporaryPemFiles::certificate(self.executor, &self.certificate).await?;
-        let result = certificate_expiry(self.executor, files.certificate_path()).await;
-        files.cleanup().await;
-        result
+        certificate_expiry(self.executor, &self.certificate).await
     }
 }
 
-pub(crate) async fn certificate_expiry(executor: &CommandExecutor, path: &str) -> ExecResult<i64> {
+pub(crate) async fn certificate_expiry(executor: &CommandExecutor, certificate: &str) -> ExecResult<i64> {
     let output = executor
-        .run("openssl", ["x509", "-in", path, "-noout", "-enddate"])
+        .run_with_stdin("openssl", ["x509", "-noout", "-enddate"], certificate)
         .await?;
     let raw = output.stdout_trimmed().trim_start_matches("notAfter=");
     chrono::NaiveDateTime::parse_from_str(raw, "%b %e %H:%M:%S %Y GMT")

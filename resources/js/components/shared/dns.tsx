@@ -1,5 +1,6 @@
 import { Check, Copy } from 'lucide-react';
 import { useState } from 'react';
+import { copyText } from '../../lib/clipboard';
 import cloudflare from '../../assets/brands/dns-cloudflare.svg';
 import hostinger from '../../assets/brands/dns-hostinger.svg';
 import infomaniak from '../../assets/brands/dns-infomaniak.svg';
@@ -151,7 +152,8 @@ export function CopyValue({ value }: { value: string }) {
             aria-label={`Copy ${value}`}
             onClick={(event) => {
                 event.stopPropagation();
-                void navigator.clipboard?.writeText(value).then(() => {
+                void copyText(value).then((ok) => {
+                    if (!ok) return;
                     setCopied(true);
                     setTimeout(() => setCopied(false), 1400);
                 });

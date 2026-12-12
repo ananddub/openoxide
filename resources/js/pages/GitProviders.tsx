@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { type FormEvent, type ReactNode, useMemo, useState } from 'react';
 import { connectionTestFeedback } from '../lib/connectionTest';
+import { copyText } from '../lib/clipboard';
 import {
     TestConnectionButton,
     TestConnectionIcon,
@@ -114,7 +115,7 @@ function CopyField({ id, label, value }: { id: string; label: string; value: str
                     size="icon"
                     title={copied ? 'Copied' : `Copy ${label}`}
                     onClick={() => {
-                        void navigator.clipboard?.writeText(value).then(() => setCopied(true));
+                        void copyText(value).then((ok) => ok && setCopied(true));
                     }}
                     className="size-9 shrink-0"
                 >

@@ -9,7 +9,7 @@ use crate::events::AuditRecorded;
 use crate::http::dto::schedules::SetEnabled;
 use crate::http::dto::services::{
     SaveServiceBackup, SaveServiceDomain, SaveServiceMount, SaveServicePort, SaveServiceRedirect, SaveServiceSchedule,
-    SaveServiceSecurity,
+    SaveServiceSecurity, UpdateServiceSecurity,
 };
 use crate::http::handlers::projects::services as service_handlers;
 use crate::jobs::{BackupOperation, SyncRoutes};
@@ -211,6 +211,52 @@ pub async fn store_security(
     Ok(redirect!(service_handlers::show, &service).with("status", "Basic auth user added."))
 }
 
+pub async fn update_security(
+    Authenticated(user): Authenticated<User>,
+    security: ServiceSecurity,
+    Valid(form): Valid<UpdateServiceSecurity>,
+) -> laravel::Result<Redirect> {
+    let mut security = ServiceSecurity::find_or_fail(security.id).await?;
+    let service = load_service_for_update(&user, security.service_id).await?;
+    if form.username.contains(':') {
+        invalid!(username => "Username cannot contain a colon.");
+    }
+    let taken = ServiceSecurity::query()
+        .filter(
+            ServiceSecurity::service_id.eq(service.id)
+                & ServiceSecurity::username.eq(form.username.as_str())
+                & ServiceSecurity::id.ne(security.id),
+        )
+        .exists()
+        .await?;
+    if taken {
+        invalid!(username => "This username already exists.");
+    }
+
+    let password_hash = match form.password.as_deref().filter(|password| !password.is_empty()) {
+        Some(password) => hash::make(password).await?.into_string(),
+        None => security.password_hash.clone(),
+    };
+    update!(security {
+        username: &form.username,
+        password_hash: &password_hash,
+    })
+    .await?;
+    sync_routes(&service).await?;
+
+    AuditRecorded::emit(
+        &user,
+        "service.security_updated",
+        "deployments",
+        "service",
+        Some(&service.name),
+        Some(&form.username),
+    )
+    .await;
+
+    Ok(redirect!(service_handlers::show, &service).with("status", "Basic auth user updated."))
+}
+
 pub async fn destroy_security(
     Authenticated(user): Authenticated<User>,
     security: ServiceSecurity,
@@ -234,12 +280,7 @@ pub async fn destroy_security(
     Ok(redirect!(service_handlers::show, &service).with("status", "Basic auth user removed."))
 }
 
-pub async fn store_port(
-    Authenticated(user): Authenticated<User>,
-    service: Service,
-    Valid(form): Valid<SaveServicePort>,
-) -> laravel::Result<Redirect> {
-    let service = load_service_for_update(&user, service.id).await?;
+fn validate_port(form: &SaveServicePort) -> laravel::Result<()> {
     if !(1..=65535).contains(&form.published_port) {
         invalid!(published_port => "Published port must be between 1 and 65535.");
     }
@@ -249,6 +290,16 @@ pub async fn store_port(
     if !(1..=65535).contains(&form.target_port) {
         invalid!(target_port => "Target port must be between 1 and 65535.");
     }
+    Ok(())
+}
+
+pub async fn store_port(
+    Authenticated(user): Authenticated<User>,
+    service: Service,
+    Valid(form): Valid<SaveServicePort>,
+) -> laravel::Result<Redirect> {
+    let service = load_service_for_update(&user, service.id).await?;
+    validate_port(&form)?;
 
     create!(ServicePort {
         service_id: service.id,
@@ -270,6 +321,37 @@ pub async fn store_port(
     .await;
 
     Ok(redirect!(service_handlers::show, &service).with("status", "Port mapping added."))
+}
+
+pub async fn update_port(
+    Authenticated(user): Authenticated<User>,
+    port: ServicePort,
+    Valid(form): Valid<SaveServicePort>,
+) -> laravel::Result<Redirect> {
+    let mut port = ServicePort::find_or_fail(port.id).await?;
+    load_service_for_update(&user, port.service_id).await?;
+    validate_port(&form)?;
+    let service_id = port.service_id;
+
+    update!(port {
+        published_port: form.published_port,
+        target_port: form.target_port,
+        protocol: &form.protocol,
+        publish_mode: &form.publish_mode,
+    })
+    .await?;
+
+    AuditRecorded::emit(
+        &user,
+        "service.port_updated",
+        "deployments",
+        "service_port",
+        Some(&format!("{}:{}", form.published_port, form.target_port)),
+        None,
+    )
+    .await;
+
+    Ok(redirect!(service_handlers::show, service_id).with("status", "Port mapping updated."))
 }
 
 pub async fn destroy_port(Authenticated(user): Authenticated<User>, port: ServicePort) -> laravel::Result<Redirect> {

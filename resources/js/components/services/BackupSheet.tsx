@@ -1,5 +1,5 @@
 import { router } from '@inertiajs/react';
-import { Play, Trash2 } from 'lucide-react';
+import { Play } from 'lucide-react';
 import { useState } from 'react';
 import { cronError } from '../../lib/cron';
 import { toast } from '../../lib/toast';
@@ -210,24 +210,17 @@ function BackupForm({ service, mounts, destinations, backup, onClose }: BackupFo
             <SheetFooter className="justify-between">
                 <div className="flex items-center gap-2">
                     {backup && (
-                        <>
-                            <Button
-                                type="button"
-                                variant="outline"
-                                onClick={() => deleteBackup(backup.id, onClose)}
-                                className="text-destructive hover:text-destructive"
-                            >
-                                <Trash2 className="size-4" /> Delete
-                            </Button>
-                            <Button
-                                type="button"
-                                variant="outline"
-                                title="Runs the saved settings"
-                                onClick={() => runBackup(backup.id)}
-                            >
-                                <Play className="size-4" /> Run now
-                            </Button>
-                        </>
+                        <Button
+                            type="button"
+                            variant="outline"
+                            size="icon"
+                            className="size-9"
+                            title="Run now (runs the saved settings)"
+                            aria-label="Run now"
+                            onClick={() => runBackup(backup.id)}
+                        >
+                            <Play className="size-4" />
+                        </Button>
                     )}
                 </div>
                 <Button type="button" onClick={save} disabled={saving}>

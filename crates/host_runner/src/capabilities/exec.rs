@@ -45,7 +45,59 @@ const DOCKER_SUBCOMMANDS: [&str; 33] = [
     "push",
     "login",
 ];
-const GIT_SUBCOMMANDS: [&str; 6] = ["clone", "fetch", "checkout", "pull", "rev-parse", "init"];
+const GIT_SUBCOMMANDS: [&str; 7] = ["clone", "fetch", "checkout", "pull", "rev-parse", "init", "submodule"];
+/// Variables `env` may not set, because they change which code runs or where Docker and git connect.
+const ENV_DENIED_PREFIXES: [&str; 3] = ["LD_", "GIT_", "DOCKER_"];
+const ENV_DENIED_NAMES: [&str; 6] = ["PATH", "HOME", "SHELL", "BASH_ENV", "ENV", "IFS"];
+const RCLONE_SUBCOMMANDS: [&str; 6] = ["version", "lsf", "delete", "cat", "rcat", "copyto"];
+const RCLONE_FLAGS: [&str; 20] = [
+    "files-only",
+    "format",
+    "separator",
+    "retries",
+    "low-level-retries",
+    "timeout",
+    "contimeout",
+    "retry-delay",
+    "transfers",
+    "checkers",
+    "stats",
+    "log-level",
+    "fast-list",
+    "use-mmap",
+    "check-first",
+    "ignore-existing",
+    "inplace",
+    "checksum",
+    "bwlimit",
+    "buffer-size",
+];
+/// Backends the panel configures through `RCLONE_CONFIG_{SRC,DEST}_*`; `local` and wrappers like `alias`
+/// are left out so a remote cannot reach files outside the allowed roots.
+const RCLONE_REMOTE_TYPES: [&str; 9] = [
+    "s3",
+    "sftp",
+    "ftp",
+    "b2",
+    "google cloud storage",
+    "azureblob",
+    "webdav",
+    "dropbox",
+    "drive",
+];
+/// Read-only inspection of a certificate or key piped through stdin; no file arguments exist.
+const OPENSSL_SUBCOMMANDS: [&str; 2] = ["x509", "pkey"];
+const OPENSSL_FLAGS: [&str; 9] = [
+    "-noout",
+    "-enddate",
+    "-pubkey",
+    "-pubout",
+    "-subject",
+    "-issuer",
+    "-dates",
+    "-serial",
+    "-fingerprint",
+];
 const MAX_ARGS: usize = 128;
 const MAX_ARG_BYTES: usize = 64 * 1024;
 
@@ -138,7 +190,52 @@ fn inside_prefixes(policy: &Policy, program: &str, path: &str, strictly: bool) -
     }
 }
 
+/// Splits `env NAME=value… <program> <args>…` into its variables and the request they apply to.
+/// The wrapped program is validated like any other, so `env` never widens what may run.
+pub fn split_env(req: &ExecRequest) -> Result<(Vec<(String, String)>, Option<ExecRequest>), ExecError> {
+    if req.program != "env" {
+        return Ok((Vec::new(), None));
+    }
+    let mut vars = Vec::new();
+    let mut rest = req.args.iter();
+    let program = loop {
+        let Some(arg) = rest.next() else {
+            return Err(ExecError::Denied("env needs a program to run".into()));
+        };
+        let Some((name, value)) = arg.split_once('=') else {
+            break arg.clone();
+        };
+        rclone_variable(name, value)?;
+        let valid = name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        if !valid
+            || ENV_DENIED_NAMES.contains(&name)
+            || ENV_DENIED_PREFIXES.iter().any(|prefix| name.starts_with(prefix))
+        {
+            return Err(ExecError::Denied(format!(
+                "environment variable `{name}` is not allowed"
+            )));
+        }
+        vars.push((name.to_string(), value.to_string()));
+    };
+    if program == "env" {
+        return Err(ExecError::Denied("env cannot run env".into()));
+    }
+    let inner = ExecRequest {
+        program,
+        args: rest.cloned().collect(),
+        stdin: req.stdin.clone(),
+        timeout_ms: req.timeout_ms,
+        cwd: req.cwd.clone(),
+        stream: req.stream,
+    };
+    Ok((vars, Some(inner)))
+}
+
 pub fn validate(policy: &Policy, req: &ExecRequest) -> Result<PathBuf, ExecError> {
+    if let (_, Some(inner)) = split_env(req)? {
+        return validate(policy, &inner);
+    }
     let program = req.program.as_str();
     if !EXEC_ALLOWED_PROGRAMS.contains(&program) {
         return Err(ExecError::Denied(format!("program `{program}` is not allow-listed")));
@@ -162,6 +259,24 @@ pub fn validate(policy: &Policy, req: &ExecRequest) -> Result<PathBuf, ExecError
         "git" if !GIT_SUBCOMMANDS.contains(&sub) => {
             return Err(ExecError::Denied(format!("git subcommand `{sub}` is not allow-listed")));
         }
+        "git" if sub == "submodule" && !git_submodule_update(&req.args, sub) => {
+            return Err(ExecError::Denied("git submodule only supports `update`".into()));
+        }
+        "env" => return Err(ExecError::Denied("env needs a program to run".into())),
+        "nixpacks" | "pack" if sub != "build" => {
+            return Err(ExecError::Denied(format!("{program} only builds")));
+        }
+        "railpack" => match req.args.as_slice() {
+            [prepare, ..] if prepare == "prepare" => {
+                if let Some(at) = req.args.iter().position(|a| a == "--plan-out") {
+                    let out = req.args.get(at + 1).map(String::as_str).unwrap_or("");
+                    inside_prefixes(policy, "railpack", out, false)?;
+                }
+            }
+            _ => return Err(ExecError::Denied("railpack only prepares a build plan".into())),
+        },
+        "rclone" => rclone_args(policy, &req.args)?,
+        "openssl" => openssl_args(&req.args)?,
         "tee" => {
             for path in req.args.iter().filter(|a| !a.starts_with('-')) {
                 inside_prefixes(policy, "tee", path, false)?;
@@ -209,27 +324,162 @@ pub fn validate(policy: &Policy, req: &ExecRequest) -> Result<PathBuf, ExecError
         .ok_or_else(|| ExecError::Spawn(format!("`{program}` not found")))
 }
 
-/// The only global options accepted are the pair the panel uses to work in an existing checkout:
-/// `-c safe.directory=<dir> -C <dir>`, with `<dir>` inside the allowed roots.
-fn git_subcommand<'a>(policy: &Policy, args: &'a [String]) -> Result<&'a str, ExecError> {
-    let first = args.first().map(String::as_str).unwrap_or("");
-    if first != "-c" {
-        return Ok(first);
+/// `rclone` may only talk to the panel's `src_*`/`dest_*` remotes, plus one local file for `copyto`
+/// inside the allowed prefixes; every flag is on a fixed list so no config, log or command option slips in.
+fn rclone_args(policy: &Policy, args: &[String]) -> Result<(), ExecError> {
+    let sub = args.first().map(String::as_str).unwrap_or("");
+    if !RCLONE_SUBCOMMANDS.contains(&sub) {
+        return Err(ExecError::Denied(format!(
+            "rclone subcommand `{sub}` is not allow-listed"
+        )));
     }
-    let [_, config, change_dir, dir, sub, ..] = args else {
-        return Err(ExecError::Denied("incomplete git repository options".into()));
+    for arg in &args[1..] {
+        if let Some(flag) = arg.strip_prefix("--") {
+            let name = flag.split('=').next().unwrap_or_default();
+            if !RCLONE_FLAGS.contains(&name) {
+                return Err(ExecError::Denied(format!("rclone flag `--{name}` is not allowed")));
+            }
+        } else if arg.starts_with('-') {
+            return Err(ExecError::Denied(format!("rclone option `{arg}` is not allowed")));
+        } else if arg
+            .split_once(':')
+            .is_some_and(|(remote, _)| rclone_remote_name(remote))
+        {
+            continue;
+        } else if sub == "copyto" {
+            inside_prefixes(policy, "rclone", arg, false)?;
+        } else {
+            return Err(ExecError::Denied(format!(
+                "rclone target `{arg}` is not a configured remote"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn rclone_remote_name(name: &str) -> bool {
+    let Some(rest) = name.strip_prefix("src_").or_else(|| name.strip_prefix("dest_")) else {
+        return false;
     };
-    if change_dir != "-C" || config.strip_prefix("safe.directory=") != Some(dir.as_str()) {
+    !rest.is_empty() && rest.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// `RCLONE_*` variables are limited to the remote definitions, minus keys that run commands or
+/// switch to a backend that reads local files.
+fn rclone_variable(name: &str, value: &str) -> Result<(), ExecError> {
+    if !name.starts_with("RCLONE_") {
+        return Ok(());
+    }
+    let remote = name
+        .strip_prefix("RCLONE_CONFIG_SRC_")
+        .or_else(|| name.strip_prefix("RCLONE_CONFIG_DEST_"));
+    let denied = match remote {
+        None => true,
+        Some(key) => key.contains("COMMAND") || key.ends_with("_SSH") || key == "SSH",
+    };
+    let wrong_type = name.ends_with("_TYPE") && !RCLONE_REMOTE_TYPES.contains(&value);
+    if denied || wrong_type {
+        return Err(ExecError::Denied(format!(
+            "environment variable `{name}` is not allowed"
+        )));
+    }
+    Ok(())
+}
+
+fn openssl_args(args: &[String]) -> Result<(), ExecError> {
+    let sub = args.first().map(String::as_str).unwrap_or("");
+    if sub == "version" && args.len() == 1 {
+        return Ok(());
+    }
+    if !OPENSSL_SUBCOMMANDS.contains(&sub) {
+        return Err(ExecError::Denied(format!(
+            "openssl subcommand `{sub}` is not allow-listed"
+        )));
+    }
+    match args[1..].iter().find(|a| !OPENSSL_FLAGS.contains(&a.as_str())) {
+        Some(arg) => Err(ExecError::Denied(format!(
+            "openssl only reads stdin; argument `{arg}` is not allowed"
+        ))),
+        None => Ok(()),
+    }
+}
+
+/// Global git options accepted before the subcommand: the pair the panel uses to work in an existing
+/// checkout (`-c safe.directory=<dir> -C <dir>`, `<dir>` inside the allowed roots) and the one
+/// credential setting a clone, fetch, pull or submodule update carries (`-c http.extraHeader=<token header>`
+/// or `-c core.sshCommand=ssh -i '<key inside the allowed roots>' …`).
+fn git_subcommand<'a>(policy: &Policy, args: &'a [String]) -> Result<&'a str, ExecError> {
+    let mut at = 0;
+    let (mut safe_directory, mut change_dir, mut credential) = (None, None, false);
+    while let Some(flag) = args.get(at).map(String::as_str) {
+        match flag {
+            "-c" => {
+                let setting = args.get(at + 1).map(String::as_str).unwrap_or("");
+                if let Some(dir) = setting.strip_prefix("safe.directory=") {
+                    if safe_directory.replace(dir).is_some() {
+                        return Err(ExecError::Denied("duplicate git safe.directory".into()));
+                    }
+                } else if !credential && git_credential(policy, setting) {
+                    credential = true;
+                } else {
+                    return Err(ExecError::Denied(
+                        "git `-c` is only allowed as safe.directory for `-C` or a repository credential".into(),
+                    ));
+                }
+                at += 2;
+            }
+            "-C" => {
+                let Some(dir) = args.get(at + 1) else {
+                    return Err(ExecError::Denied("incomplete git repository options".into()));
+                };
+                if change_dir.replace(dir.as_str()).is_some() {
+                    return Err(ExecError::Denied("duplicate git -C".into()));
+                }
+                at += 2;
+            }
+            _ => break,
+        }
+    }
+    if safe_directory != change_dir {
         return Err(ExecError::Denied(
             "git `-c` is only allowed as safe.directory for `-C`".into(),
         ));
     }
-    if !is_inside(Path::new(dir), &policy.fs_roots) {
+    if let Some(dir) = change_dir
+        && !is_inside(Path::new(dir), &policy.fs_roots)
+    {
         return Err(ExecError::Denied(format!(
             "git directory `{dir}` is outside the allowed roots"
         )));
     }
-    Ok(sub)
+    args.get(at)
+        .map(String::as_str)
+        .ok_or_else(|| ExecError::Denied("incomplete git repository options".into()))
+}
+
+/// An `Authorization` header for HTTPS remotes, or the deploy key the panel wrote under the allowed roots.
+fn git_credential(policy: &Policy, setting: &str) -> bool {
+    if let Some(header) = setting.strip_prefix("http.extraHeader=") {
+        let value = header
+            .strip_prefix("Authorization: Bearer ")
+            .or_else(|| header.strip_prefix("Authorization: Basic "));
+        return value.is_some_and(|v| !v.is_empty() && !v.contains(['\n', '\r']));
+    }
+    let Some(rest) = setting.strip_prefix("core.sshCommand=ssh -i '") else {
+        return false;
+    };
+    let Some(key) = rest.strip_suffix("' -o StrictHostKeyChecking=accept-new") else {
+        return false;
+    };
+    !key.contains('\'') && is_inside(Path::new(key), &policy.fs_roots)
+}
+
+/// `git submodule update …`, the only submodule action the deploy needs.
+fn git_submodule_update(args: &[String], sub: &str) -> bool {
+    args.iter()
+        .position(|a| a == sub)
+        .and_then(|at| args.get(at + 1))
+        .is_some_and(|action| action == "update")
 }
 
 /// Lexically inside a root and, when the path exists, still inside it after resolving symlinks.
@@ -343,6 +593,8 @@ pub fn run_streaming(
     timeout: Duration,
     sink: &mut dyn Sink,
 ) -> Result<i32, ExecError> {
+    let (env, inner) = split_env(req)?;
+    let req = inner.as_ref().unwrap_or(req);
     let path = validate(policy, req)?;
     let mut cwd_path = None;
     if let Some(cwd) = &req.cwd {
@@ -360,7 +612,7 @@ pub fn run_streaming(
         cwd_path = Some(real);
     }
     if let Some(toolbox) = &policy.toolbox {
-        return toolbox::run(policy, toolbox, req, cwd_path.as_deref(), timeout, sink);
+        return toolbox::run(policy, toolbox, req, &env, cwd_path.as_deref(), timeout, sink);
     }
     let mut cmd = Command::new(path);
     if let Some(real) = cwd_path {
@@ -376,6 +628,7 @@ pub fn run_streaming(
             cmd.env(key, v);
         }
     }
+    cmd.envs(env);
     cmd.stdin(if req.stdin.is_some() {
         Stdio::piped()
     } else {

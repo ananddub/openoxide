@@ -313,3 +313,17 @@ fn real_toolbox_executes_and_kills_on_timeout() {
     let processes = String::from_utf8(run(&top, 30).unwrap().stdout).unwrap();
     assert!(!processes.contains("docker events"), "{processes}");
 }
+
+#[test]
+fn toolbox_image_ships_the_tools_the_host_allows_there() {
+    let dockerfile =
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docker/toolbox/Dockerfile")).unwrap();
+    for package in ["rclone", "openssl", "git", "docker-cli"] {
+        assert!(
+            dockerfile
+                .lines()
+                .any(|line| line.trim().trim_end_matches('\\').trim() == package),
+            "{package} is missing from the toolbox image"
+        );
+    }
+}

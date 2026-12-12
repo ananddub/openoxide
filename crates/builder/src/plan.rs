@@ -201,7 +201,8 @@ impl Plan {
     /// Installs the tool if the host lacks it, writes the files and runs each command in order,
     /// returning their outputs. Stops at the first failure.
     pub async fn run(&self, executor: &CommandExecutor, cancel: &CancellationToken) -> ExecResult<Vec<ExecOutput>> {
-        if let Some(tool) = self.tool {
+        // The gRPC host runs the tools from its toolbox and has no shell to install them with.
+        if let Some(tool) = self.tool.filter(|_| !matches!(executor, CommandExecutor::Agent(_))) {
             tokio_util::future::FutureExt::with_cancellation_token(tool.ensure(executor), cancel)
                 .await
                 .ok_or(ExecError::StreamCancelled)??;
