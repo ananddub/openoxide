@@ -770,18 +770,6 @@ export default function Servers({
                         onClick={() => {
                             const srv = contextMenu.server;
                             setContextMenu(null);
-                            setAgentServer(srv);
-                        }}
-                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-medium hover:bg-muted"
-                    >
-                        <Bot className="size-3.5" />
-                        Agent
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => {
-                            const srv = contextMenu.server;
-                            setContextMenu(null);
                             setTerminalServer(srv);
                         }}
                         className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-medium hover:bg-muted"
