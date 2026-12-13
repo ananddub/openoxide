@@ -342,14 +342,13 @@ pub(crate) async fn execute(
                 log.output(note);
             }
             // Cancelling a deployment drops this future, which stops the command.
-            let outputs = build
-                .run(executor, &CancellationToken::new())
+            build
+                .run_with(executor, &CancellationToken::new(), |out| {
+                    log.output(&out.stdout);
+                    log.output(&out.stderr);
+                })
                 .await
                 .map_err(|e| format!("{builder} build failed: {e}"))?;
-            for out in outputs {
-                log.output(&out.stdout);
-                log.output(&out.stderr);
-            }
 
             ensure_network(&docker).await?;
             write_mount_files(&cli, container).await?;

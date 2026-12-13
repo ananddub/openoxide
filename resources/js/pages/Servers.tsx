@@ -12,7 +12,6 @@ import { cn } from '../lib/utils';
 import { OsLogo } from '../components/OsLogo';
 import { AgentPanel } from '../components/servers/AgentPanel';
 import { dockerLabel, ServerCard } from '../components/servers/ServerCard';
-import { type ScriptSchedule } from '../components/shared/ScriptSchedules';
 import { ServerDetailSheet } from '../components/servers/ServerDetailSheet';
 import { ServerTerminalModal } from '../components/ServerTerminalModal';
 import type { AgentStatus } from '../types/agent';
@@ -85,15 +84,7 @@ interface Server {
     updated_at?: string;
 }
 
-export default function Servers({
-    servers,
-    sshKeys,
-    schedules,
-}: {
-    servers: Server[];
-    sshKeys: SshKey[];
-    schedules: (ScriptSchedule & { server_id: number })[];
-}) {
+export default function Servers({ servers, sshKeys }: { servers: Server[]; sshKeys: SshKey[] }) {
     const [search, setSearch] = useState('');
     const [statusFilter, setStatusFilter] = useState('all');
     const [transportFilter, setTransportFilter] = useState('all');
@@ -896,7 +887,6 @@ export default function Servers({
 
             <ServerDetailSheet
                 server={detailServer}
-                schedules={schedules.filter((s) => s.server_id === detailServer?.id)}
                 open={detailOpen}
                 onClose={() => setDetailOpen(false)}
                 onDelete={leaveDetail(setDeleteTarget)}

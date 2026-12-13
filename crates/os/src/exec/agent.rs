@@ -173,7 +173,7 @@ impl AgentExecutor {
         } else {
             Err(ExecError::CommandFailed {
                 code: output.status.code(),
-                stderr: output.stderr,
+                stderr: output.combined_output(),
             })
         }
     }

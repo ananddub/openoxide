@@ -22,6 +22,19 @@ pub struct Toolbox {
     pub container: String,
 }
 
+impl Default for Toolbox {
+    fn default() -> Self {
+        Self {
+            image: DEFAULT_IMAGE.into(),
+            container: DEFAULT_CONTAINER.into(),
+        }
+    }
+}
+
+pub fn has_socket(policy: &Policy) -> bool {
+    policy.unix_sockets.iter().any(|s| s.exists())
+}
+
 impl Toolbox {
     /// Reads `--toolbox-image` / `--toolbox-container` (which win) and their `OPENOXIDE_TOOLBOX_*`
     /// variables, removing the flags from `args`. `None` when neither is set.

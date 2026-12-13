@@ -174,7 +174,7 @@ async fn deploy(
             Err(error) => (Released::default(), Some(log.redact(&error))),
         };
         match &error {
-            Some(error) => log.output(&format!("\n{error}")),
+            Some(error) => log.output(error),
             None => log.replace_heading("==> Deploying via", "==> Deployed via"),
         }
         Outcome {
@@ -269,22 +269,34 @@ impl DeployService {
     }
 
     // A job that dies mid-way would otherwise leave an active deployment that blocks every later one...
-    async fn failed(self, error: &laravel::Error) -> laravel::Result<()> {
+    pub async fn failed(self, error: &laravel::Error) -> laravel::Result<()> {
         let progress = Deployment::find(self.deployment_id)
             .await?
             .and_then(|deployment| deployment.logs);
-        let logs = match progress {
-            Some(progress) => format!("{progress}\n{error}"),
-            None => error.to_string(),
+        let detail = failure_detail(error);
+        let logs = match progress.as_deref().map(str::trim_end).filter(|s| !s.is_empty()) {
+            Some(progress) => format!("{progress}\n{detail}"),
+            None => detail.clone(),
         };
         if finish(self.deployment_id, DeploymentStatus::Failed, &logs).await?
             && let Some(deployment) = Deployment::find(self.deployment_id).await?
             && let Some(service) = Service::find(deployment.service_id).await?
         {
-            announce(&service, self.deployment_id, "failed", error.to_string()).await;
+            announce(&service, self.deployment_id, "failed", detail).await;
         }
 
         Ok(())
+    }
+}
+
+fn failure_detail(error: &laravel::Error) -> String {
+    let message = error.to_string();
+    if message.contains("has been attempted more than its") {
+        format!(
+            "Deployment failed: the worker stopped or lost its lease before the previous step finished ({message})."
+        )
+    } else {
+        message
     }
 }
 

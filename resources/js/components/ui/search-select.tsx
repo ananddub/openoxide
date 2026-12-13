@@ -89,7 +89,9 @@ export function SearchSelect({
                 {toolbar ? (
                     <>
                         {(selected?.icon ?? triggerIcon) && (
-                            <span className="flex shrink-0 text-muted-foreground">{selected?.icon ?? triggerIcon}</span>
+                            <span className="flex shrink-0 text-muted-foreground [&_svg:not([class*=size-])]:size-4">
+                                {selected?.icon ?? triggerIcon}
+                            </span>
                         )}
                         <span className="max-w-48 truncate">{selected?.label ?? placeholder}</span>
                         <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
@@ -97,7 +99,11 @@ export function SearchSelect({
                 ) : (
                     <>
                         <span className="flex min-w-0 items-center gap-2">
-                            {selected?.icon}
+                            {selected?.icon && (
+                                <span className="flex shrink-0 [&_svg:not([class*=size-])]:size-4">
+                                    {selected.icon}
+                                </span>
+                            )}
                             <span className={cn('truncate', !selected && 'text-muted-foreground')}>
                                 {selected?.label ?? placeholder}
                             </span>

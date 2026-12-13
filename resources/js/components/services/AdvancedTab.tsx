@@ -4,16 +4,25 @@ import {
     Activity,
     AlertTriangle,
     ArrowRightLeft,
+    Ban,
     Cable,
     Check,
+    CircleOff,
     Cpu,
+    FileText,
+    Folder,
     HardDrive,
     HeartPulse,
+    Layers,
     Lock,
+    Network,
     Pencil,
     Plus,
+    Radio,
+    RotateCw,
     Server,
     Settings2,
+    Terminal,
     Trash2,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -23,7 +32,7 @@ import { SectionHeader } from '../ListKit';
 import { FormErrors } from '../shared/FormErrors';
 import { Button } from '../ui/button';
 import { Checkbox } from '../ui/checkbox';
-import { SearchSelect } from '../ui/search-select';
+import { SearchSelect, type SearchSelectOption } from '../ui/search-select';
 import { SettingsSheet, SheetField, SheetGroup } from './SettingsSheet';
 import {
     baseUpdatePayload,
@@ -69,20 +78,24 @@ const PRESETS = [
     },
 ];
 
-const RESTART_POLICIES = [
-    { value: 'unless-stopped', label: 'Unless stopped (default)' },
-    { value: 'always', label: 'Always' },
-    { value: 'on-failure', label: 'On failure' },
-    { value: 'no', label: 'Never' },
+const RESTART_POLICIES: SearchSelectOption[] = [
+    {
+        value: 'unless-stopped',
+        label: 'Unless stopped (default)',
+        icon: <RotateCw className="size-4 text-muted-foreground" />,
+    },
+    { value: 'always', label: 'Always', icon: <RotateCw className="size-4 text-emerald-600" /> },
+    { value: 'on-failure', label: 'On failure', icon: <AlertTriangle className="size-4 text-amber-500" /> },
+    { value: 'no', label: 'Never', icon: <CircleOff className="size-4 text-muted-foreground" /> },
 ];
 
-const LOG_DRIVERS = [
-    { value: 'default', label: 'Server default' },
-    { value: 'json-file', label: 'json-file' },
-    { value: 'local', label: 'local' },
-    { value: 'journald', label: 'journald' },
-    { value: 'syslog', label: 'syslog' },
-    { value: 'none', label: 'none' },
+const LOG_DRIVERS: SearchSelectOption[] = [
+    { value: 'default', label: 'Server default', icon: <Server className="size-4 text-muted-foreground" /> },
+    { value: 'json-file', label: 'json-file', icon: <FileText className="size-4 text-muted-foreground" /> },
+    { value: 'local', label: 'local', icon: <HardDrive className="size-4 text-muted-foreground" /> },
+    { value: 'journald', label: 'journald', icon: <Terminal className="size-4 text-muted-foreground" /> },
+    { value: 'syslog', label: 'syslog', icon: <Radio className="size-4 text-muted-foreground" /> },
+    { value: 'none', label: 'none', icon: <Ban className="size-4 text-muted-foreground" /> },
 ];
 
 function OptionSelect({
@@ -92,7 +105,7 @@ function OptionSelect({
 }: {
     value: string;
     onChange: (value: string) => void;
-    options: { value: string; label: string }[];
+    options: SearchSelectOption[];
 }) {
     return <SearchSelect value={value} onValueChange={onChange} options={options} />;
 }
@@ -565,10 +578,15 @@ export function AdvancedTab({
                                         value={envId}
                                         onValueChange={setEnvId}
                                         options={[
-                                            { value: 'none', label: 'Default' },
+                                            {
+                                                value: 'none',
+                                                label: 'Default',
+                                                icon: <Layers className="size-4 text-muted-foreground" />,
+                                            },
                                             ...environments.map((env) => ({
                                                 value: String(env.id),
                                                 label: env.name,
+                                                icon: <Layers className="size-4 text-muted-foreground" />,
                                             })),
                                         ]}
                                     />
@@ -619,8 +637,16 @@ export function AdvancedTab({
                                         value={protocol}
                                         onValueChange={setProtocol}
                                         options={[
-                                            { value: 'TCP', label: 'TCP' },
-                                            { value: 'UDP', label: 'UDP' },
+                                            {
+                                                value: 'TCP',
+                                                label: 'TCP',
+                                                icon: <Network className="size-4 text-muted-foreground" />,
+                                            },
+                                            {
+                                                value: 'UDP',
+                                                label: 'UDP',
+                                                icon: <Radio className="size-4 text-muted-foreground" />,
+                                            },
                                         ]}
                                     />
                                 </SheetField>
@@ -711,9 +737,21 @@ export function AdvancedTab({
                                         value={mountType}
                                         onChange={setMountType}
                                         options={[
-                                            { value: 'volume', label: 'Named Volume' },
-                                            { value: 'bind', label: 'Host Bind Path' },
-                                            { value: 'file', label: 'Inline Config File' },
+                                            {
+                                                value: 'volume',
+                                                label: 'Named Volume',
+                                                icon: <HardDrive className="size-4 text-muted-foreground" />,
+                                            },
+                                            {
+                                                value: 'bind',
+                                                label: 'Host Bind Path',
+                                                icon: <Folder className="size-4 text-muted-foreground" />,
+                                            },
+                                            {
+                                                value: 'file',
+                                                label: 'Inline Config File',
+                                                icon: <FileText className="size-4 text-muted-foreground" />,
+                                            },
                                         ]}
                                     />
                                 </SheetField>

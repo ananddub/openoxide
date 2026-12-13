@@ -1,7 +1,6 @@
 import { Trash2 } from 'lucide-react';
 import { type ReactNode } from 'react';
 import { OsLogo } from '../OsLogo';
-import { ScriptSchedules, type ScriptSchedule } from '../shared/ScriptSchedules';
 import { UsageRing } from '../shared/UsageRing';
 import { Button } from '../ui/button';
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '../ui/sheet';
@@ -51,13 +50,11 @@ function Gauge({ label, kind, percent }: { label: string; kind: 'cpu' | 'mem'; p
 
 export function ServerDetailSheet({
     server,
-    schedules,
     open,
     onClose,
     onDelete,
 }: {
     server: ServerDetail | undefined;
-    schedules: ScriptSchedule[];
     open: boolean;
     onClose: () => void;
     onDelete: () => void;
@@ -114,16 +111,6 @@ export function ServerDetailSheet({
                                 <Row label="Docker">{dockerLabel(server.docker_version) || 'Not detected yet'}</Row>
                             </dl>
                         </Section>
-
-                        {!server.is_local && (
-                            <Section title="Schedules">
-                                <ScriptSchedules
-                                    schedules={schedules}
-                                    createUrl={`/servers/${server.id}/schedules`}
-                                    description="Cron scripts that run on this server."
-                                />
-                            </Section>
-                        )}
                     </div>
 
                     {!server.is_local && (

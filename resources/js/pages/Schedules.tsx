@@ -1,5 +1,5 @@
 import { Head } from '@inertiajs/react';
-import { Plus, Server } from 'lucide-react';
+import { CheckCircle2, CircleDot, Clock, History, Layers, PauseCircle, Plus, Server, XCircle } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { ServerOptionIcon } from '../components/OsLogo';
 import { serverOption } from '../components/shared/ResourceIcons';
@@ -17,16 +17,16 @@ import {
 import { ScriptSchedules, type ScheduleTarget, type ScriptSchedule } from '../components/shared/ScriptSchedules';
 
 const STATE_OPTIONS = [
-    { value: 'all', label: 'Any state' },
-    { value: 'active', label: 'Active' },
-    { value: 'paused', label: 'Paused' },
+    { value: 'all', label: 'Any state', icon: <CircleDot className="size-4 text-muted-foreground" /> },
+    { value: 'active', label: 'Active', icon: <CheckCircle2 className="size-4 text-emerald-600" /> },
+    { value: 'paused', label: 'Paused', icon: <PauseCircle className="size-4 text-muted-foreground" /> },
 ];
 
 const RUN_OPTIONS = [
-    { value: 'all', label: 'Any last run' },
-    { value: 'succeeded', label: 'Succeeded' },
-    { value: 'failed', label: 'Failed' },
-    { value: 'never', label: 'Never run' },
+    { value: 'all', label: 'Any last run', icon: <History className="size-4 text-muted-foreground" /> },
+    { value: 'succeeded', label: 'Succeeded', icon: <CheckCircle2 className="size-4 text-emerald-600" /> },
+    { value: 'failed', label: 'Failed', icon: <XCircle className="size-4 text-red-500" /> },
+    { value: 'never', label: 'Never run', icon: <Clock className="size-4 text-muted-foreground" /> },
 ];
 
 export default function Schedules({ schedules, servers }: { schedules: ScriptSchedule[]; servers: ScheduleTarget[] }) {
@@ -39,7 +39,7 @@ export default function Schedules({ schedules, servers }: { schedules: ScriptSch
     const [view, setView] = useViewMode('schedules', 'grid');
 
     const targetOptions = [
-        { value: 'all', label: 'All targets' },
+        { value: 'all', label: 'All targets', icon: <Layers className="size-4 text-muted-foreground" /> },
         {
             value: 'host',
             label: 'localhost',

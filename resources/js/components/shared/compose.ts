@@ -128,12 +128,13 @@ export function terminalTarget(
     },
     composeService?: string,
 ) {
+    const parsed = service.kind === 'compose' ? parseComposeServiceNames(pastedCompose(service)) : [];
     return {
         id: service.id,
         name: service.name,
         containerName: service.container_id || `openoxide-svc-${service.id}`,
-        composeServices:
-            service.kind === 'compose' ? parseComposeServiceNames(pastedCompose(service)).map((s) => s.name) : [],
+        composeServices: parsed.map((s) => s.name),
+        composeImages: Object.fromEntries(parsed.flatMap((s) => (s.image ? [[s.name, s.image]] : []))),
         composeService,
     };
 }

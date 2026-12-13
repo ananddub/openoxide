@@ -1,14 +1,15 @@
 import { router } from '@inertiajs/react';
-import { Play } from 'lucide-react';
+import { Database, HardDrive, Pencil, Play } from 'lucide-react';
 import { useState } from 'react';
 import { cronError } from '../../lib/cron';
 import { toast } from '../../lib/toast';
 import { cn } from '../../lib/utils';
-import { composeVolumes, pastedCompose } from '../shared/compose';
+import { composeVolumes, parseComposeServiceNames, pastedCompose } from '../shared/compose';
 import { CronScheduleInput } from '../shared/CronScheduleInput';
+import { ServiceIcon } from '../shared/ServiceIcon';
 import { Button } from '../ui/button';
 import { Checkbox } from '../ui/checkbox';
-import { SearchSelect } from '../ui/search-select';
+import { SearchSelect, type SearchSelectOption } from '../ui/search-select';
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '../ui/sheet';
 import {
     type DestinationItem,
@@ -22,22 +23,45 @@ import { destinationOption } from '../shared/ResourceIcons';
 const CUSTOM_VOLUME = '__custom__';
 
 /** Everything the backup job accepts: named volumes, and a database's own data directory. */
-function volumeOptions(service: ServiceDetail, mounts: ServiceMountItem[]) {
-    const options = new Map<string, string>();
+function volumeOptions(service: ServiceDetail, mounts: ServiceMountItem[]): SearchSelectOption[] {
+    const options = new Map<string, SearchSelectOption>();
     if (service.kind === 'database') {
-        options.set(`/opt/openoxide/db/${service.id}/data`, 'Database data directory');
+        const value = `/opt/openoxide/db/${service.id}/data`;
+        options.set(value, {
+            value,
+            label: 'Database data directory',
+            icon: <Database className="size-4 text-muted-foreground" />,
+        });
     }
     if (service.kind === 'compose') {
-        for (const v of composeVolumes(pastedCompose(service), service.id)) {
-            options.set(v.name, v.service ? `${v.key} · ${v.service}:${v.target}` : v.key);
+        const yaml = pastedCompose(service);
+        const images = new Map(parseComposeServiceNames(yaml).map((s) => [s.name, s.image]));
+        for (const v of composeVolumes(yaml, service.id)) {
+            options.set(v.name, {
+                value: v.name,
+                label: v.service ? `${v.key} · ${v.service}:${v.target}` : v.key,
+                icon: v.service ? (
+                    <ServiceIcon
+                        key={v.name}
+                        service={{ kind: 'compose', name: v.service, image: images.get(v.service) }}
+                        className="size-4"
+                    />
+                ) : (
+                    <HardDrive className="size-4 text-muted-foreground" />
+                ),
+            });
         }
     }
     for (const m of mounts) {
         if (m.mount_type.toLowerCase() === 'volume' && !options.has(m.source)) {
-            options.set(m.source, `${m.source} · ${m.target}`);
+            options.set(m.source, {
+                value: m.source,
+                label: `${m.source} · ${m.target}`,
+                icon: <HardDrive className="size-4 text-muted-foreground" />,
+            });
         }
     }
-    return [...options].map(([value, label]) => ({ value, label }));
+    return [...options.values()];
 }
 
 export function runBackup(id: number) {
@@ -150,7 +174,14 @@ function BackupForm({ service, mounts, destinations, backup, onClose }: BackupFo
                         searchPlaceholder="Search volumes…"
                         value={volumeChoice}
                         onValueChange={setPicked}
-                        options={[...volumes, { value: CUSTOM_VOLUME, label: 'Custom volume name…' }]}
+                        options={[
+                            ...volumes,
+                            {
+                                value: CUSTOM_VOLUME,
+                                label: 'Custom volume name…',
+                                icon: <Pencil className="size-4 text-muted-foreground" />,
+                            },
+                        ]}
                     />
                     {volumeChoice === CUSTOM_VOLUME ? (
                         <input

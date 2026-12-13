@@ -5,6 +5,7 @@ import { Eraser, Maximize2, Minimize2, RotateCw, Terminal as TerminalIcon, X } f
 import { useEffect, useRef, useState } from 'react';
 import { Button } from './ui/button';
 import { SearchSelect } from './ui/search-select';
+import { ServiceIcon } from './shared/ServiceIcon';
 import { csrfToken } from '../lib/csrfToken';
 import { cn } from '../lib/utils';
 
@@ -22,6 +23,8 @@ export interface ContainerTarget {
     containerName: string;
     /** The services of a compose stack; empty for anything else. */
     composeServices?: string[];
+    /** Compose service name → image reference, for rendering container icons. */
+    composeImages?: Record<string, string>;
     /** The compose service to open first. */
     composeService?: string;
 }
@@ -330,6 +333,13 @@ function TerminalModalDialog({
                             options={composeServices.map((name) => ({
                                 value: name,
                                 label: name,
+                                icon: (
+                                    <ServiceIcon
+                                        key={name}
+                                        service={{ kind: 'compose', name, image: container?.composeImages?.[name] }}
+                                        className="size-4"
+                                    />
+                                ),
                             }))}
                         />
                     )}

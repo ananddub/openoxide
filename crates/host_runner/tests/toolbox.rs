@@ -131,11 +131,25 @@ fn serve(mut stream: UnixStream, daemon: Daemon, log: &Log) {
         return;
     }
     let (status, reply) = match line.as_str() {
-        "GET /containers/box/json" if daemon.exists => (200, json!({"State": {"Running": true}})),
-        "GET /containers/box/json" => (404, json!({"message": "no such container"})),
-        "POST /containers/create?name=box" => (201, json!({"Id": "c1"})),
-        "POST /containers/box/start" => (204, Value::Null),
-        "POST /containers/box/exec" => (201, json!({"Id": "e1"})),
+        l if (l == "GET /containers/box/json" || l == format!("GET /containers/{DEFAULT_CONTAINER}/json"))
+            && daemon.exists =>
+        {
+            (200, json!({"State": {"Running": true}}))
+        }
+        l if l == "GET /containers/box/json" || l == format!("GET /containers/{DEFAULT_CONTAINER}/json") => {
+            (404, json!({"message": "no such container"}))
+        }
+        l if l == "POST /containers/create?name=box"
+            || l == format!("POST /containers/create?name={DEFAULT_CONTAINER}") =>
+        {
+            (201, json!({"Id": "c1"}))
+        }
+        l if l == "POST /containers/box/start" || l == format!("POST /containers/{DEFAULT_CONTAINER}/start") => {
+            (204, Value::Null)
+        }
+        l if l == "POST /containers/box/exec" || l == format!("POST /containers/{DEFAULT_CONTAINER}/exec") => {
+            (201, json!({"Id": "e1"}))
+        }
         "GET /exec/e1/json" => (200, json!({"Running": false, "ExitCode": 7, "Pid": 0})),
         other => (500, json!({"message": other})),
     };
@@ -315,15 +329,98 @@ fn real_toolbox_executes_and_kills_on_timeout() {
 }
 
 #[test]
+fn missing_host_tools_fall_back_to_default_toolbox_when_docker_socket_exists() {
+    let dir = tempfile::tempdir().unwrap();
+    let root: PathBuf = dir.path().canonicalize().unwrap();
+    let (mut policy, log) = mock(
+        &root,
+        Daemon {
+            exists: false,
+            hang: false,
+        },
+    );
+    policy.toolbox = None;
+
+    let plan = root.join("railpack-plan.json").display().to_string();
+    let nixpacks = ExecRequest {
+        cwd: Some(root.display().to_string()),
+        ..request("nixpacks", &["build", &root.display().to_string(), "--name", "app:1"])
+    };
+    let out = exec::run(&policy, &nixpacks, Duration::from_secs(5), 1024).unwrap();
+    assert_eq!(out.exit, 7);
+
+    let railpack = request(
+        "railpack",
+        &["prepare", &root.display().to_string(), "--plan-out", &plan],
+    );
+    assert_eq!(
+        exec::run(&policy, &railpack, Duration::from_secs(5), 1024)
+            .unwrap()
+            .exit,
+        7
+    );
+
+    let pack = request("pack", &["build", "app:1", "--path", &root.display().to_string()]);
+    assert_eq!(exec::run(&policy, &pack, Duration::from_secs(5), 1024).unwrap().exit, 7);
+
+    let log = log.lock().unwrap();
+    assert_eq!(log[1].0, format!("POST /containers/create?name={DEFAULT_CONTAINER}"));
+    assert_eq!(log[1].1["Image"], DEFAULT_IMAGE);
+    let binds = log[1].1["HostConfig"]["Binds"].as_array().unwrap();
+    assert!(binds.contains(&json!(format!("{}/docker.sock:/var/run/docker.sock", root.display()))));
+    assert!(binds.contains(&json!(format!("{0}:{0}", root.display()))));
+    let exec_cmds: Vec<&Value> = log
+        .iter()
+        .filter(|(line, _, _)| line == &format!("POST /containers/{DEFAULT_CONTAINER}/exec"))
+        .map(|(_, body, _)| &body["Cmd"])
+        .collect();
+    assert_eq!(
+        exec_cmds,
+        [
+            &json!(["nixpacks", "build", root, "--name", "app:1"]),
+            &json!(["railpack", "prepare", root, "--plan-out", plan]),
+            &json!(["pack", "build", "app:1", "--path", root]),
+        ]
+    );
+}
+
+#[test]
+fn missing_host_tools_fail_with_spawn_error_when_no_docker_socket_exists() {
+    let policy = Policy {
+        unix_sockets: vec!["/nonexistent.sock".into()],
+        bin_dirs: vec![],
+        toolbox: None,
+        ..Default::default()
+    };
+    let err = exec::run(
+        &policy,
+        &request("nixpacks", &["build", "/opt/openoxide/app"]),
+        Duration::from_secs(5),
+        1024,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(err, ExecError::Spawn(ref msg) if msg == "`nixpacks` not found"),
+        "{err:?}"
+    );
+}
+
+#[test]
 fn toolbox_image_ships_the_tools_the_host_allows_there() {
     let dockerfile =
         std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docker/toolbox/Dockerfile")).unwrap();
-    for package in ["rclone", "openssl", "git", "docker-cli"] {
+    for package in ["rclone", "openssl", "git", "docker-cli", "unzip"] {
         assert!(
             dockerfile
                 .lines()
                 .any(|line| line.trim().trim_end_matches('\\').trim() == package),
             "{package} is missing from the toolbox image"
+        );
+    }
+    for binary in ["nixpacks", "railpack", "pack"] {
+        assert!(
+            dockerfile.contains(&format!("/usr/local/bin/{binary}")),
+            "{binary} is missing from the toolbox image"
         );
     }
 }

@@ -1,6 +1,8 @@
+import { Pencil, Server } from 'lucide-react';
 import { useState } from 'react';
 import { SearchSelect } from '../ui/search-select';
 import { parseComposeServiceNames, pastedCompose } from './compose';
+import { ServiceIcon, type ServiceIconSource } from './ServiceIcon';
 
 const HOST = '__host__';
 const OTHER = '__other__';
@@ -11,16 +13,20 @@ export interface ContainerHost {
     compose_yaml: string | null;
     repo_url?: string | null;
     source_type?: string | null;
+    db_kind?: string | null;
+    image?: string | null;
+    template_id?: string | null;
+    template_logo?: string | null;
 }
 
-function containerNames(service: ContainerHost): string[] {
+function containerEntries(service: ContainerHost): { name: string; image?: string }[] {
     return service.kind === 'compose'
-        ? parseComposeServiceNames(pastedCompose(service)).map((s) => s.name)
-        : [service.name];
+        ? parseComposeServiceNames(pastedCompose(service)).map((s) => ({ name: s.name, image: s.image }))
+        : [{ name: service.name }];
 }
 
 export function defaultContainer(service: ContainerHost): string {
-    return containerNames(service)[0] ?? '';
+    return containerEntries(service)[0]?.name ?? '';
 }
 
 /** Where a command runs. An empty value is the server itself. */
@@ -33,7 +39,8 @@ export function ContainerSelect({
     value: string;
     onChange: (value: string) => void;
 }) {
-    const names = containerNames(service);
+    const entries = containerEntries(service);
+    const names = entries.map((e) => e.name);
     // A stack built from a repository can run services the stored YAML does not list.
     const [other, setOther] = useState(false);
     const custom = service.kind === 'compose' && (other || (value !== '' && !names.includes(value)));
@@ -54,9 +61,37 @@ export function ContainerSelect({
                     onChange(v === HOST || v === OTHER ? '' : v);
                 }}
                 options={[
-                    ...names.map((name) => ({ value: name, label: label(name) })),
-                    { value: HOST, label: 'Server host' },
-                    ...(service.kind === 'compose' ? [{ value: OTHER, label: 'Other service…' }] : []),
+                    ...entries.map((entry) => ({
+                        value: entry.name,
+                        label: label(entry.name),
+                        icon:
+                            service.kind === 'compose' ? (
+                                <ServiceIcon
+                                    key={entry.name}
+                                    service={{ kind: 'compose', name: entry.name, image: entry.image }}
+                                    className="size-4"
+                                />
+                            ) : (
+                                <ServiceIcon
+                                    service={{ ...service, kind: service.kind as ServiceIconSource['kind'] }}
+                                    className="size-4"
+                                />
+                            ),
+                    })),
+                    {
+                        value: HOST,
+                        label: 'Server host',
+                        icon: <Server className="size-4 text-muted-foreground" />,
+                    },
+                    ...(service.kind === 'compose'
+                        ? [
+                              {
+                                  value: OTHER,
+                                  label: 'Other service…',
+                                  icon: <Pencil className="size-4 text-muted-foreground" />,
+                              },
+                          ]
+                        : []),
                 ]}
             />
             {custom && (
