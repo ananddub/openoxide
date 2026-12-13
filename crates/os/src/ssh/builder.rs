@@ -4,6 +4,7 @@ use crate::ssh::agent::SshAgentSession;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::io::Write;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use tempfile::TempPath;
@@ -89,14 +90,14 @@ const RAM_DIRS: [Option<&str>; 3] = [Some("/dev/shm"), Some("/run/user"), None];
 ///
 /// The file is created with `mode` from the outset rather than being chmod'ed
 /// afterwards, so there is no window where it is world-readable.
-fn write_secret(prefix: &str, contents: &[u8], mode: u32) -> Result<TempPath, std::io::Error> {
+fn write_secret(prefix: &str, contents: &[u8], _mode: u32) -> Result<TempPath, std::io::Error> {
     let mut last_error = None;
 
     for dir in RAM_DIRS {
         let mut builder = tempfile::Builder::new();
-        builder
-            .prefix(prefix)
-            .permissions(<std::fs::Permissions as PermissionsExt>::from_mode(mode));
+        builder.prefix(prefix);
+        #[cfg(unix)]
+        builder.permissions(<std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(mode));
 
         let attempt = match dir {
             Some(dir) if std::path::Path::new(dir).is_dir() => builder.tempfile_in(dir),

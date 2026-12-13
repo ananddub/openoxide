@@ -1,6 +1,10 @@
 use std::collections::HashMap;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+#[cfg(unix)]
 use tokio::net::UnixStream;
+#[cfg(windows)]
+use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeClient};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HttpMethod {
@@ -120,6 +124,7 @@ impl SocatRequestBuilder {
         bytes
     }
 
+    #[cfg(unix)]
     pub async fn send_on(&self, stream: &mut UnixStream) -> std::io::Result<String> {
         let req_bytes = self.build_http_bytes();
         stream.write_all(&req_bytes).await?;
@@ -129,11 +134,31 @@ impl SocatRequestBuilder {
         Ok(String::from_utf8_lossy(&buf[..n]).to_string())
     }
 
+    #[cfg(windows)]
+    pub async fn send_on(&self, stream: &mut NamedPipeClient) -> std::io::Result<String> {
+        let req_bytes = self.build_http_bytes();
+        stream.write_all(&req_bytes).await?;
+
+        let mut buf = vec![0u8; 4096];
+        let n = stream.read(&mut buf).await?;
+        Ok(String::from_utf8_lossy(&buf[..n]).to_string())
+    }
+
+    #[cfg(unix)]
     pub async fn send(self) -> std::io::Result<String> {
         let mut stream = UnixStream::connect(&self.socket_path).await?;
         self.send_on(&mut stream).await
     }
 
+    #[cfg(windows)]
+    pub async fn send(self) -> std::io::Result<String> {
+        let mut stream = ClientOptions::new()
+            .open(&self.socket_path)
+            .map_err(|e| std::io::Error::other(e))?;
+        self.send_on(&mut stream).await
+    }
+
+    #[cfg(unix)]
     pub async fn upgrade_on(mut self, stream: &mut UnixStream) -> std::io::Result<String> {
         self.headers.insert("Connection".to_string(), "Upgrade".to_string());
         self.headers.insert("Upgrade".to_string(), "tcp".to_string());
@@ -177,9 +202,21 @@ impl SocatRequestBuilder {
         Ok(header_str)
     }
 
+    #[cfg(windows)]
+    pub async fn upgrade_on(self, _stream: &mut NamedPipeClient) -> std::io::Result<String> {
+        // Windows named pipes don't support HTTP upgrade in the same way
+        Err(std::io::Error::other("HTTP upgrade not supported on Windows named pipes"))
+    }
+
+    #[cfg(unix)]
     pub async fn upgrade(self) -> std::io::Result<(UnixStream, String)> {
         let mut stream = UnixStream::connect(&self.socket_path).await?;
         let header_str = self.upgrade_on(&mut stream).await?;
         Ok((stream, header_str))
+    }
+
+    #[cfg(windows)]
+    pub async fn upgrade(self) -> std::io::Result<(NamedPipeClient, String)> {
+        Err(std::io::Error::other("HTTP upgrade not supported on Windows named pipes"))
     }
 }

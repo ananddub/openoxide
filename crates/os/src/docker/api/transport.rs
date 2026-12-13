@@ -6,7 +6,13 @@ use hyper::{Request, StatusCode};
 use hyper_util::rt::TokioIo;
 use serde::de::DeserializeOwned;
 use std::sync::Arc;
+
+#[cfg(unix)]
 use tokio::net::UnixStream;
+
+#[cfg(windows)]
+use tokio::net::windows::named_pipe::ClientOptions;
+
 use tokio::sync::{OnceCell, mpsc};
 
 #[derive(Clone, Debug)]
@@ -91,9 +97,16 @@ impl DockerApi {
         content_type: &str,
         auth: Option<&str>,
     ) -> Result<Bytes, DockerError> {
+        #[cfg(unix)]
         let stream = UnixStream::connect(&self.socket_path)
             .await
             .map_err(|e| DockerError::Docker(format!("docker socket {}: {e}", self.socket_path)))?;
+
+        #[cfg(windows)]
+        let stream = ClientOptions::new()
+            .open(&self.socket_path)
+            .map_err(|e| DockerError::Docker(format!("docker socket {}: {e}", self.socket_path)))?;
+
         let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
             .await
             .map_err(|e| DockerError::Docker(e.to_string()))?;
@@ -154,9 +167,16 @@ impl DockerApi {
         content_type: &str,
         sender: mpsc::Sender<crate::docker::DockerStreamEvent>,
     ) -> Result<u16, DockerError> {
+        #[cfg(unix)]
         let stream = UnixStream::connect(&self.socket_path)
             .await
             .map_err(|e| DockerError::Docker(format!("docker socket {}: {e}", self.socket_path)))?;
+
+        #[cfg(windows)]
+        let stream = ClientOptions::new()
+            .open(&self.socket_path)
+            .map_err(|e| DockerError::Docker(format!("docker socket {}: {e}", self.socket_path)))?;
+
         let (mut client, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
             .await
             .map_err(|e| DockerError::Docker(e.to_string()))?;
@@ -186,7 +206,8 @@ impl DockerApi {
         while let Some(frame) = body.frame().await {
             let frame = frame.map_err(|e| DockerError::Docker(e.to_string()))?;
             if let Ok(data) = frame.into_data() {
-                buffered.extend_from_slice(&data);
+                let bytes: &[u8] = data.as_ref();
+                buffered.extend_from_slice(bytes);
                 while let Some((kind, payload, consumed)) = multiplex_frame(&buffered) {
                     let event = if kind == 2 {
                         crate::docker::DockerStreamEvent::Stderr(payload.to_vec())
@@ -209,6 +230,7 @@ impl DockerApi {
                     }
                 }
             }
+            // Non-data frames are ignored
         }
         if !buffered.is_empty() {
             let _ = sender.send(crate::docker::DockerStreamEvent::Stdout(buffered)).await;

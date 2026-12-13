@@ -99,14 +99,15 @@ fn page_out_executable() {
         if permissions.contains('w') {
             continue;
         }
-        let Some((start, end)) = range.split_once('-') else {
+        let Some((_start, _end)) = range.split_once('-') else {
             continue;
         };
-        let (Ok(start), Ok(end)) = (usize::from_str_radix(start, 16), usize::from_str_radix(end, 16)) else {
+        let (Ok(start), Ok(end)) = (usize::from_str_radix(_start, 16), usize::from_str_radix(_end, 16)) else {
             continue;
         };
         // SAFETY: the range is a read-only file mapping of this binary; paging it out only drops
         // resident pages, which fault back in from the file on the next access.
+        #[cfg(unix)]
         unsafe { libc::madvise(start as *mut libc::c_void, end - start, libc::MADV_PAGEOUT) };
     }
 }

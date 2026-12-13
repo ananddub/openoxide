@@ -7,6 +7,9 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
+
 #[derive(Clone, Debug, Default)]
 pub struct LocalExecutor {
     non_interactive_sudo: bool,
@@ -28,10 +31,18 @@ impl LocalExecutor {
         S: AsRef<OsStr>,
     {
         let resolved = resolve_binary_path(program);
+
+        #[cfg(unix)]
         let is_root = unsafe { libc::getuid() == 0 };
+        #[cfg(windows)]
+        let is_root = false; // Windows doesn't have a root concept like Unix
+
+        #[cfg(unix)]
         let has_sudo = std::path::Path::new("/usr/bin/sudo").exists()
             || std::path::Path::new("/bin/sudo").exists()
             || std::path::Path::new("/usr/sbin/sudo").exists();
+        #[cfg(windows)]
+        let has_sudo = false;
 
         let use_sudo = self.non_interactive_sudo && !is_root && has_sudo;
 
@@ -52,6 +63,7 @@ impl LocalExecutor {
         // If the owning future is dropped mid-flight (client disconnect,
         // outer select!, panic), the cancellation branches below never run —
         // without this the child would be orphaned holding pipes/sockets.
+        #[cfg(unix)]
         c.kill_on_drop(true);
         c.args(args);
         c

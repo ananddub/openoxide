@@ -31,6 +31,11 @@ impl SshAgentSession {
                 let _ = libc::mlock(ptr, len);
             }
         }
+        #[cfg(windows)]
+        {
+            // On Windows, we can't use mlock, but we can use VirtualLock if needed
+            // For now, just note that key is not pinned
+        }
 
         let mut add_cmd = Command::new("ssh-add");
         add_cmd.arg("-");
@@ -56,6 +61,10 @@ impl SshAgentSession {
                 if len > 0 {
                     let _ = libc::munlock(ptr, len);
                 }
+            }
+            #[cfg(windows)]
+            {
+                // On Windows, no munlock needed
             }
 
             key_buf.zeroize();

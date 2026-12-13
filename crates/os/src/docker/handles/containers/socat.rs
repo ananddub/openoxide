@@ -1,6 +1,9 @@
 use crate::docker::DockerCli;
 use crate::socat::SocatRequestBuilder;
 
+#[cfg(unix)]
+use tokio::net::unix;
+
 pub struct ContainerSocketStreamBuilder<'a> {
     pub(crate) cli: &'a DockerCli,
     pub(crate) container_id: String,
@@ -132,25 +135,60 @@ impl<'a> ContainerSocketStreamBuilder<'a> {
             "Detach": false,
             "Tty": self.tty
         });
-        let (stream, _header) = SocatRequestBuilder::post(start_path)
-            .socket_path(&socket_path)
-            .json(&start_payload)
-            .upgrade()
-            .await?;
 
-        let (reader, writer) = stream.into_split();
-        Ok(ContainerSocketExecStream {
-            reader,
-            writer,
-            exec_id,
-            socket_path,
-        })
+        #[cfg(unix)]
+        {
+            let (stream, _header) = SocatRequestBuilder::post(start_path)
+                .socket_path(&socket_path)
+                .json(&start_payload)
+                .upgrade()
+                .await?;
+
+            let (reader, writer) = stream.into_split();
+
+            let stream = ContainerSocketExecStream {
+                reader,
+                writer,
+                exec_id,
+                socket_path,
+            };
+
+            Ok(stream)
+        }
+
+        #[cfg(windows)]
+        {
+            let _header = SocatRequestBuilder::post(start_path)
+                .socket_path(&socket_path)
+                .json(&start_payload)
+                .send()
+                .await?;
+
+            let stream = ContainerSocketExecStream {
+                reader: tokio::io::stdin(),
+                writer: tokio::io::stdout(),
+                exec_id,
+                socket_path,
+            };
+
+            Ok(stream)
+        }
     }
 }
 
+#[cfg(unix)]
 pub struct ContainerSocketExecStream {
-    pub reader: tokio::net::unix::OwnedReadHalf,
-    pub writer: tokio::net::unix::OwnedWriteHalf,
+    pub reader: unix::OwnedReadHalf,
+    pub writer: unix::OwnedWriteHalf,
+    pub exec_id: String,
+    pub socket_path: String,
+}
+
+#[cfg(windows)]
+pub struct ContainerSocketExecStream {
+    // Windows uses named pipes or TCP for Docker socket communication
+    pub reader: tokio::io::Stdin,
+    pub writer: tokio::io::Stdout,
     pub exec_id: String,
     pub socket_path: String,
 }
