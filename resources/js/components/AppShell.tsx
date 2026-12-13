@@ -16,7 +16,6 @@ import {
     FileKey,
     Folder,
     GitBranch,
-    Globe,
     InfoIcon,
     KeyRound,
     Loader2Icon,
@@ -95,7 +94,8 @@ const GROUPS: NavGroup[] = [
             { label: 'Traefik File System', href: '/infra', icon: Activity },
             { label: 'Registry', href: '/registries', icon: Package },
             { label: 'Certificates', href: '/certificates', icon: FileKey },
-            { label: 'DNS Providers', href: '/dns-providers', icon: Globe },
+            // Hidden until DNS management is ready to publish.
+            // { label: 'DNS Providers', href: '/dns-providers', icon: Globe },
             { label: 'S3 Destinations', href: '/destinations', icon: Database },
         ],
     },

@@ -86,6 +86,9 @@ flowchart LR
 | **API** | `/api/v1` with bearer API tokens (deployments, deploy, cancel, schedules, run). |
 | **Audit log** | Recorded actions with configurable retention. |
 
+![OpenOxide stack architecture topology canvas showing services, domains, volume backups, and schedules](docs/screenshots/architecture.png)
+*Live stack architecture canvas showing services, domains, volume backups, and schedules.*
+
 ## Quick Start
 
 ### One-line install
