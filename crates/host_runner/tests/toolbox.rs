@@ -63,6 +63,7 @@ fn disabled_toolbox_runs_on_the_host_without_docker() {
 struct Daemon {
     exists: bool,
     hang: bool,
+    needs_pull: bool,
 }
 
 type Log = Arc<Mutex<Vec<(String, Value, String)>>>;
@@ -142,8 +143,18 @@ fn serve(mut stream: UnixStream, daemon: Daemon, log: &Log) {
         l if l == "POST /containers/create?name=box"
             || l == format!("POST /containers/create?name={DEFAULT_CONTAINER}") =>
         {
-            (201, json!({"Id": "c1"}))
+            let pulled = log
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(entry, _, _)| entry.starts_with("POST /images/create"));
+            if daemon.needs_pull && !pulled {
+                (404, json!({"message": "No such image: img:1"}))
+            } else {
+                (201, json!({"Id": "c1"}))
+            }
         }
+        l if l.starts_with("POST /images/create") => (200, json!({"status": "Downloaded newer image"})),
         l if l == "POST /containers/box/start" || l == format!("POST /containers/{DEFAULT_CONTAINER}/start") => {
             (204, Value::Null)
         }
@@ -172,6 +183,7 @@ fn first_exec_creates_the_container_and_forwards_cwd_stdin_and_exit_code() {
         Daemon {
             exists: false,
             hang: false,
+            needs_pull: false,
         },
     );
     let req = ExecRequest {
@@ -235,6 +247,7 @@ fn running_container_is_reused_and_a_hung_exec_times_out_or_cancels() {
         Daemon {
             exists: true,
             hang: true,
+            needs_pull: false,
         },
     );
     let req = request("docker", &["ps"]);
@@ -257,6 +270,7 @@ fn allow_list_applies_before_docker_is_contacted() {
         Daemon {
             exists: true,
             hang: false,
+            needs_pull: false,
         },
     );
     for req in [request("sh", &["-c", "id"]), request("docker", &["system", "prune"])] {
@@ -337,6 +351,7 @@ fn missing_host_tools_fall_back_to_default_toolbox_when_docker_socket_exists() {
         Daemon {
             exists: false,
             hang: false,
+            needs_pull: false,
         },
     );
     policy.toolbox = None;
@@ -380,6 +395,40 @@ fn missing_host_tools_fall_back_to_default_toolbox_when_docker_socket_exists() {
             &json!(["nixpacks", "build", root, "--name", "app:1"]),
             &json!(["railpack", "prepare", root, "--plan-out", plan]),
             &json!(["pack", "build", "app:1", "--path", root]),
+        ]
+    );
+}
+
+#[test]
+fn missing_toolbox_image_is_pulled_and_retried_on_404() {
+    let dir = tempfile::tempdir().unwrap();
+    let root: PathBuf = dir.path().canonicalize().unwrap();
+    let (policy, log) = mock(
+        &root,
+        Daemon {
+            exists: false,
+            hang: false,
+            needs_pull: true,
+        },
+    );
+    let req = request("test", &["-d", "/"]);
+
+    let out = exec::run(&policy, &req, Duration::from_secs(5), 1024).unwrap();
+
+    assert_eq!(out.exit, 7);
+    let log = log.lock().unwrap();
+    let lines: Vec<&str> = log.iter().map(|(l, _, _)| l.as_str()).collect();
+    assert_eq!(
+        lines,
+        [
+            "GET /containers/box/json",
+            "POST /containers/create?name=box",
+            "POST /images/create?fromImage=img&tag=1",
+            "POST /containers/create?name=box",
+            "POST /containers/box/start",
+            "POST /containers/box/exec",
+            "POST /exec/e1/start",
+            "GET /exec/e1/json",
         ]
     );
 }

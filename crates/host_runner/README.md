@@ -39,13 +39,13 @@ flags win over variables.
 
 | Variable | Flag | Default |
 | --- | --- | --- |
-| `OPENOXIDE_TOOLBOX_IMAGE` | `--toolbox-image` | `openoxide-toolbox:latest` |
+| `OPENOXIDE_TOOLBOX_IMAGE` | `--toolbox-image` | `dubeyanand/openoxide-toolbox:latest` |
 | `OPENOXIDE_TOOLBOX_CONTAINER` | `--toolbox-container` | `openoxide-toolbox` |
 
-Build the image on the target (it is never pulled automatically):
+The image is pulled automatically from Docker Hub on first use if not present locally, or you can build it locally:
 
 ```sh
-docker build -t openoxide-toolbox docker/toolbox
+docker build -t dubeyanand/openoxide-toolbox docker/toolbox
 ```
 
 The container is created and started on first use with host networking, the Docker socket and

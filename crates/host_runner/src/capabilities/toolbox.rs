@@ -10,7 +10,7 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-pub const DEFAULT_IMAGE: &str = "openoxide-toolbox:latest";
+pub const DEFAULT_IMAGE: &str = "dubeyanand/openoxide-toolbox:latest";
 pub const DEFAULT_CONTAINER: &str = "openoxide-toolbox";
 const CONTAINER_SOCKET: &str = "/var/run/docker.sock";
 const POLL: Duration = Duration::from_millis(50);
@@ -183,6 +183,67 @@ impl Engine<'_> {
             })?;
         Ok((head.status, serde_json::from_slice(&body).unwrap_or(Value::Null)))
     }
+
+    fn pull(&self, image: &str, cancelled: &dyn Fn() -> bool) -> Result<(), ExecError> {
+        let request = HttpRequest {
+            socket: Some(self.socket.clone()),
+            host: None,
+            method: "POST".into(),
+            path: pull_path(image),
+            headers: Default::default(),
+            body: None,
+            timeout_ms: None,
+        };
+        let mut line = Vec::new();
+        let mut stream_error: Option<String> = None;
+        let head = http::request(self.policy, &request, self.deadline, cancelled, &mut |chunk| {
+            for &byte in chunk {
+                if byte == b'\n' {
+                    if let Ok(val) = serde_json::from_slice::<Value>(&line)
+                        && let Some(err) = val["error"].as_str()
+                    {
+                        stream_error = Some(err.to_string());
+                    }
+                    line.clear();
+                } else {
+                    line.push(byte);
+                }
+            }
+            stream_error.is_none()
+        })
+        .map_err(|e| match e.as_str() {
+            "timeout" => ExecError::Timeout,
+            "cancelled" => ExecError::Cancelled,
+            _ => ExecError::Spawn(format!("docker: {e}")),
+        })?;
+        if !line.is_empty()
+            && let Ok(val) = serde_json::from_slice::<Value>(&line)
+            && let Some(err) = val["error"].as_str()
+        {
+            stream_error = Some(err.to_string());
+        }
+        if let Some(err) = stream_error {
+            return Err(ExecError::Spawn(format!("toolbox pull failed: {err}")));
+        }
+        if head.status != 200 {
+            return Err(ExecError::Spawn(format!("toolbox pull failed ({})", head.status)));
+        }
+        Ok(())
+    }
+}
+
+fn pull_path(image: &str) -> String {
+    if image.contains('@') {
+        return format!("/images/create?fromImage={image}");
+    }
+    let after_slash = image.rsplit('/').next().unwrap_or(image);
+    match after_slash.split_once(':') {
+        Some(_) => {
+            let (repo, tag) = image.rsplit_once(':').unwrap();
+            format!("/images/create?fromImage={repo}&tag={tag}")
+        }
+        None => format!("/images/create?fromImage={image}&tag=latest"),
+    }
 }
 
 fn failed(action: &str, status: u16, body: &Value) -> ExecError {
@@ -200,7 +261,11 @@ fn ensure(engine: &Engine, toolbox: &Toolbox, cancelled: &dyn Fn() -> bool) -> R
         404 => {
             let body = toolbox.create_body(engine.policy);
             let path = format!("/containers/create?name={name}");
-            let (status, reply) = engine.call("POST", path, Some(body), cancelled)?;
+            let (mut status, mut reply) = engine.call("POST", path.clone(), Some(body.clone()), cancelled)?;
+            if status == 404 {
+                engine.pull(&toolbox.image, cancelled)?;
+                (status, reply) = engine.call("POST", path, Some(body), cancelled)?;
+            }
             // 409: a concurrent exec created it first.
             if status != 201 && status != 409 {
                 return Err(failed("create", status, &reply));

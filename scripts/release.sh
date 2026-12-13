@@ -16,6 +16,7 @@ export CARGO_BUILD_JOBS="${OPENOXIDE_BUILD_JOBS:-4}"
 signing_key="${OPENOXIDE_RELEASE_SIGNING_KEY:-}"
 repo="ananddub/openoxide"
 image="dubeyanand/openoxide"
+toolbox_image="dubeyanand/openoxide-toolbox"
 
 version=""
 docker_push=1
@@ -132,6 +133,10 @@ fi
 
 if [ "$docker_push" -eq 1 ]; then
     docker push "${image}:latest"
+    echo "==> docker ${toolbox_image}:${version}"
+    nice -n 10 docker build -t "${toolbox_image}:${version}" -t "${toolbox_image}:latest" docker/toolbox
+    docker push "${toolbox_image}:${version}"
+    docker push "${toolbox_image}:latest"
 fi
 
 echo "Released ${version}."
