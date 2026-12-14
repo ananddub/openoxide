@@ -125,20 +125,18 @@ impl SetupServer {
 
         public_ip::ensure_stored(&mut server).await;
 
-        let agent_note = if probe.agent_version.is_none() {
-            "agent skipped"
-        } else {
-            output.push_str("==> Waiting for the agent to connect...\n");
-            update!(setup {
-                output: Some(output.as_str()),
-            })
-            .await?;
-            if agent::wait_until_connected(server.id, AGENT_CONNECT_WAIT).await {
-                "agent connected"
-            } else {
-                "agent not connected yet"
+        let connected = match probe.agent_version {
+            Some(_) => {
+                output.push_str("==> Waiting for the agent to connect...\n");
+                update!(setup {
+                    output: Some(output.as_str()),
+                })
+                .await?;
+                agent::wait_until_connected(server.id, AGENT_CONNECT_WAIT).await
             }
+            None => false,
         };
+        let agent_note = agent_note(probe.agent_version.as_deref(), connected);
 
         // The agent may have connected since `server` was loaded, which changes the transport.
         let mut server = Server::query().find_or_fail(server.id).await?;
@@ -160,6 +158,15 @@ impl SetupServer {
 
         let message = format!("Server setup complete ({docker}, {agent_note}, {proxy_note}).");
         finish(setup, ServerSetupStatus::Succeeded, &message).await
+    }
+}
+
+/// The host part of the completion message; `None` means the install or update did not happen.
+pub fn agent_note(installed: Option<&str>, connected: bool) -> String {
+    match installed {
+        None => "host agent not installed or updated, see the log".to_string(),
+        Some(version) if connected => format!("agent {version} connected"),
+        Some(version) => format!("agent {version} installed, not connected yet"),
     }
 }
 

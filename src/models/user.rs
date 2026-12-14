@@ -3,6 +3,8 @@ use laravel::hash::PasswordHash;
 use laravel::model::{Faker, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
 
+use crate::config::servers::Servers;
+
 #[model]
 #[derive(Authenticatable)]
 pub struct User {
@@ -17,6 +19,18 @@ pub struct User {
     pub remember_token: Option<RememberToken>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+}
+
+impl User {
+    /// Only the instance owner may change the installation: the configured Host owner, else the
+    /// first account registered.
+    pub async fn is_panel_admin(&self) -> laravel::Result<bool> {
+        if let Some(owner) = laravel::config().section::<Servers>().current_host_owner_id {
+            return Ok(self.id == owner);
+        }
+        let first = User::query().order_by(User::id.asc()).first().await?;
+        Ok(first.is_some_and(|first| first.id == self.id))
+    }
 }
 
 #[factory(User)]

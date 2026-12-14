@@ -36,6 +36,7 @@ export interface PreviewRow {
     label: string;
     value: ReactNode;
     icon?: LucideIcon;
+    wide?: boolean;
 }
 
 const ROW_ICONS: Record<string, LucideIcon> = {
@@ -50,29 +51,36 @@ const ROW_ICONS: Record<string, LucideIcon> = {
 
 function DetailsList({ rows }: { rows: PreviewRow[] }) {
     return (
-        <div className="divide-y divide-border/70">
+        <dl className="divide-y divide-border/50 overflow-hidden rounded-xl border border-border/70 bg-background/40">
             {rows.map((row) => {
                 const RowIcon = row.icon ?? ROW_ICONS[row.label];
                 return (
-                    <div key={row.label} className="flex items-center justify-between gap-3 py-2 text-xs">
-                        <span className="flex shrink-0 items-center gap-2 font-medium text-muted-foreground">
-                            {RowIcon && <RowIcon className="size-3.5 shrink-0" />}
+                    <div key={row.label} className="flex min-w-0 items-center gap-4 px-4 py-3">
+                        <dt className="flex w-24 shrink-0 items-center gap-2 text-xs font-medium text-muted-foreground">
+                            {RowIcon && <RowIcon className="size-3.5 shrink-0 opacity-70" />}
                             {row.label}
-                        </span>
-                        <span className="min-w-0 truncate text-right">{row.value}</span>
+                        </dt>
+                        <dd className="flex min-w-0 flex-1 items-center justify-end text-right text-sm font-medium text-foreground">
+                            {row.value}
+                        </dd>
                     </div>
                 );
             })}
-        </div>
+        </dl>
     );
 }
 
-function StatTile({ label, value, sub }: { label: string; value: string; sub: string }) {
+function StatTile({ label, value, sub, title }: { label: string; value: string; sub: string; title?: string }) {
     return (
-        <div className="flex min-w-0 flex-col gap-0.5">
-            <span className="text-[10px] font-bold tracking-wider text-muted-foreground uppercase">{label}</span>
-            <span className="truncate font-mono text-sm font-semibold text-foreground">{value}</span>
-            <span className="truncate font-mono text-[11px] text-muted-foreground">{sub}</span>
+        <div
+            className="flex min-w-0 flex-col gap-1 rounded-xl border border-border/70 bg-background/40 px-4 py-3 transition-colors hover:bg-muted/30"
+            title={title}
+        >
+            <span className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">{label}</span>
+            <span className="truncate mt-0.5 font-mono text-xl leading-tight font-semibold tracking-tight text-foreground tabular-nums">
+                {value}
+            </span>
+            <span className="truncate text-[11px] text-muted-foreground/80">{sub}</span>
         </div>
     );
 }
@@ -84,14 +92,23 @@ function ResourceStrip({ service }: { service: ServiceDetail }) {
     const stats = isRunning ? statsFromService(service) : null;
     const unapplied =
         !!stats && !!service.memory_limit && service.kind !== 'compose' && !memoryCap(stats, service.memory_limit);
+    const memSub = service.memory_limit
+        ? `limit ${service.memory_limit}${unapplied ? ' · redeploy to apply' : ''}`
+        : 'no limit';
 
     return (
-        <div className="w-full min-w-0">
-            <span className="flex items-center gap-1.5 text-[10px] font-bold tracking-wider text-muted-foreground uppercase">
+        <div className="flex flex-col gap-2.5">
+            <div className="flex items-center gap-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
                 <Gauge className="size-3.5" />
                 Resource usage
-            </span>
-            <div className="mt-3.5 grid grid-cols-2 gap-x-4 gap-y-4 sm:gap-x-8">
+                <span
+                    className={cn(
+                        'ml-auto size-1.5 rounded-full',
+                        isRunning ? 'bg-emerald-500' : 'bg-muted-foreground/40',
+                    )}
+                />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
                 <StatTile
                     label="CPU"
                     value={stats ? formatCpu(stats.cpu_percent) : '—'}
@@ -100,17 +117,14 @@ function ResourceStrip({ service }: { service: ServiceDetail }) {
                 <StatTile
                     label="Memory"
                     value={stats ? formatBytes(stats.mem_used) : '—'}
-                    sub={
-                        service.memory_limit
-                            ? `limit ${service.memory_limit}${unapplied ? ' · redeploy to apply' : ''}`
-                            : 'no limit'
-                    }
+                    sub={memSub}
+                    title={memSub}
                 />
                 <StatTile label="Replicas" value={`${service.replicas || 1}x`} sub={isRunning ? 'running' : 'idle'} />
-                <StatTile label="Network" value={`:${service.port || 3000}`} sub={isRunning ? 'live' : 'idle'} />
+                <StatTile label="Network" value={String(service.port || 3000)} sub={isRunning ? 'live' : 'idle'} />
             </div>
             {isRunning && !stats && (
-                <p className="mt-3 text-[11px] text-muted-foreground">
+                <p className="text-[11px] text-muted-foreground">
                     No measurements yet. Stats appear once the server agent reports this container.
                 </p>
             )}
@@ -229,17 +243,26 @@ export function ArchitecturePreviewCard({
     const tone = statusToneFor(service.status);
     const domainHost = domains[0]?.host || '';
 
+    const sourceText =
+        service.repo_url ||
+        service.image ||
+        (service.kind === 'compose' ? 'docker-compose.yml' : service.build_type || 'No repository');
+
     const extraRows: PreviewRow[] =
         service.kind === 'database'
             ? [
                   {
                       label: 'Engine',
-                      value: <span className="font-mono text-[13px] capitalize">{service.db_kind || 'postgres'}</span>,
+                      value: (
+                          <span className="min-w-0 truncate font-mono text-[13px] capitalize">
+                              {service.db_kind || 'postgres'}
+                          </span>
+                      ),
                   },
                   {
                       label: 'Port',
                       value: (
-                          <span className="font-mono text-[13px]">
+                          <span className="min-w-0 truncate font-mono text-[13px]">
                               {service.external_port || dbInternalPort(service.db_kind)}
                           </span>
                       ),
@@ -248,21 +271,10 @@ export function ArchitecturePreviewCard({
             : [
                   {
                       label: 'Source',
+                      wide: true,
                       value: (
-                          <span className="font-mono text-[13px]">
-                              {service.repo_url ||
-                                  service.image ||
-                                  (service.kind === 'compose'
-                                      ? 'docker-compose.yml'
-                                      : service.build_type || 'No repository')}
-                          </span>
-                      ),
-                  },
-                  {
-                      label: 'Created',
-                      value: (
-                          <span className="text-[13px] font-semibold">
-                              {service.created_at ? new Date(service.created_at).toLocaleDateString() : 'N/A'}
+                          <span className="min-w-0 truncate font-mono text-[13px]" title={sourceText}>
+                              {sourceText}
                           </span>
                       ),
                   },
@@ -308,14 +320,16 @@ export function ArchitecturePreviewCard({
     return (
         <section className="shrink-0 overflow-hidden rounded-xl border border-border bg-card">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-3.5">
-                <h3 className="flex items-center gap-2 text-sm font-bold text-foreground">
-                    <Network className="size-4 text-primary" />
+                <h3 className="flex items-center gap-2.5 text-sm font-semibold text-foreground">
+                    <span className="flex size-7 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                        <Network className="size-4" />
+                    </span>
                     Production Architecture
                 </h3>
                 {actions}
             </div>
 
-            <div className="grid gap-6 p-4 sm:p-5 lg:grid-cols-[minmax(0,520px)_minmax(0,1fr)]">
+            <div className="grid gap-5 p-4 sm:p-5 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
                 <div
                     role="button"
                     tabIndex={0}
@@ -327,7 +341,7 @@ export function ArchitecturePreviewCard({
                         }
                     }}
                     aria-label="Open full architecture view"
-                    className="group relative flex min-h-[280px] cursor-pointer overflow-hidden rounded-lg border border-border/70 bg-muted/40 transition-[box-shadow] outline-none hover:shadow-md focus-visible:ring-2 focus-visible:ring-ring sm:min-h-[360px]"
+                    className="group relative flex min-h-[300px] cursor-pointer overflow-hidden rounded-xl border border-border/70 bg-muted/30 transition-[box-shadow] outline-none hover:shadow-md focus-visible:ring-2 focus-visible:ring-ring lg:min-h-[420px]"
                 >
                     <div className="pointer-events-none h-full w-full">
                         <ArchitectureCanvas
@@ -346,7 +360,7 @@ export function ArchitecturePreviewCard({
                     </span>
                 </div>
 
-                <div className="flex min-w-0 flex-col justify-center gap-4 pt-0.5">
+                <div className="flex min-w-0 flex-col gap-5">
                     <DetailsList rows={allRows} />
                     <ResourceStrip service={service} />
                 </div>

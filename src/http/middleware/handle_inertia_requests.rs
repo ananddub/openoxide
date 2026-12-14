@@ -1,8 +1,10 @@
+use laravel::config::broadcasting::{Broadcasting, ConnectionConfig};
 use laravel::inertia::{self, Props, props};
 use laravel::prelude::*;
 
 use crate::http::handlers::notifications::unread_count;
 use crate::models::User;
+use crate::services::update::{current_version, release};
 
 pub struct HandleInertiaRequests;
 
@@ -15,7 +17,19 @@ impl inertia::Middleware for HandleInertiaRequests {
             None => 0,
         };
 
+        let current = current_version();
+        let latest = release::cached().await.manifest.map(|manifest| manifest.version);
+        let available = latest
+            .as_deref()
+            .is_some_and(|latest| release::is_newer(latest, &current));
+
         Ok(props! {
+            reverbKey => reverb_key(),
+            appVersion => props! {
+                current => current,
+                latest => latest,
+                updateAvailable => available,
+            },
             unreadNotifications => unread,
             name => laravel::config().app.name.clone(),
             auth => props! {
@@ -27,6 +41,15 @@ impl inertia::Middleware for HandleInertiaRequests {
 
     fn error_page(&self) -> Option<&str> {
         Some("Error")
+    }
+}
+
+/// Read at runtime: a prebuilt image cannot know the key each install generates.
+fn reverb_key() -> Option<String> {
+    let broadcasting = laravel::config().section::<Broadcasting>().clone();
+    match broadcasting.connections.get(&broadcasting.default) {
+        Some(ConnectionConfig::Reverb(reverb)) => Some(reverb.key.clone()),
+        _ => None,
     }
 }
 

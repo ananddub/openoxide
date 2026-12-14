@@ -1,3 +1,4 @@
+import { ServerRef, serverOption } from '../components/shared/ResourceIcons';
 import { Head, router, useForm, useHttp } from '@inertiajs/react';
 import { toast } from '../lib/toast';
 import { DataTable, TableFooter, Td, Th, Tr, usePagination } from '../components/ui/table';
@@ -5,7 +6,6 @@ import {
     Clock3,
     FileKey,
     HardDrive,
-    KeyRound,
     Loader2,
     MoreVertical,
     Pencil,
@@ -28,6 +28,7 @@ import {
     CardBody,
     CardFooter,
     ViewToggle,
+    useViewMode,
     FilterMenu,
     ClearFilters,
 } from '../components/ListKit';
@@ -68,6 +69,7 @@ interface ServerOption {
     name: string;
     host: string;
     is_local: boolean | null;
+    os_info?: string | null;
 }
 
 interface CertificateRenewal {
@@ -108,11 +110,39 @@ function InstallState({ item }: { item: CertificateItem }) {
     );
 }
 
+function InstallDot({ item }: { item: CertificateItem }) {
+    const [dot, label] =
+        item.install_status === 'installed'
+            ? ['bg-emerald-500', 'Installed']
+            : item.install_status === 'pending'
+              ? ['bg-amber-500', 'Installing…']
+              : item.install_status === 'failed'
+                ? ['bg-red-500', 'Install failed']
+                : ['bg-muted-foreground/40', 'Not installed'];
+    return (
+        <span className="flex shrink-0 items-center gap-1.5" title={item.install_error ?? undefined}>
+            <span aria-hidden className={`size-1.5 rounded-full ${dot}`} />
+            {label}
+        </span>
+    );
+}
+
 function serverLabel(serverId: number | null, servers: ServerOption[]): string {
     if (!serverId) return 'No server (stored only)';
     const server = servers.find((s) => s.id === serverId);
     if (!server) return 'Unknown server';
     return server.is_local ? server.name : `${server.name} (${server.host})`;
+}
+
+function CertificateServer({ item, servers }: { item: CertificateItem; servers: ServerOption[] }) {
+    return (
+        <ServerRef
+            server={servers.find((s) => s.id === item.server_id)}
+            fallback={serverLabel(item.server_id, servers)}
+        >
+            {serverLabel(item.server_id, servers)}
+        </ServerRef>
+    );
 }
 
 function CertificateMenu({
@@ -141,6 +171,9 @@ function CertificateMenu({
                 <MoreVertical className="size-4" />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-48">
+                <DropdownMenuItem onClick={() => onEdit(item)} className="cursor-pointer gap-2 text-xs">
+                    <Pencil className="size-3.5" /> Edit certificate
+                </DropdownMenuItem>
                 {item.server_id && (
                     <DropdownMenuItem
                         onClick={() =>
@@ -163,9 +196,6 @@ function CertificateMenu({
                 )}
                 <DropdownMenuItem onClick={() => onHistory(item)} className="cursor-pointer gap-2 text-xs">
                     <Clock3 className="size-3.5" /> Renewal history
-                </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => onEdit(item)} className="cursor-pointer gap-2 text-xs">
-                    <Pencil className="size-3.5" /> Edit certificate
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
@@ -190,7 +220,7 @@ export default function Certificates({
     const [search, setSearch] = useState('');
     const [serverFilter, setServerFilter] = useState('all');
     const [renewFilter, setRenewFilter] = useState('all');
-    const [view, setView] = useState<'grid' | 'list'>('grid');
+    const [view, setView] = useViewMode('certificates', 'grid');
     const [sheetOpen, setSheetOpen] = useState(false);
     const [editing, setEditing] = useState<CertificateItem | null>(null);
     const [historyTarget, setHistoryTarget] = useState<CertificateItem | null>(null);
@@ -384,16 +414,14 @@ export default function Certificates({
                     placeholder="Search certificates, directories, or servers..."
                 />
                 <SearchSelect
+                    searchable
                     variant="toolbar"
                     aria-label="Filter by server"
                     searchPlaceholder="Search servers…"
                     active={serverFilter !== 'all'}
                     value={serverFilter}
                     onValueChange={setServerFilter}
-                    options={[
-                        { value: 'all', label: 'All servers' },
-                        ...servers.map((s) => ({ value: String(s.id), label: s.name })),
-                    ]}
+                    options={[{ value: 'all', label: 'All servers' }, ...servers.map(serverOption)]}
                 />
                 <FilterMenu
                     title="Auto-renew"
@@ -466,36 +494,33 @@ export default function Certificates({
                                         />
                                     </CardHeader>
 
-                                    <CardBody className="space-y-1.5">
-                                        <div className="flex items-center gap-1.5">
-                                            <HardDrive className="size-3 shrink-0" />
-                                            <span className="truncate">{serverLabel(item.server_id, servers)}</span>
-                                        </div>
-                                        <div className="flex items-center gap-1.5">
-                                            <KeyRound className="size-3 shrink-0" />
-                                            <span className="truncate">
-                                                {item.has_private_key
-                                                    ? 'Encrypted private key stored'
-                                                    : 'No private key'}
-                                            </span>
-                                        </div>
+                                    <CardBody className="overflow-hidden">
+                                        <span className="block truncate">
+                                            {[
+                                                item.source === 'self_signed'
+                                                    ? 'Self-signed'
+                                                    : count > 1
+                                                      ? `${count} cert chain`
+                                                      : 'PEM',
+                                                item.expires_at
+                                                    ? `Expires ${new Date(item.expires_at).toLocaleDateString()}`
+                                                    : null,
+                                                item.has_private_key ? null : 'No private key',
+                                            ]
+                                                .filter(Boolean)
+                                                .join(' · ')}
+                                        </span>
                                     </CardBody>
 
                                     <CardFooter at={item.updated_at ?? item.created_at}>
+                                        <InstallDot item={item} />
+                                        <span aria-hidden>·</span>
                                         <span className="truncate">
-                                            {item.source === 'self_signed'
-                                                ? 'Self-signed'
-                                                : count > 1
-                                                  ? `${count} cert chain`
-                                                  : 'PEM'}
+                                            {item.server_id
+                                                ? (servers.find((s) => s.id === item.server_id)?.name ??
+                                                  'Unknown server')
+                                                : 'Stored only'}
                                         </span>
-                                        <InstallState item={item} />
-                                        {item.auto_renew && (
-                                            <RefreshCw
-                                                className="size-3 shrink-0 text-emerald-600"
-                                                aria-label="Auto-renew"
-                                            />
-                                        )}
                                     </CardFooter>
                                 </ViewCard>
                             );
@@ -514,7 +539,7 @@ export default function Certificates({
                                 <Th width={140} className="max-lg:hidden">
                                     Private key
                                 </Th>
-                                <Th align="right" width={80}>
+                                <Th align="right" width={64}>
                                     Actions
                                 </Th>
                             </>
@@ -549,7 +574,7 @@ export default function Certificates({
                                         {item.auto_renew && <Chip>Auto-renew</Chip>}
                                     </Td>
                                     <Td muted className="max-lg:hidden">
-                                        {serverLabel(item.server_id, servers)}
+                                        <CertificateServer item={item} servers={servers} />
                                     </Td>
                                     <Td muted className="max-lg:hidden">
                                         {item.has_private_key ? 'Encrypted key' : 'No key'}
@@ -627,6 +652,7 @@ export default function Certificates({
                                 hint="The certificate is installed on this server's proxy."
                             >
                                 <SearchSelect
+                                    searchable
                                     aria-label="Target server"
                                     searchPlaceholder="Search servers…"
                                     placeholder="Select target server"
@@ -638,8 +664,9 @@ export default function Certificates({
                                     options={[
                                         { value: 'none', label: 'No server (stored only)' },
                                         ...servers.map((srv) => ({
-                                            value: String(srv.id),
+                                            ...serverOption(srv),
                                             label: serverLabel(srv.id, servers),
+                                            detail: undefined,
                                         })),
                                     ]}
                                 />

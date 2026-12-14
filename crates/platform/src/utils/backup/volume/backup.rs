@@ -7,8 +7,12 @@ use crate::utils::docker::{DockerCli, DockerError};
 use crate::utils::exec::script::IntoCommand;
 use crate::utils::exec::script::sh;
 use crate::utils::exec::{CommandExecutor, ExecError, ExecOutput, ExecResult, ScriptPipeline};
-use crate::utils::rclone::{RcloneBuilder, RcloneCommand};
+use crate::utils::rclone::{RcloneBuilder, RcloneCommand, RcloneTarget};
 use tokio_util::sync::CancellationToken;
+
+/// Where an archive waits between Docker and rclone when no shell can pipe them (the gRPC host).
+/// It lies under the host's own roots, so the toolbox sees it at the same path.
+const STAGING_DIR: &str = "/var/lib/openoxide/backups";
 
 #[derive(Debug, Clone)]
 pub enum VolumeServiceTarget {
@@ -156,7 +160,97 @@ impl<'a> VolumeBackupRunner<'a> {
         Ok(())
     }
 
+    fn stages(&self) -> bool {
+        matches!(self.executor, CommandExecutor::Agent(_))
+    }
+
+    /// Archives through a staged file instead of a pipe: Docker writes it, rclone uploads it, and it is
+    /// removed whatever happens.
+    async fn stage_to_s3(&self, object_key: &str, cancel: &CancellationToken) -> ExecResult<ExecOutput> {
+        let (file, mount) = self.stage().await?;
+        let tar = ["tar", "cf", &format!("/stage/{file}"), "-C", "/volume_data", "."];
+        let result = async {
+            self.docker_run(self.backup.source.mount(), mount, tar).await?;
+            RcloneBuilder::new(RcloneCommand::Copyto)
+                .source(RcloneTarget::Local {
+                    path: format!("{STAGING_DIR}/{file}"),
+                })
+                .destination(self.destination.to_rclone_target(object_key))
+                .execute_cancelled(self.executor, cancel)
+                .await
+                .and_then(succeeded)
+        }
+        .await;
+        self.unstage(&file).await;
+        result
+    }
+
+    async fn stage_from_s3(
+        &self,
+        object_key: &str,
+        mount: Mount,
+        cancel: &CancellationToken,
+    ) -> ExecResult<ExecOutput> {
+        let (file, stage) = self.stage().await?;
+        let tar = ["tar", "xf", &format!("/stage/{file}"), "-C", "/volume_data"];
+        let result = async {
+            let download = RcloneBuilder::new(RcloneCommand::Copyto)
+                .source(self.destination.to_rclone_target(object_key))
+                .destination(RcloneTarget::Local {
+                    path: format!("{STAGING_DIR}/{file}"),
+                })
+                .execute_cancelled(self.executor, cancel)
+                .await
+                .and_then(succeeded)?;
+            self.docker_run(mount, stage, tar).await?;
+            Ok(download)
+        }
+        .await;
+        self.unstage(&file).await;
+        result
+    }
+
+    async fn stage(&self) -> ExecResult<(String, Mount)> {
+        OsCli::new(self.executor)
+            .dir_api()
+            .dir(STAGING_DIR)
+            .create()
+            .with_parents()
+            .run()
+            .await?;
+        let file = format!("{}.tar", staged_name());
+        Ok((file, Mount::bind(STAGING_DIR, "/stage")))
+    }
+
+    async fn unstage(&self, file: &str) {
+        let _ = OsCli::new(self.executor)
+            .file_api()
+            .file(format!("{STAGING_DIR}/{file}"))
+            .delete()
+            .force(true)
+            .run()
+            .await;
+    }
+
+    async fn docker_run<const N: usize>(&self, volume: Mount, stage: Mount, command: [&str; N]) -> ExecResult<()> {
+        let docker = self.docker();
+        let containers = docker.containers();
+        containers
+            .create("ubuntu")
+            .rm()
+            .mount(volume)
+            .mount(stage)
+            .command(command)
+            .run()
+            .await
+            .map(drop)
+            .map_err(Self::docker_err)
+    }
+
     async fn stream_to_s3(&self, object_key: &str, cancel: &CancellationToken) -> ExecResult<ExecOutput> {
+        if self.stages() {
+            return self.stage_to_s3(object_key, cancel).await;
+        }
         let rclone_target = self.destination.to_rclone_target(object_key);
 
         let rclone = RcloneBuilder::new(RcloneCommand::Rcat).destination(rclone_target);
@@ -226,6 +320,9 @@ impl<'a> VolumeBackupRunner<'a> {
     }
 
     async fn extract(&self, object_key: &str, mount: Mount, cancel: &CancellationToken) -> ExecResult<ExecOutput> {
+        if self.stages() {
+            return self.stage_from_s3(object_key, mount, cancel).await;
+        }
         let rclone_target = self.destination.to_rclone_target(object_key);
 
         let rclone = RcloneBuilder::new(RcloneCommand::Cat).source(rclone_target);
@@ -288,6 +385,22 @@ impl<'a> VolumeBackupRunner<'a> {
             (VolumeServiceTarget::Standalone, _) => self.stream_from_s3(object_key, cancel).await,
         }
     }
+}
+
+fn staged_name() -> String {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    format!("volume-{nanos:x}")
+}
+
+fn succeeded(output: ExecOutput) -> ExecResult<ExecOutput> {
+    if output.success() {
+        return Ok(output);
+    }
+    Err(ExecError::CommandFailed {
+        code: output.status.code(),
+        stderr: output.stderr,
+    })
 }
 
 /// `docker service ls` reports replicas as `running/desired`, optionally with a note.

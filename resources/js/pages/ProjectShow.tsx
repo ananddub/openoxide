@@ -6,26 +6,31 @@ import {
     Box,
     ChevronDown,
     Database,
-    Info,
     KeyRound,
     Layers,
     Layers2,
     LayoutTemplate,
+    Pencil,
     Plus,
-    RefreshCw,
     Rocket,
     Search,
     Trash2,
 } from 'lucide-react';
 import { type FormEvent, useEffect, useMemo, useState } from 'react';
 import { type EnvRow, EnvRowsCard, parseEnv, serializeEnv } from '../components/projects/EnvRowsCard';
+import {
+    VARIABLES_BODY_CLS,
+    VARIABLES_FOOTER_CLS,
+    VARIABLES_SHEET_CLS,
+    VariablesSheetHeader,
+} from '../components/projects/VariablesSheetHeader';
 import { CreateServiceSheet, RESOURCE_PRESETS } from '../components/projects/CreateServiceSheet';
 import { ServiceCard } from '../components/projects/ServiceCard';
 import { liveStatus, sumUsage, useLiveContainers } from '../components/shared/liveContainers';
 import { statsFromService } from '../components/shared/serviceStats';
 import { TemplateGallerySheet } from '../components/projects/TemplateGallerySheet';
 import { WizardField } from '../components/shared/StepTimeline';
-import { LogViewer } from '../components/services/LogViewer';
+import { ServiceLogViewer } from '../components/services/ServiceLogViewer';
 import { FilterMenu, SearchInput } from '../components/ListKit';
 import { Button } from '../components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../components/ui/dropdown';
@@ -36,6 +41,7 @@ import { setPageContext } from '../lib/pageContextNav';
 import { ServiceIcon } from '../components/shared/ServiceIcon';
 import { GitSourceFields } from '../components/shared/GitSourceFields';
 import { DockerIcon } from '../components/icons/BrandLogos';
+import { registryOption, serverOption } from '../components/shared/ResourceIcons';
 
 type ServiceKind = 'app' | 'compose' | 'database';
 
@@ -68,6 +74,7 @@ interface ServiceItem {
     db_name: string | null;
     db_user: string | null;
     repo_url: string | null;
+    source_type?: string | null;
     branch: string;
     dockerfile_path: string | null;
     build_command: string | null;
@@ -92,6 +99,7 @@ interface ServerItem {
     name: string;
     host: string;
     status: string;
+    os_info?: string | null;
 }
 
 interface GitProviderItem {
@@ -184,7 +192,9 @@ export default function ProjectShow({
     vaultProviders,
 }: ProjectShowProps) {
     useEffect(() => {
-        setPageContext({ breadcrumbs: [{ label: 'Projects', href: '/projects' }, { label: project.name }] });
+        setPageContext({
+            breadcrumbs: [{ label: 'Projects', href: '/projects' }, { label: project.name }],
+        });
         return () => setPageContext(null);
     }, [project.name]);
 
@@ -209,15 +219,12 @@ export default function ProjectShow({
 
     // Create Environment Sheet state
     const [envSheetOpen, setEnvSheetOpen] = useState(false);
+    const [editingEnv, setEditingEnv] = useState<EnvironmentItem | null>(null);
 
     // Env Vars quick modal/sheet
     const [envVarsSheetOpen, setEnvVarsSheetOpen] = useState(false);
 
-    // Logs Sheet state
     const [logsTarget, setLogsTarget] = useState<ServiceItem | null>(null);
-    const [logsText, setLogsText] = useState<string>('');
-    const [logsLoading, setLogsLoading] = useState(false);
-    const [logsError, setLogsError] = useState<string | null>(null);
 
     const activeEnv = useMemo(
         () => environments.find((e) => e.id === selectedEnvId) ?? environments[0] ?? null,
@@ -258,26 +265,12 @@ export default function ProjectShow({
         setCreateOpen(true);
     };
 
-    const openLogs = async (service: ServiceItem) => {
-        setLogsTarget(service);
-        setLogsText('');
-        setLogsError(null);
-        setLogsLoading(true);
-        try {
-            const res = await fetch(`/services/${service.id}/logs`, {
-                headers: { Accept: 'application/json' },
-            });
-            const json = await res.json();
-            if (!res.ok) {
-                setLogsError(json.error ?? 'Failed to fetch logs');
-            } else {
-                setLogsText(json.logs ?? '(no log output)');
-            }
-        } catch (err) {
-            setLogsError(err instanceof Error ? err.message : 'Network error');
-        } finally {
-            setLogsLoading(false);
-        }
+    const deleteEnv = (env: EnvironmentItem) => {
+        if (!confirm(`Delete environment "${env.name}"?`)) return;
+        router.delete(`/environments/${env.id}`, {
+            preserveScroll: true,
+            onError: (errors) => toast.error(Object.values(errors)[0]),
+        });
     };
 
     return (
@@ -286,7 +279,7 @@ export default function ProjectShow({
             {feeds}
             <div className="flex w-full flex-col gap-6">
                 {/* SectionHeader matching openoxide */}
-                <div className="-mx-4 flex flex-col gap-3 px-4 pb-1 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex flex-col gap-3 pb-1 sm:flex-row sm:items-center sm:justify-between">
                     <div className="min-w-0">
                         <div className="flex items-center gap-2">
                             <h1 className="truncate text-lg font-semibold tracking-tight text-foreground">
@@ -355,6 +348,7 @@ export default function ProjectShow({
                 <div className="flex w-full flex-wrap items-center gap-3">
                     <div className="flex shrink-0 items-center gap-1.5">
                         <SearchSelect
+                            searchable
                             variant="toolbar"
                             aria-label="Environment"
                             active
@@ -373,6 +367,23 @@ export default function ProjectShow({
                                     value: String(env.id),
                                     label: env.name === 'production' ? `${env.name} (Default)` : env.name,
                                     icon: <Layers className="size-3.5 text-muted-foreground" />,
+                                    actions: [
+                                        {
+                                            label: `Edit ${env.name}`,
+                                            icon: <Pencil className="size-3.5" />,
+                                            onClick: () => setEditingEnv(env),
+                                        },
+                                        ...(env.name !== 'production' && environments.length > 1
+                                            ? [
+                                                  {
+                                                      label: `Delete ${env.name}`,
+                                                      icon: <Trash2 className="size-3.5" />,
+                                                      destructive: true,
+                                                      onClick: () => deleteEnv(env),
+                                                  },
+                                              ]
+                                            : []),
+                                    ],
                                 })),
                                 {
                                     value: 'create',
@@ -381,25 +392,6 @@ export default function ProjectShow({
                                 },
                             ]}
                         />
-
-                        {activeEnv && activeEnv.name !== 'production' && (
-                            <Button
-                                variant="ghost"
-                                size="icon"
-                                title={`Delete ${activeEnv.name}`}
-                                className="size-8 text-muted-foreground hover:text-red-600 dark:hover:text-red-400"
-                                onClick={() => {
-                                    if (confirm(`Delete environment "${activeEnv.name}"?`)) {
-                                        router.delete(`/environments/${activeEnv.id}`, {
-                                            preserveScroll: true,
-                                            onError: (errors) => toast.error(Object.values(errors)[0]),
-                                        });
-                                    }
-                                }}
-                            >
-                                <Trash2 className="size-3.5" />
-                            </Button>
-                        )}
                     </div>
 
                     <div className="flex min-w-0 flex-1 animate-in flex-col items-stretch gap-3 duration-200 fade-in sm:flex-row sm:items-center">
@@ -479,7 +471,7 @@ export default function ProjectShow({
                         <p className="text-xs font-semibold text-muted-foreground">No services match your filters</p>
                     </div>
                 ) : (
-                    <div className="grid animate-in grid-cols-[repeat(auto-fill,minmax(min(100%,15.5rem),1fr))] gap-3 duration-200 fade-in">
+                    <div className="grid animate-in grid-cols-[repeat(auto-fill,minmax(min(100%,17rem),1fr))] gap-3 duration-200 fade-in">
                         {filteredServices.map((srv) => (
                             <ServiceCard
                                 key={`${srv.kind}-${srv.id}`}
@@ -487,7 +479,7 @@ export default function ProjectShow({
                                 servers={servers}
                                 containers={containersFor(srv)}
                                 stats={usageOf(srv)}
-                                onOpenLogs={(target) => void openLogs(target as ServiceItem)}
+                                onOpenLogs={(target) => setLogsTarget(target as ServiceItem)}
                             />
                         ))}
                     </div>
@@ -534,7 +526,15 @@ export default function ProjectShow({
             )}
 
             {/* Create Environment Sheet */}
-            <CreateEnvSheet open={envSheetOpen} projectId={project.id} onClose={() => setEnvSheetOpen(false)} />
+            <CreateEnvSheet
+                open={envSheetOpen || editingEnv !== null}
+                projectId={project.id}
+                environment={editingEnv}
+                onClose={() => {
+                    setEnvSheetOpen(false);
+                    setEditingEnv(null);
+                }}
+            />
 
             {/* Environment Variables Sheet (matching openoxide EnvVariablesSheet + EnvRowsCard) */}
             {envVarsSheetOpen && activeEnv && (
@@ -557,33 +557,14 @@ export default function ProjectShow({
                         </SheetTitle>
                         <SheetDescription>Recent docker logs fetched via SSH from the target server.</SheetDescription>
                     </SheetHeader>
-                    {logsError && (
-                        <div className="mx-5 mb-3 rounded-lg border border-danger-border bg-danger-bg px-3 py-2 text-xs text-danger">
-                            {logsError}
-                        </div>
+                    {logsTarget && (
+                        <ServiceLogViewer
+                            key={logsTarget.id}
+                            service={logsTarget}
+                            containers={containersFor(logsTarget)}
+                            className="flex-1"
+                        />
                     )}
-                    <LogViewer
-                        key={logsTarget?.id}
-                        logs={logsText}
-                        live={logsLoading}
-                        emptyText={logsLoading ? 'Fetching logs via SSH...' : 'No log output.'}
-                        className="flex-1"
-                        actions={
-                            logsTarget && (
-                                <Button
-                                    type="button"
-                                    variant="ghost"
-                                    size="icon-sm"
-                                    aria-label="Refresh logs"
-                                    title="Refresh logs"
-                                    onClick={() => void openLogs(logsTarget)}
-                                    disabled={logsLoading}
-                                >
-                                    <RefreshCw className={cn('size-3.5', logsLoading && 'animate-spin')} />
-                                </Button>
-                            )
-                        }
-                    />
                 </SheetContent>
             </Sheet>
         </>
@@ -714,19 +695,21 @@ function EditServiceSheet({
                                 searchPlaceholder="Search environments…"
                                 value={form.data.environment_id || 'none'}
                                 onValueChange={(v) => form.setData('environment_id', v === 'none' ? '' : v)}
-                                options={environments.map((ev) => ({ value: String(ev.id), label: ev.name }))}
+                                searchable
+                                options={environments.map((ev) => ({
+                                    value: String(ev.id),
+                                    label: ev.name,
+                                }))}
                             />
                         </WizardField>
                         <WizardField label="Server">
                             <SearchSelect
+                                searchable
                                 aria-label="Server"
                                 searchPlaceholder="Search servers…"
                                 value={form.data.server_id}
                                 onValueChange={(v) => form.setData('server_id', v)}
-                                options={[
-                                    { value: 'none', label: 'No server' },
-                                    ...servers.map((s) => ({ value: String(s.id), label: s.name })),
-                                ]}
+                                options={[{ value: 'none', label: 'No server' }, ...servers.map(serverOption)]}
                             />
                         </WizardField>
                     </div>
@@ -846,13 +829,14 @@ function EditServiceSheet({
                             <div className="grid grid-cols-2 gap-3">
                                 <WizardField label="Registry">
                                     <SearchSelect
+                                        searchable
                                         aria-label="Registry"
                                         searchPlaceholder="Search registries…"
                                         value={form.data.registry_id || 'none'}
                                         onValueChange={(v) => form.setData('registry_id', v === 'none' ? '' : v)}
                                         options={[
                                             { value: 'none', label: 'Default' },
-                                            ...registries.map((r) => ({ value: String(r.id), label: r.name })),
+                                            ...registries.map(registryOption),
                                         ]}
                                     />
                                 </WizardField>
@@ -1025,27 +1009,50 @@ function EditServiceSheet({
     );
 }
 
-function CreateEnvSheet({ open, projectId, onClose }: { open: boolean; projectId: number; onClose: () => void }) {
+function CreateEnvSheet({
+    open,
+    projectId,
+    environment,
+    onClose,
+}: {
+    open: boolean;
+    projectId: number;
+    environment: EnvironmentItem | null;
+    onClose: () => void;
+}) {
     const form = useForm({ name: '', description: '' });
+    const { setData, reset } = form;
+
+    useEffect(() => {
+        if (open)
+            setData({
+                name: environment?.name ?? '',
+                description: environment?.description ?? '',
+            });
+    }, [open, environment, setData]);
 
     const submit = (e: FormEvent) => {
         e.preventDefault();
-        form.post(`/projects/${projectId}/environments`, {
+        const options = {
             preserveScroll: true,
             onSuccess: () => {
-                form.reset();
+                reset();
                 onClose();
             },
-        });
+        };
+        if (environment) form.patch(`/environments/${environment.id}`, options);
+        else form.post(`/projects/${projectId}/environments`, options);
     };
 
     return (
         <Sheet open={open} onOpenChange={(o) => !o && onClose()}>
             <SheetContent>
                 <SheetHeader>
-                    <SheetTitle>New Environment</SheetTitle>
+                    <SheetTitle>{environment ? 'Edit Environment' : 'New Environment'}</SheetTitle>
                     <SheetDescription>
-                        Create an isolated environment (e.g. staging, preview, qa) inside this project.
+                        {environment
+                            ? 'Rename this environment or update its description.'
+                            : 'Create an isolated environment (e.g. staging, preview, qa) inside this project.'}
                     </SheetDescription>
                 </SheetHeader>
                 <form id="create-env-form" onSubmit={submit} className="flex-1 space-y-4 px-6 py-5">
@@ -1058,6 +1065,7 @@ function CreateEnvSheet({ open, projectId, onClose }: { open: boolean; projectId
                             onChange={(e) => form.setData('name', e.target.value)}
                             className={INPUT_CLS}
                         />
+                        {form.errors.name && <p className="text-xs text-danger">{form.errors.name}</p>}
                     </WizardField>
                     <WizardField label="Description" optional>
                         <textarea
@@ -1071,7 +1079,7 @@ function CreateEnvSheet({ open, projectId, onClose }: { open: boolean; projectId
                 </form>
                 <SheetFooter>
                     <Button type="submit" form="create-env-form" disabled={form.processing || !form.data.name.trim()}>
-                        Create Environment
+                        {environment ? 'Save Changes' : 'Create Environment'}
                     </Button>
                 </SheetFooter>
             </SheetContent>
@@ -1105,54 +1113,39 @@ function EnvVariablesSheet({
         });
     };
 
+    const fileName = `${activeEnv.name}.env`;
+
     return (
         <Sheet open={open} onOpenChange={(o) => !o && onClose()}>
-            <SheetContent className="gap-0 p-0 sm:data-[side=right]:w-[640px]">
-                <SheetHeader className="px-5 pt-5 pb-4">
-                    <SheetTitle>{activeEnv.name} Variables</SheetTitle>
-                    <SheetDescription>
-                        Services in {activeEnv.name} inherit these variables on deployment. Service-specific values take
-                        precedence.
-                    </SheetDescription>
-                </SheetHeader>
+            <SheetContent className={VARIABLES_SHEET_CLS}>
+                <VariablesSheetHeader state={isModified ? 'unsaved' : null} fileName={fileName}>
+                    <span className="flex items-center gap-1.5 font-medium text-foreground">
+                        <Layers className="size-4" />
+                        {activeEnv.name}
+                    </span>
+                    <span>Inherited by its services on deploy</span>
+                </VariablesSheetHeader>
 
-                <form
-                    id="env-variables-sheet-form"
-                    onSubmit={handleSave}
-                    className="flex min-h-0 flex-1 flex-col px-5 pt-4 pb-5"
-                >
-                    <div className="mb-3 flex shrink-0 items-start gap-2.5 rounded-lg bg-muted/40 p-3">
-                        <Info className="mt-0.5 size-4 shrink-0 text-primary" />
-                        <div className="text-xs leading-relaxed text-muted-foreground">
-                            {vaultProviders.length > 0 ? (
-                                <span>
-                                    Reference Vault secrets using{' '}
-                                    <code className="rounded border border-border/60 bg-muted/80 px-1 py-px font-mono text-[10.5px] font-medium text-foreground">
-                                        {`\${{vault.${vaultProviders[0].name}.<path>:<field>}}`}
-                                    </code>
-                                </span>
-                            ) : (
-                                <span>
-                                    Manage KEY=VALUE pairs, import from a{' '}
-                                    <code className="rounded border border-border/60 bg-muted/80 px-1 py-px font-mono text-[10.5px] font-medium text-foreground">
-                                        .env
-                                    </code>{' '}
-                                    file, or export/copy directly.
-                                </span>
-                            )}
-                        </div>
-                    </div>
+                <form id="env-variables-sheet-form" onSubmit={handleSave} className={VARIABLES_BODY_CLS}>
+                    <EnvRowsCard rows={rows} onRowsChange={setRows} fileName={fileName} flush />
 
-                    <EnvRowsCard
-                        rows={rows}
-                        onRowsChange={setRows}
-                        fileName={`${activeEnv.name}.env`}
-                        isModified={isModified}
-                    />
-                    {form.errors.env_vars && <p className="mt-2 text-xs text-destructive">{form.errors.env_vars}</p>}
+                    {vaultProviders.length > 0 && (
+                        <p className="shrink-0 px-6 pt-3 text-xs leading-5 text-muted-foreground">
+                            Reference Vault secrets with{' '}
+                            <code className="font-mono break-all text-foreground">
+                                {`\${{vault.${vaultProviders[0].name}.<path>:<field>}}`}
+                            </code>
+                        </p>
+                    )}
+                    {form.errors.env_vars && (
+                        <p role="alert" className="shrink-0 px-6 pt-2 text-xs text-destructive">
+                            {form.errors.env_vars}
+                        </p>
+                    )}
                 </form>
 
-                <SheetFooter className="px-5 py-4">
+                <SheetFooter className={VARIABLES_FOOTER_CLS}>
+                    <p className="mr-auto text-xs text-muted-foreground">Service values take precedence.</p>
                     <Button
                         type="submit"
                         form="env-variables-sheet-form"

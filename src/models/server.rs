@@ -121,6 +121,11 @@ impl Server {
         self.agent_status == AgentStatus::Connected
     }
 
+    /// Privileged commands over SSH go through `sudo -n` for every other login.
+    pub fn needs_sudo(&self) -> bool {
+        self.username != "root"
+    }
+
     /// Rejects a `server_id` input that doesn't name one of the user's servers.
     pub async fn ensure_owned(user_id: u64, server_id: Option<u64>) -> laravel::Result<()> {
         let Some(id) = server_id else {

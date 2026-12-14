@@ -1,3 +1,4 @@
+import { RowMenu } from '../components/ListKit';
 import { Head, router, useHttp } from '@inertiajs/react';
 import {
     AlertCircle,
@@ -8,13 +9,12 @@ import {
     GitBranch,
     KeyRound,
     Loader2,
-    Pencil,
     Plus,
     Search,
-    Trash2,
 } from 'lucide-react';
 import { type FormEvent, type ReactNode, useMemo, useState } from 'react';
 import { connectionTestFeedback } from '../lib/connectionTest';
+import { copyText } from '../lib/clipboard';
 import {
     TestConnectionButton,
     TestConnectionIcon,
@@ -33,6 +33,7 @@ import {
     CardFooter,
     CardMenu,
     ViewToggle,
+    useViewMode,
     FilterMenu,
     ClearFilters,
     TEST_OPTIONS,
@@ -59,8 +60,6 @@ import {
     usePagination,
     CellTitle,
     CellIcon,
-    RowActions,
-    RowAction,
     Chip,
     StatusBadge,
 } from '../components/ui/table';
@@ -116,7 +115,7 @@ function CopyField({ id, label, value }: { id: string; label: string; value: str
                     size="icon"
                     title={copied ? 'Copied' : `Copy ${label}`}
                     onClick={() => {
-                        void navigator.clipboard?.writeText(value).then(() => setCopied(true));
+                        void copyText(value).then((ok) => ok && setCopied(true));
                     }}
                     className="size-9 shrink-0"
                 >
@@ -206,7 +205,7 @@ export default function GitProviders({
     const [search, setSearch] = useState('');
     const [typeFilter, setTypeFilter] = useState('All');
     const [testFilter, setTestFilter] = useState('all');
-    const [view, setView] = useState<'grid' | 'list'>('grid');
+    const [view, setView] = useViewMode('gitproviders', 'grid');
     const [manifestOpen, setManifestOpen] = useState(false);
     const [sheetOpen, setSheetOpen] = useState(false);
     const [kind, setKind] = useState<GitProviderKind>('github');
@@ -464,23 +463,35 @@ export default function GitProviders({
             case 'gitea':
                 return (
                     <>
-                        {renderField('url', 'Gitea URL', { type: 'url', placeholder: defaultUrl(kind) })}
+                        {renderField('url', 'Gitea URL', {
+                            type: 'url',
+                            placeholder: defaultUrl(kind),
+                        })}
                         {renderInternalUrl('Gitea', 3000)}
                         {!editing && renderRedirectUri()}
                         {renderField('client_id', 'Client ID', { required: true })}
-                        {renderField('client_secret', 'Client Secret', { type: 'password', required: true })}
+                        {renderField('client_secret', 'Client Secret', {
+                            type: 'password',
+                            required: true,
+                        })}
                     </>
                 );
             case 'bitbucket': {
-                const username = renderField('username', 'Bitbucket Username', { required: true });
+                const username = renderField('username', 'Bitbucket Username', {
+                    required: true,
+                });
                 return editing ? (
                     <>
                         {username}
-                        {renderField('email', 'Email (Required for API Tokens)', { type: 'email' })}
+                        {renderField('email', 'Email (Required for API Tokens)', {
+                            type: 'email',
+                        })}
                         {renderField('workspace', 'Workspace Name (Optional)', {
                             placeholder: 'For organization accounts',
                         })}
-                        {renderField('api_token', 'API Token (Recommended)', { type: 'password' })}
+                        {renderField('api_token', 'API Token (Recommended)', {
+                            type: 'password',
+                        })}
                         {renderField('app_password', 'App Password (Legacy - will be deprecated June 2026)', {
                             type: 'password',
                         })}
@@ -489,7 +500,10 @@ export default function GitProviders({
                     <>
                         {username}
                         {renderField('email', 'Bitbucket Email', { type: 'email' })}
-                        {renderField('api_token', 'API Token', { type: 'password', required: true })}
+                        {renderField('api_token', 'API Token', {
+                            type: 'password',
+                            required: true,
+                        })}
                         {renderField('workspace', 'Workspace Name (optional)', {
                             placeholder: 'For organization accounts',
                         })}
@@ -551,6 +565,7 @@ export default function GitProviders({
                 action={
                     <div className="flex items-center gap-2">
                         <FilterMenu
+                            searchable={false}
                             title="Provider"
                             value={typeFilter}
                             onChange={setTypeFilter}
@@ -691,7 +706,7 @@ export default function GitProviders({
                                     Provider
                                 </Th>
                                 <Th width={170}>Status</Th>
-                                <Th align="right" width={130}>
+                                <Th align="right" width={64}>
                                     Actions
                                 </Th>
                             </>
@@ -723,41 +738,35 @@ export default function GitProviders({
                                         </StatusBadge>
                                     </Td>
                                     <Td align="right">
-                                        <RowActions>
+                                        <RowMenu
+                                            label="Provider"
+                                            onEdit={() => openEdit(p)}
+                                            onDelete={() => setDeleteTarget(p)}
+                                        >
                                             {canAuthorize(p) && (
-                                                <RowAction
-                                                    label="Authorize / Connect OAuth"
+                                                <DropdownMenuItem
                                                     onClick={() => window.location.assign(authorizeUrl(p))}
+                                                    className="gap-2 text-xs"
                                                 >
-                                                    <KeyRound className="size-3.5" />
-                                                </RowAction>
+                                                    <KeyRound className="size-3.5" /> Authorize / Connect OAuth
+                                                </DropdownMenuItem>
                                             )}
                                             {p.install_url && (
-                                                <RowAction
-                                                    label="Install GitHub App"
+                                                <DropdownMenuItem
                                                     onClick={() => window.open(p.install_url!, '_blank', 'noreferrer')}
+                                                    className="gap-2 text-xs"
                                                 >
-                                                    <ExternalLink className="size-3.5" />
-                                                </RowAction>
+                                                    <ExternalLink className="size-3.5" /> Install GitHub App
+                                                </DropdownMenuItem>
                                             )}
-                                            <RowAction
-                                                label={testConnectionLabel(testing)}
+                                            <DropdownMenuItem
                                                 disabled={testing}
                                                 onClick={() => handleTest(p)}
+                                                className="gap-2 text-xs"
                                             >
-                                                <TestConnectionIcon testing={testing} />
-                                            </RowAction>
-                                            <RowAction label="Edit provider" onClick={() => openEdit(p)}>
-                                                <Pencil className="size-3.5" />
-                                            </RowAction>
-                                            <RowAction
-                                                label="Delete provider"
-                                                danger
-                                                onClick={() => setDeleteTarget(p)}
-                                            >
-                                                <Trash2 className="size-3.5" />
-                                            </RowAction>
-                                        </RowActions>
+                                                <TestConnectionIcon testing={testing} /> {testConnectionLabel(testing)}
+                                            </DropdownMenuItem>
+                                        </RowMenu>
                                     </Td>
                                 </Tr>
                             );
@@ -896,7 +905,6 @@ export default function GitProviders({
                             <div className="flex items-center gap-2">
                                 {editing && (
                                     <TestConnectionButton
-                                        variant="ghost"
                                         testing={testingId === editing.id}
                                         onClick={() => handleTest(editing)}
                                     />
@@ -904,7 +912,7 @@ export default function GitProviders({
                                 {editing && kind === 'gitea' && canAuthorize(editing) && (
                                     <Button
                                         type="button"
-                                        variant="ghost"
+                                        variant="outline"
                                         onClick={() => window.location.assign(authorizeUrl(editing))}
                                     >
                                         Connect to Gitea

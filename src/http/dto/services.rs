@@ -79,6 +79,12 @@ pub struct DeleteServiceQuery {
     pub remove_volumes: Option<bool>,
 }
 
+#[laravel::query]
+pub struct ContainerLogsQuery {
+    /// One container of a compose project, or one compose service of a Swarm stack.
+    pub container: Option<String>,
+}
+
 #[derive(Serialize)]
 pub struct ContainerLogsResponse {
     pub logs: String,
@@ -236,7 +242,7 @@ pub struct SaveServiceDomain {
     pub path: String,
     #[serde(default = "default_port")]
     pub port: i32,
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub https: bool,
     #[serde(default = "default_cert_type")]
     pub certificate_type: String,
@@ -290,6 +296,16 @@ pub struct SaveServiceSecurity {
     // bcrypt reads no further than 72 bytes.
     #[validate(required, max_length(72))]
     pub password: String,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct UpdateServiceSecurity {
+    #[validate(required, max_length(120))]
+    pub username: String,
+    // Blank keeps the current password.
+    #[validate(max_length(72))]
+    pub password: Option<String>,
 }
 
 #[laravel::input]

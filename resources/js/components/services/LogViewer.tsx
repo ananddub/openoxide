@@ -1,26 +1,19 @@
-import { ArrowDownToLine, Check, Copy, Search, WrapText } from 'lucide-react';
+import { ArrowDownToLine, Check, ChevronRight, Copy, Search, WrapText } from 'lucide-react';
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { copyText } from '../../lib/clipboard';
 import { toast } from '../../lib/toast';
 import { cn } from '../../lib/utils';
+import { hasAnsi, parseJsonLine, renderMessage, stripAnsi } from '../../lib/logFormat';
 import { Button } from '../ui/button';
 
 const TIME_PATTERN = /^\[?(?:\d{4}-\d{2}-\d{2}[T ])?\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?\]?\s+/;
-const LEVEL_PATTERN = /^\[?(error|fatal|warn(?:ing)?|debug)\b/i;
-const SURFACE = 'bg-muted-solid dark:bg-sidebar';
+export const LOG_SURFACE = 'bg-muted-solid dark:bg-sidebar';
 
 function parseLine(line: string, index: number) {
     const time = TIME_PATTERN.exec(line)?.[0] ?? '';
     const text = line.slice(time.length);
-    const level = LEVEL_PATTERN.exec(text)?.[1].toLowerCase() ?? '';
-    return { number: index + 1, line, time, text, level };
-}
-
-function levelClass(level: string) {
-    if (level === 'error' || level === 'fatal') return { row: 'bg-danger-bg', text: 'text-danger' };
-    if (level.startsWith('warn')) return { row: 'bg-warning-bg', text: 'text-warning' };
-    if (level === 'debug') return { row: '', text: 'text-muted-foreground' };
-    return { row: '', text: '' };
+    const json = hasAnsi(text) ? null : parseJsonLine(text);
+    return { number: index + 1, line, time, text, json };
 }
 
 function highlight(text: string, query: string): ReactNode {
@@ -45,6 +38,7 @@ export function LogViewer({
     live = false,
     emptyText,
     lineClassName,
+    filter,
     actions,
     className,
     bodyClassName,
@@ -53,6 +47,8 @@ export function LogViewer({
     live?: boolean;
     emptyText: ReactNode;
     lineClassName?: (line: string) => string;
+    /** Narrows which output `logs` holds; shown beside the line count. */
+    filter?: ReactNode;
     actions?: ReactNode;
     className?: string;
     bodyClassName?: string;
@@ -61,13 +57,16 @@ export function LogViewer({
     const [wrap, setWrap] = useState(true);
     const [follow, setFollow] = useState(true);
     const [copied, setCopied] = useState(false);
+    const [expanded, setExpanded] = useState<ReadonlySet<number>>(new Set());
     const searchRef = useRef<HTMLInputElement>(null);
     const bodyRef = useRef<HTMLDivElement>(null);
 
     const raw = (logs ?? '').trimEnd();
     const lines = useMemo(() => (raw ? raw.split(/\r?\n/).map(parseLine) : []), [raw]);
     const needle = query.trim();
-    const visible = needle ? lines.filter((l) => l.line.toLowerCase().includes(needle.toLowerCase())) : lines;
+    const visible = needle
+        ? lines.filter((l) => stripAnsi(l.line).toLowerCase().includes(needle.toLowerCase()))
+        : lines;
     const gutter = `${String(lines.length).length + 1}ch`;
 
     useLayoutEffect(() => {
@@ -90,8 +89,15 @@ export function LogViewer({
         return () => window.removeEventListener('keydown', onKey);
     }, []);
 
+    const toggleJson = (number: number) =>
+        setExpanded((prev) => {
+            const next = new Set(prev);
+            if (!next.delete(number)) next.add(number);
+            return next;
+        });
+
     const copyLogs = async () => {
-        if (!logs || !(await copyText(logs))) return;
+        if (!logs || !(await copyText(stripAnsi(logs)))) return;
         setCopied(true);
         toast.success('Logs copied to clipboard');
         setTimeout(() => setCopied(false), 1500);
@@ -104,6 +110,8 @@ export function LogViewer({
                     {live && <span className="size-1.5 animate-pulse rounded-full bg-warning-solid" />}
                     {needle ? `${visible.length} of ${plural(lines.length, 'line')}` : plural(lines.length, 'line')}
                 </span>
+
+                {filter}
 
                 <div className="relative ml-auto min-w-40 flex-1 sm:max-w-64">
                     <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -120,7 +128,7 @@ export function LogViewer({
                         placeholder="Find in logs"
                         className="h-8 w-full rounded-md border border-border bg-transparent pr-14 pl-8 text-[13px] text-foreground outline-none placeholder:text-muted-foreground focus:border-ring"
                     />
-                    <kbd className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 rounded border border-border px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                    <kbd className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 font-mono text-[11px] text-muted-foreground/60 select-none">
                         Ctrl+F
                     </kbd>
                 </div>
@@ -173,21 +181,20 @@ export function LogViewer({
                 }}
                 className={cn(
                     'min-h-0 flex-1 overflow-auto py-2 font-mono text-xs leading-5 text-foreground',
-                    SURFACE,
+                    LOG_SURFACE,
                     bodyClassName,
                 )}
             >
                 {visible.length > 0 ? (
                     <div className={cn(!wrap && 'w-max min-w-full')}>
                         {visible.map((l) => {
-                            const style = levelClass(l.level);
                             return (
-                                <div key={l.number} className={cn('flex hover:bg-muted', style.row)}>
+                                <div key={l.number} className={'flex hover:bg-muted'}>
                                     <span
                                         style={{ minWidth: `calc(${gutter} + 1.5rem)` }}
                                         className={cn(
                                             'sticky left-0 shrink-0 border-r border-border pr-3 text-right text-muted-foreground/60 select-none',
-                                            SURFACE,
+                                            LOG_SURFACE,
                                         )}
                                     >
                                         {l.number}
@@ -196,13 +203,42 @@ export function LogViewer({
                                         className={cn(
                                             'min-w-0 flex-1 px-3',
                                             wrap ? 'break-all whitespace-pre-wrap' : 'whitespace-pre',
-                                            lineClassName?.(l.line) || style.text,
+                                            lineClassName?.(l.line),
+                                            l.json && 'cursor-pointer',
                                         )}
+                                        onClick={
+                                            l.json
+                                                ? () => {
+                                                      if (window.getSelection()?.isCollapsed ?? true)
+                                                          toggleJson(l.number);
+                                                  }
+                                                : undefined
+                                        }
                                     >
                                         {l.time && (
                                             <span className="text-muted-foreground">{highlight(l.time, needle)}</span>
                                         )}
-                                        {highlight(l.text, needle) || ' '}
+                                        {l.json ? (
+                                            <>
+                                                <ChevronRight
+                                                    aria-hidden
+                                                    className={cn(
+                                                        'mr-1 -ml-1 inline size-3 align-[-2px] text-muted-foreground transition-transform select-none',
+                                                        expanded.has(l.number) && 'rotate-90',
+                                                    )}
+                                                />
+                                                {renderMessage(l.json.prefix, (part) => highlight(part, needle))}
+                                                {expanded.has(l.number) ? (
+                                                    <span className="block whitespace-pre-wrap">
+                                                        {highlight(l.json.pretty, needle)}
+                                                    </span>
+                                                ) : (
+                                                    highlight(l.json.source, needle)
+                                                )}
+                                            </>
+                                        ) : (
+                                            renderMessage(l.text, (part) => highlight(part, needle)) || ' '
+                                        )}
                                     </span>
                                 </div>
                             );

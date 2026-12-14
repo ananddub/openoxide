@@ -13,6 +13,9 @@ RUN npm run build
 FROM rust:1.99-trixie AS build
 ARG CARGO_BUILD_JOBS=4
 ENV CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS}
+# The release tag the panel reports; unset builds report the crate version.
+ARG OPENOXIDE_VERSION=
+ENV OPENOXIDE_VERSION=${OPENOXIDE_VERSION}
 RUN apt-get update \
     && apt-get install -y --no-install-recommends clang musl-tools pkg-config cmake \
     && rm -rf /var/lib/apt/lists/* \
@@ -31,7 +34,8 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 # The panel is a static musl binary, but the local-host executor shells out to sh, git, ssh, ssh-agent/ssh-add, tar and docker,
 # so the runtime is Alpine rather than `scratch`.
 FROM alpine:3.22
-RUN apk add --no-cache ca-certificates tzdata git openssh-client-default tar docker-cli
+# curl and the Compose plugin serve the health check and the dashboard updater.
+RUN apk add --no-cache ca-certificates curl tzdata git openssh-client-default tar docker-cli docker-cli-compose
 WORKDIR /app
 COPY --from=build /openoxide-laravel /usr/local/bin/openoxide-laravel
 COPY --from=build /agent-staged /opt/openoxide/agent

@@ -2,9 +2,11 @@ pub(crate) mod build;
 pub(crate) mod exec;
 mod mapping;
 pub(crate) mod mutations;
+mod socket;
 mod transport;
 
 pub use mapping::{ResponseShape, encode_query_public, map_cli_args};
+pub use socket::{DockerIo, DockerSocket};
 pub use transport::DockerApi;
 
 pub const API_VERSION: &str = "v1.52";

@@ -39,17 +39,21 @@ export default function DeploymentShow({ deployment, done }: { deployment: Deplo
                     <span className="flex items-center gap-2.5">
                         <ServiceIcon service={deployment.service ?? { kind: 'app' }} />
                         <span>{deployment.service?.name ?? `Service #${deployment.service_id}`}</span>
-                        <span
-                            className={`rounded-full border px-2.5 py-0.5 font-mono text-[11px] uppercase ${TONE_STYLE[deploymentTone(deployment.status)].pill}`}
-                        >
-                            {deployment.status}
-                        </span>
+                        {(() => {
+                            const pillClass = `rounded-full border px-2.5 py-0.5 font-mono text-[11px] uppercase ${TONE_STYLE[deploymentTone(deployment.status)].pill}`;
+                            return done ? (
+                                <span className={pillClass}>{deployment.status}</span>
+                            ) : (
+                                <CancelDeploymentButton id={deployment.id} className={pillClass}>
+                                    {deployment.status}
+                                </CancelDeploymentButton>
+                            );
+                        })()}
                     </span>
                 }
                 description={`Operation #${deployment.id}${deployment.started_at ? ` · Started ${deployment.started_at}` : ''}${deployment.finished_at ? ` · Finished ${deployment.finished_at}` : ''}`}
                 action={
                     <>
-                        {!done && <CancelDeploymentButton id={deployment.id} />}
                         <Button
                             type="button"
                             variant="outline"

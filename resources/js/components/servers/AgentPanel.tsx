@@ -4,6 +4,7 @@ import { LogViewer } from '../services/LogViewer';
 import { Bot, Check, Copy, Loader2, Play, RefreshCw, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { errorMessage } from '../../lib/errorMessage';
+import { echoEnabled } from '../../lib/reverb';
 import { useEventSource } from '../../hooks/useEventSource';
 import { copyText } from '../../lib/clipboard';
 import { toast } from '../../lib/toast';
@@ -12,8 +13,6 @@ import { formatBytes } from '../shared/serviceStats';
 import { Button } from '../ui/button';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../ui/sheet';
 import { SearchSelect } from '../ui/search-select';
-
-export const echoEnabled = Boolean(import.meta.env.VITE_REVERB_APP_KEY);
 
 const STATUS_STYLE: Record<AgentStatus, string> = {
     connected: 'border-success-border bg-success-bg text-success',

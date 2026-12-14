@@ -19,7 +19,7 @@ use crate::models::{
     Deployment, DeploymentStatus, Destination, InAppNotification, NotificationLevel, Project, ScheduleStatus, Service,
     ServiceBackup, ServiceKind,
 };
-use crate::services::deploy::data_dir;
+use crate::services::deploy::{DatabaseDump, data_dir};
 use crate::services::notifications::{self, NotificationEvent};
 use crate::services::server_executor::ServerExecutor;
 
@@ -64,16 +64,33 @@ impl RunServiceBackup {
             Ok(target) => target,
             Err(reason) => return self.record(&backup, Err(reason.to_string())).await,
         };
-        let object_key = match self.operation {
-            BackupOperation::Backup => object_key(&backup),
-            BackupOperation::Restore => backup.last_object_key.clone().unwrap_or_default(),
+        let service = Service::query().find_or_fail(backup.service_id).await?;
+        let dump = (service.kind == ServiceKind::Database && backup.volume_name == data_dir(service.id))
+            .then(|| DatabaseDump::of(&service));
+        let restoring_dump = backup
+            .last_object_key
+            .as_deref()
+            .is_some_and(|key| !key.ends_with(".tar"));
+        let object_key = match (self.operation, &dump) {
+            (BackupOperation::Backup, Some(Ok(dump))) => dump_key(&backup, dump),
+            (BackupOperation::Backup, _) => object_key(&backup),
+            (BackupOperation::Restore, _) => backup.last_object_key.clone().unwrap_or_default(),
         };
         let transferred = async {
-            let executor = ServerExecutor::new(&server)?.ssh_command_executor().await?;
+            let executor = ServerExecutor::new(&server)?.command_executor().await?;
             let s3 = s3_destination(&destination);
-            match self.operation {
-                BackupOperation::Backup => {
-                    let keep_latest = usize::try_from(backup.keep_latest).unwrap_or_default();
+            let keep_latest = usize::try_from(backup.keep_latest).unwrap_or_default();
+            // A database directory is copied while stopped; a logical dump is taken from the live
+            // container, which is also how old `.tar` backups of a database stay restorable.
+            match (self.operation, &dump) {
+                (BackupOperation::Backup, Some(Ok(dump))) => {
+                    dump_database(&executor, dump, &s3, &object_key, keep_latest).await
+                }
+                (BackupOperation::Backup, Some(Err(reason))) => Err(reason.clone()),
+                (BackupOperation::Restore, Some(Ok(dump))) if restoring_dump => {
+                    restore_database(&executor, dump, &s3, &object_key).await.map(|()| None)
+                }
+                (BackupOperation::Backup, None) => {
                     back_up(
                         &executor,
                         backup.service_id,
@@ -84,7 +101,7 @@ impl RunServiceBackup {
                     )
                     .await
                 }
-                BackupOperation::Restore => transfer(
+                (BackupOperation::Restore, _) => transfer(
                     &executor,
                     self.operation,
                     backup.service_id,
@@ -96,8 +113,10 @@ impl RunServiceBackup {
                 .map(|()| None),
             }
         };
+        let logical =
+            dump.as_ref().is_some_and(Result::is_ok) && (self.operation == BackupOperation::Backup || restoring_dump);
         let result = match volume_source(backup.service_id, &backup.volume_name) {
-            Ok(VolumeSource::Directory(_)) => without_deployments(backup.service_id, transferred).await?,
+            Ok(VolumeSource::Directory(_)) if !logical => without_deployments(backup.service_id, transferred).await?,
             _ => transferred.await,
         }
         .map(|warning| (object_key, warning.map(|warning| redact(warning, &destination))))
@@ -215,6 +234,70 @@ pub async fn back_up(
     )
 }
 
+/// Streams a live logical dump of the database to S3, then applies retention like any other backup.
+pub async fn dump_database(
+    executor: &CommandExecutor,
+    dump: &DatabaseDump,
+    destination: &S3Destination,
+    object_key: &str,
+    keep_latest: usize,
+) -> Result<Option<String>, String> {
+    let cancel = CancellationToken::new();
+    // A failed dump has already removed its partial object.
+    match tokio::time::timeout(
+        TRANSFER_LIMIT,
+        dump.runner(executor, destination).run(object_key, &cancel),
+    )
+    .await
+    {
+        Ok(done) => done.map(drop).map_err(|e| format!("Backup failed: {e}"))?,
+        Err(_) => {
+            let _ = retention::delete(executor, destination, object_key).await;
+            return Err("The dump did not finish in time.".to_string());
+        }
+    }
+    let Some((directory, _)) = object_key.rsplit_once('/') else {
+        return Ok(None);
+    };
+
+    Ok(
+        retention::prune(executor, destination, directory, object_key, keep_latest)
+            .await
+            .err()
+            .map(|error| format!("Old backups were not pruned: {error}")),
+    )
+}
+
+pub async fn restore_database(
+    executor: &CommandExecutor,
+    dump: &DatabaseDump,
+    destination: &S3Destination,
+    object_key: &str,
+) -> Result<(), String> {
+    let cancel = CancellationToken::new();
+    match tokio::time::timeout(
+        TRANSFER_LIMIT,
+        dump.runner(executor, destination).run_restore(object_key, &cancel),
+    )
+    .await
+    {
+        Ok(done) => done.map(drop).map_err(|e| format!("Restore failed: {e}")),
+        Err(_) => Err("The restore did not finish in time.".to_string()),
+    }
+}
+
+fn dump_key(backup: &ServiceBackup, dump: &DatabaseDump) -> String {
+    let prefix = backup.prefix.as_deref().unwrap_or_default().trim_matches('/');
+    let prefix = if prefix.is_empty() { "database-backups" } else { prefix };
+    format!(
+        "{prefix}/service-{}/backup-{}/{}.{}",
+        backup.service_id,
+        backup.id,
+        laravel::str::random(24),
+        dump.dumper.file_extension()
+    )
+}
+
 fn object_key(backup: &ServiceBackup) -> String {
     let prefix = backup.prefix.as_deref().unwrap_or_default().trim_matches('/');
     let prefix = if prefix.is_empty() { "volume-backups" } else { prefix };
@@ -290,8 +373,15 @@ pub async fn transfer(
 ) -> Result<(), String> {
     let source = volume_source(service_id, volume)?;
     let cli = OsCli::new(executor);
-    if !cli.has_command("rclone").run().await.is_ok_and(|out| out.success()) {
-        return Err("rclone is not installed on this server. Run server setup again.".to_string());
+    // The gRPC host runs rclone from its toolbox and has no shell for `command -v`.
+    let installed = match executor {
+        CommandExecutor::Agent(_) => executor.run("rclone", ["version"]).await,
+        _ => cli.has_command("rclone").run().await,
+    };
+    if !installed.is_ok_and(|out| out.success()) {
+        return Err(
+            "rclone is not available on this server. Rebuild the toolbox image or run server setup again.".to_string(),
+        );
     }
     // Mounting a missing source would create an empty one and report an empty backup as a success.
     let docker = cli.docker();

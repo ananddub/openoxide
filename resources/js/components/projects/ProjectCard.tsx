@@ -97,7 +97,7 @@ export function ProjectCard({
 
                 <CardBody className="flex flex-col justify-end gap-2">
                     {project.tags && project.tags.length > 0 && (
-                        <div className="flex flex-wrap gap-1.5">
+                        <div className="flex min-w-0 flex-nowrap gap-1.5 overflow-hidden [&>*]:shrink-0">
                             {project.tags.map((tag) => (
                                 <TagBadge
                                     key={tag.id}

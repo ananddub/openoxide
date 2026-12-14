@@ -1,5 +1,6 @@
+import { RowMenu } from '../components/ListKit';
 import { Head, router, useForm, useHttp } from '@inertiajs/react';
-import { Check, Eye, EyeOff, Mail as MailIcon, Mails, MoreVertical, Plus, RefreshCw, X } from 'lucide-react';
+import { Check, Eye, EyeOff, Mail as MailIcon, Mails, Plus, RefreshCw, X } from 'lucide-react';
 import { type FormEvent, useMemo, useState } from 'react';
 import {
     ConfirmDialog,
@@ -14,6 +15,7 @@ import {
     CardFooter,
     CardMenu,
     ViewToggle,
+    useViewMode,
     FilterMenu,
     ClearFilters,
     TEST_OPTIONS,
@@ -23,13 +25,7 @@ import { WizardField } from '../components/shared/StepTimeline';
 import { FormErrors } from '../components/shared/FormErrors';
 import { Button } from '../components/ui/button';
 import { Checkbox } from '../components/ui/checkbox';
-import {
-    DropdownMenu,
-    DropdownMenuContent,
-    DropdownMenuItem,
-    DropdownMenuSeparator,
-    DropdownMenuTrigger,
-} from '../components/ui/dropdown';
+import { DropdownMenuItem } from '../components/ui/dropdown';
 import { type Brand, BrandIcon } from '../components/shared/BrandIcon';
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '../components/ui/sheet';
 import {
@@ -41,8 +37,6 @@ import {
     usePagination,
     CellTitle,
     CellIcon,
-    RowActions,
-    RowAction,
     Chip,
     TestBadge,
 } from '../components/ui/table';
@@ -111,7 +105,7 @@ const KIND_BRANDS: Record<string, Brand> = {
 const kindBrand = (kind: string): Brand => KIND_BRANDS[kind] ?? { fallback: Mails };
 
 export default function Mail({ providers }: { providers: MailProviderItem[] }) {
-    const [view, setView] = useState<'list' | 'grid'>('grid');
+    const [view, setView] = useViewMode('mail', 'grid');
     const [search, setSearch] = useState('');
     const [kindFilter, setKindFilter] = useState<string>('all');
     const [testFilter, setTestFilter] = useState('all');
@@ -192,9 +186,15 @@ export default function Mail({ providers }: { providers: MailProviderItem[] }) {
 
     const handleSubmit = (e: FormEvent) => {
         e.preventDefault();
-        transform((form) => ({ ...form, smtp_port: Number(form.smtp_port) || 587 }));
+        transform((form) => ({
+            ...form,
+            smtp_port: Number(form.smtp_port) || 587,
+        }));
         if (editing) {
-            patch(`/mail-providers/${editing.id}`, { preserveScroll: true, onSuccess: () => setSheetOpen(false) });
+            patch(`/mail-providers/${editing.id}`, {
+                preserveScroll: true,
+                onSuccess: () => setSheetOpen(false),
+            });
         } else {
             post('/mail-providers', {
                 preserveScroll: true,
@@ -235,7 +235,11 @@ export default function Mail({ providers }: { providers: MailProviderItem[] }) {
                 successMessage: `${item.name} connected`,
                 failureMessage: `${item.name} failed`,
                 requestErrorMessage: `Connection test failed for ${item.name}`,
-                onResult: ({ ok }) => setTestState((prev) => ({ ...prev, [item.id]: ok ? 'success' : 'failed' })),
+                onResult: ({ ok }) =>
+                    setTestState((prev) => ({
+                        ...prev,
+                        [item.id]: ok ? 'success' : 'failed',
+                    })),
                 afterToast: () => router.reload({ only: ['providers'] }),
             }),
         );
@@ -281,7 +285,11 @@ export default function Mail({ providers }: { providers: MailProviderItem[] }) {
                             value={kindFilter}
                             onChange={setKindFilter}
                             options={[
-                                { value: 'all', label: 'All Providers', icon: <BrandIcon brand={kindBrand('all')} /> },
+                                {
+                                    value: 'all',
+                                    label: 'All Providers',
+                                    icon: <BrandIcon brand={kindBrand('all')} />,
+                                },
                                 ...PROVIDERS.map((p) => ({
                                     value: p.id as string,
                                     label: p.label,
@@ -322,7 +330,7 @@ export default function Mail({ providers }: { providers: MailProviderItem[] }) {
                                     <Th className="max-lg:hidden">Server</Th>
                                     <Th className="max-lg:hidden">From</Th>
                                     <Th width={130}>Status</Th>
-                                    <Th align="right" width={100}>
+                                    <Th align="right" width={64}>
                                         Actions
                                     </Th>
                                 </>
@@ -357,36 +365,20 @@ export default function Mail({ providers }: { providers: MailProviderItem[] }) {
                                             <TestBadge status={status} />
                                         </Td>
                                         <Td align="right">
-                                            <RowActions>
-                                                <RowAction
-                                                    label={testConnectionLabel(status === 'testing')}
+                                            <RowMenu
+                                                label="Provider"
+                                                onEdit={() => openEdit(item)}
+                                                onDelete={() => setDeleteTarget(item)}
+                                            >
+                                                <DropdownMenuItem
                                                     disabled={status === 'testing'}
                                                     onClick={() => handleTestSaved(item)}
+                                                    className="gap-2 text-xs"
                                                 >
-                                                    <TestConnectionIcon testing={status === 'testing'} />
-                                                </RowAction>
-                                                <DropdownMenu>
-                                                    <DropdownMenuTrigger
-                                                        render={
-                                                            <RowAction label="Provider actions">
-                                                                <MoreVertical className="size-4" />
-                                                            </RowAction>
-                                                        }
-                                                    />
-                                                    <DropdownMenuContent align="end">
-                                                        <DropdownMenuItem onClick={() => openEdit(item)}>
-                                                            Edit
-                                                        </DropdownMenuItem>
-                                                        <DropdownMenuSeparator />
-                                                        <DropdownMenuItem
-                                                            variant="destructive"
-                                                            onClick={() => setDeleteTarget(item)}
-                                                        >
-                                                            Delete
-                                                        </DropdownMenuItem>
-                                                    </DropdownMenuContent>
-                                                </DropdownMenu>
-                                            </RowActions>
+                                                    <TestConnectionIcon testing={status === 'testing'} />{' '}
+                                                    {testConnectionLabel(status === 'testing')}
+                                                </DropdownMenuItem>
+                                            </RowMenu>
                                         </Td>
                                     </Tr>
                                 );

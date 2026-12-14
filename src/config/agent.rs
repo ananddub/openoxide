@@ -34,6 +34,10 @@ pub struct Agent {
     #[env("OPENOXIDE_TUNNEL_LISTEN")]
     pub tunnel_listen: Option<String>,
 
+    /// The port hosts reach the tunnel listener on when it is published under another one (Docker).
+    #[env("OPENOXIDE_TUNNEL_PORT")]
+    pub tunnel_port: Option<u16>,
+
     /// `host:port` dial-out hosts connect to when it differs from the public host + tunnel listen port.
     #[env("OPENOXIDE_TUNNEL_PUBLIC")]
     pub tunnel_public: Option<String>,

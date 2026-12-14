@@ -32,6 +32,10 @@ impl SshKeyPolicy {
         user.id == key.user_id
     }
 
+    pub fn update(user: &User, key: &SshKey) -> bool {
+        user.id == key.user_id && key.is_local != Some(true)
+    }
+
     pub fn delete(user: &User, key: &SshKey) -> bool {
         user.id == key.user_id && key.is_local != Some(true)
     }

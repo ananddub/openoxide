@@ -485,3 +485,76 @@ async fn a_successful_deploy_logs_each_step_without_secrets(_app: Application) -
     );
     Ok(())
 }
+
+#[laravel::test]
+async fn railpack_build_failure_keeps_prepare_output_without_blank_line(_app: Application) -> laravel::Result<()> {
+    let mut f = fixture("railpack-fail", true, ServerTransport::Auto).await?;
+    update!(f.service {
+        kind: ServiceKind::App,
+        image: None::<String>,
+        repo_url: Some("https://github.com/example/app.git"),
+        branch: "main",
+        build_type: Some("RAILPACK"),
+        port: 3000,
+    })
+    .await?;
+
+    let reply = |payload: &str| {
+        if payload.contains(r#""program":"railpack""#) {
+            (0, "railpack plan prepared\n".to_string())
+        } else if payload.contains(r#""program":"docker""#) && payload.contains(r#""image""#) {
+            (1, "buildkit frontend failed to pull".to_string())
+        } else {
+            (0, String::new())
+        }
+    };
+
+    let job = DeployService {
+        deployment_id: f.deployment.id,
+    };
+    let (result, answered) = tokio::join!(job.handle(), answer_commands_with(f.server.id, f.deployment.id, reply));
+    result?;
+    answered?;
+
+    let deployment = Deployment::query().find_or_fail(f.deployment.id).await?;
+    assert_eq!(deployment.status, DeploymentStatus::Failed);
+    let logs = deployment.logs.unwrap_or_default();
+    assert!(logs.contains("railpack plan prepared"), "{logs}");
+    assert!(logs.contains("Railpack build failed:"), "{logs}");
+    assert!(logs.contains("buildkit frontend failed to pull"), "{logs}");
+    assert!(!logs.contains("\n\nRailpack build failed:"), "{logs}");
+    Ok(())
+}
+
+#[laravel::test]
+async fn failed_hook_explains_lost_worker_without_blank_line(_app: Application) -> laravel::Result<()> {
+    let mut f = fixture("lost-worker", true, ServerTransport::Auto).await?;
+    update!(f.deployment {
+        status: DeploymentStatus::Running,
+        logs: Some("==> Deploying via gRPC host\n==> Building image openoxide-svc-19:43 with Railpack\n"),
+    })
+    .await?;
+
+    let error = laravel::Error::msg(
+        "`app::jobs::deploy_service::DeployService` has been attempted more than its 1 `tries` allow",
+    );
+    DeployService {
+        deployment_id: f.deployment.id,
+    }
+    .failed(&error)
+    .await?;
+
+    let deployment = Deployment::query().find_or_fail(f.deployment.id).await?;
+    assert_eq!(deployment.status, DeploymentStatus::Failed);
+    let logs = deployment.logs.unwrap_or_default();
+    assert!(
+        logs.contains("==> Building image openoxide-svc-19:43 with Railpack\nDeployment failed:"),
+        "{logs}"
+    );
+    assert!(!logs.contains("\n\n"), "{logs}");
+    assert!(
+        logs.contains("the worker stopped or lost its lease before the previous step finished"),
+        "{logs}"
+    );
+    Ok(())
+}

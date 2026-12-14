@@ -1,10 +1,16 @@
 import { Dialog as DialogPrimitive } from '@base-ui/react/dialog';
 import { ChevronDown, LayoutGrid, List, MoreVertical, Pencil, Search, Trash2, X, type LucideIcon } from 'lucide-react';
-import { useEffect, useRef, type ComponentProps, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { statusDotClass, testStatusLabel } from '../lib/connectionTest';
 import { formatWhen, fullDate } from '../lib/deployment-format';
 import { cn } from '../lib/utils';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from './ui/dropdown';
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuSeparator,
+    DropdownMenuTrigger,
+} from './ui/dropdown';
 import { SearchSelect, type SearchSelectOption } from './ui/search-select';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from './ui/sheet';
 
@@ -20,7 +26,7 @@ export function SectionHeader({
     children?: ReactNode;
 }) {
     return (
-        <div className="-mx-4 flex shrink-0 items-end justify-between gap-4 px-4 pb-1">
+        <div className="flex shrink-0 items-end justify-between gap-4 pb-1">
             <div className="min-w-0">
                 <div className="flex min-w-0 items-center gap-2.5">
                     <h3 className="text-2xl font-semibold tracking-[-0.02em] text-foreground">{title}</h3>
@@ -35,7 +41,7 @@ export function SectionHeader({
 
 export function Toolbar({ children, action }: { children?: ReactNode; action?: ReactNode }) {
     return (
-        <div className="flex w-full shrink-0 flex-col items-stretch gap-2 sm:min-h-10 sm:flex-row sm:items-center">
+        <div className="flex w-full shrink-0 flex-col items-stretch gap-2 sm:flex-row sm:items-center">
             <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">{children}</div>
             {action && <div className="flex shrink-0 flex-wrap items-center gap-2">{action}</div>}
         </div>
@@ -97,12 +103,15 @@ export function ToolbarMenu<T extends string>({
     value,
     options,
     onChange,
+    searchable,
     active = false,
     title,
 }: {
     icon?: LucideIcon;
     value: T;
     options: ReadonlyArray<SearchSelectOption & { value: T }>;
+    /** Defaults to searchable only when the list is long (see SearchSelect). */
+    searchable?: boolean;
     onChange: (value: T) => void;
     active?: boolean;
     title: string;
@@ -110,6 +119,7 @@ export function ToolbarMenu<T extends string>({
     return (
         <SearchSelect
             variant="toolbar"
+            searchable={searchable}
             aria-label={title}
             searchPlaceholder={`Search ${title.toLowerCase()}…`}
             triggerIcon={Icon && <Icon className="size-3.5" />}
@@ -127,15 +137,19 @@ export function FilterMenu<T extends string>({
     value,
     options,
     onChange,
+    searchable,
 }: {
     title: string;
     value: T;
     options: ReadonlyArray<SearchSelectOption & { value: T }>;
+    /** Defaults to searchable only when the list is long (see SearchSelect). */
+    searchable?: boolean;
     onChange: (value: T) => void;
 }) {
     return (
         <SearchSelect
             variant="toolbar"
+            searchable={searchable}
             aria-label={title}
             searchPlaceholder={`Search ${title.toLowerCase()}…`}
             active={value !== options[0].value}
@@ -188,10 +202,11 @@ export function ToolbarSearch({
     }, [shortcut]);
 
     return (
-        <label className="flex h-8 w-full min-w-[220px] flex-1 cursor-text items-center gap-2 rounded-lg border-[0.5px] border-border bg-card px-2.5 focus-within:border-foreground/40">
+        <label className="flex h-8 min-w-[200px] flex-[1_1_240px] cursor-text items-center gap-2 rounded-lg border-[0.5px] border-border bg-card px-2.5 focus-within:border-foreground/40">
             <Search className="size-3.5 shrink-0 text-muted-foreground" />
             <input
                 ref={ref}
+                data-page-search
                 type="text"
                 value={value}
                 onChange={(e) => onChange(e.target.value)}
@@ -201,15 +216,42 @@ export function ToolbarSearch({
                 className="h-full min-w-0 grow bg-transparent text-[13px] tracking-[-0.005em] text-foreground outline-none placeholder:text-muted-foreground/70"
             />
             {shortcut && (
-                <kbd
-                    aria-hidden="true"
-                    className="flex size-[18px] shrink-0 items-center justify-center rounded border-[0.5px] border-border text-[11px] text-muted-foreground"
-                >
+                <kbd aria-hidden="true" className="shrink-0 text-[11px] text-muted-foreground/60 select-none">
                     /
                 </kbd>
             )}
         </label>
     );
+}
+
+export type ViewMode = 'grid' | 'list';
+
+export function useViewMode(key: string, defaultValue: ViewMode = 'grid'): [ViewMode, (view: ViewMode) => void] {
+    const storageKey = `openoxide.view.${key}`;
+    const [view, setViewState] = useState<ViewMode>(defaultValue);
+
+    useEffect(() => {
+        try {
+            const stored = window.localStorage.getItem(storageKey);
+            if (stored === 'grid' || stored === 'list') setViewState(stored);
+        } catch {
+            // storage unavailable
+        }
+    }, [storageKey]);
+
+    const setView = useCallback(
+        (next: ViewMode) => {
+            setViewState(next);
+            try {
+                window.localStorage.setItem(storageKey, next);
+            } catch {
+                // storage unavailable
+            }
+        },
+        [storageKey],
+    );
+
+    return [view, setView];
 }
 
 export function ViewToggle({ view, onChange }: { view: 'grid' | 'list'; onChange: (view: 'grid' | 'list') => void }) {
@@ -355,22 +397,44 @@ export function CardHeader({
     className?: string;
 }) {
     return (
-        <div className={cn('flex items-start justify-between gap-2.5 p-4 pb-2', className)}>
+        <div className={cn('flex items-center justify-between gap-2.5 p-4 pb-2', className)}>
             <div className="flex min-w-0 flex-1 items-center gap-3">
                 {icon}
                 <div className="min-w-0">
-                    <h3 className="truncate text-sm font-medium text-foreground">{title}</h3>
-                    {subtitle && <p className="mt-0.5 truncate text-xs text-muted-foreground">{subtitle}</p>}
+                    <h3
+                        title={typeof title === 'string' ? title : undefined}
+                        className="truncate text-sm font-medium text-foreground"
+                    >
+                        {title}
+                    </h3>
+                    {subtitle && (
+                        <p
+                            title={typeof subtitle === 'string' ? subtitle : undefined}
+                            className="mt-0.5 truncate text-xs text-muted-foreground"
+                        >
+                            {subtitle}
+                        </p>
+                    )}
                 </div>
             </div>
-            {children}
+            {children && (
+                // size-7 triggers sit centred on the icon/title row; -mr-1.5 lines the dots' glyph up with the card's p-4 edge.
+                <div className="-mr-1.5 flex shrink-0 items-center gap-1">{children}</div>
+            )}
         </div>
     );
 }
 
 /** Card body: short description or mono metadata; grows so the footer sits at the bottom. */
 export function CardBody({ children, className }: { children?: ReactNode; className?: string }) {
-    return <div className={cn('flex-1 px-4 pb-3 text-xs text-muted-foreground', className)}>{children}</div>;
+    return (
+        <div
+            title={typeof children === 'string' ? children : undefined}
+            className={cn('min-w-0 flex-1 truncate px-4 pb-3 text-xs text-muted-foreground', className)}
+        >
+            {children}
+        </div>
+    );
 }
 
 /** Card footer strip: status/count on the left, relative timestamp on the right. */
@@ -389,11 +453,11 @@ export function CardFooter({
     return (
         <div
             className={cn(
-                'flex items-center justify-between gap-2 whitespace-nowrap border-t border-border/60 bg-muted/20 px-4 py-2 text-[11px] text-muted-foreground',
+                'flex min-w-0 items-center justify-between gap-2 whitespace-nowrap border-t border-border/60 bg-muted/20 px-4 py-2 text-[11px] text-muted-foreground',
                 className,
             )}
         >
-            <div className="flex min-w-0 flex-1 flex-nowrap items-center gap-1.5 overflow-hidden whitespace-nowrap">
+            <div className="flex min-w-0 flex-1 flex-nowrap items-center gap-1.5 overflow-hidden whitespace-nowrap [&>*]:min-w-0">
                 {children}
             </div>
             {at || !emptyLabel ? (
@@ -491,22 +555,28 @@ export function ConfirmDialog({
     );
 }
 
-/** 3-dot card menu. Edit/Delete are built in; `children` adds extra DropdownMenuItems above them. */
+/** 3-dot card menu. Edit/Delete are built in; `children` adds extra DropdownMenuItems between them; Edit is first, Delete last. */
 export function CardMenu({
     label,
     onEdit,
     onDelete,
     children,
     className,
+    row,
 }: {
     label: string;
     onEdit?: () => void;
     onDelete?: () => void;
     children?: ReactNode;
     className?: string;
+    /** Table-row variant: no card-header offset, right-aligned. */
+    row?: boolean;
 }) {
     return (
-        <div className={cn('relative z-10 -mr-1.5 -mt-1 shrink-0', className)} onClick={(e) => e.stopPropagation()}>
+        <div
+            className={cn('relative z-10 shrink-0', row ? 'ml-auto w-fit' : '', className)}
+            onClick={(e) => e.stopPropagation()}
+        >
             <DropdownMenu>
                 <DropdownMenuTrigger
                     render={
@@ -520,21 +590,29 @@ export function CardMenu({
                     }
                 />
                 <DropdownMenuContent align="end" className="w-40">
-                    {children}
                     {onEdit && (
                         <DropdownMenuItem onClick={onEdit} className="gap-2 text-xs">
                             <Pencil className="size-3.5" /> Edit
                         </DropdownMenuItem>
                     )}
+                    {children}
                     {onDelete && (
-                        <DropdownMenuItem onClick={onDelete} variant="destructive" className="gap-2 text-xs">
-                            <Trash2 className="size-3.5" /> Delete
-                        </DropdownMenuItem>
+                        <>
+                            {(onEdit || children) && <DropdownMenuSeparator />}
+                            <DropdownMenuItem onClick={onDelete} variant="destructive" className="gap-2 text-xs">
+                                <Trash2 className="size-3.5" /> Delete
+                            </DropdownMenuItem>
+                        </>
                     )}
                 </DropdownMenuContent>
             </DropdownMenu>
         </div>
     );
+}
+
+/** 3-dot menu for a table row's Actions cell; same items API as CardMenu. */
+export function RowMenu(props: Omit<ComponentProps<typeof CardMenu>, 'row'>) {
+    return <CardMenu {...props} row />;
 }
 
 /** Relative last-updated time, pinned bottom-right of a grid card. */

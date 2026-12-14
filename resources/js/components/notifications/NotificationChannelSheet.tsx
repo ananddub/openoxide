@@ -46,7 +46,11 @@ const PRIORITIES: Partial<Record<ChannelKind, { value: string; label: string }[]
     ],
 };
 
-const DEFAULT_PRIORITY: Partial<Record<ChannelKind, string>> = { gotify: '5', ntfy: '3', pushover: '0' };
+const DEFAULT_PRIORITY: Partial<Record<ChannelKind, string>> = {
+    gotify: '5',
+    ntfy: '3',
+    pushover: '0',
+};
 
 const ENCRYPTIONS = [
     { value: 'starttls', label: 'STARTTLS (587)' },
@@ -68,7 +72,10 @@ export function NotificationChannelSheet({
     editing: NotificationChannelItem | null;
     onClose: () => void;
 }) {
-    const [modalTestResult, setModalTestResult] = useState<{ ok: boolean; message: string } | null>(null);
+    const [modalTestResult, setModalTestResult] = useState<{
+        ok: boolean;
+        message: string;
+    } | null>(null);
     const [shown, setShown] = useState<Record<string, boolean>>({});
     const modalTestHttp = useHttp();
     const config = editing?.config;
@@ -107,7 +114,10 @@ export function NotificationChannelSheet({
         priority: config?.priority == null ? '' : String(config.priority),
         retry: config?.retry == null ? '' : String(config.retry),
         expire: config?.expire == null ? '' : String(config.expire),
-        headers: (config?.headers ?? []).map((h) => ({ key: h.key, value: '' })) as HeaderRow[],
+        headers: (config?.headers ?? []).map((h) => ({
+            key: h.key,
+            value: '',
+        })) as HeaderRow[],
         events: (config?.events ?? ALL_EVENTS) as NotificationEvents,
     });
 
@@ -153,17 +163,33 @@ export function NotificationChannelSheet({
 
     const handleTestInSheet = () => {
         setModalTestResult(null);
-        modalTestHttp.setData({ kind: data.kind, channel_id: editing?.id ?? null, config: buildConfig() });
+        modalTestHttp.setData({
+            kind: data.kind,
+            channel_id: editing?.id ?? null,
+            config: buildConfig(),
+        });
         void modalTestHttp.post(
             '/notification-channels/test',
-            connectionTestFeedback({ strictSuccess: true, onResult: setModalTestResult }),
+            connectionTestFeedback({
+                strictSuccess: true,
+                onResult: setModalTestResult,
+            }),
         );
     };
 
     const submit = (e?: FormEvent) => {
         e?.preventDefault();
-        transform((form) => ({ name: form.name, kind: form.kind, is_default: form.is_default, config: buildConfig() }));
-        const options = { preserveScroll: true, preserveState: true, onSuccess: () => onClose() };
+        transform((form) => ({
+            name: form.name,
+            kind: form.kind,
+            is_default: form.is_default,
+            config: buildConfig(),
+        }));
+        const options = {
+            preserveScroll: true,
+            preserveState: true,
+            onSuccess: () => onClose(),
+        };
         if (editing) {
             patch(`/notification-channels/${editing.id}`, options);
         } else {
@@ -190,7 +216,12 @@ export function NotificationChannelSheet({
             | 'retry'
             | 'expire',
         label: string,
-        extra: { placeholder?: string; optional?: boolean; hint?: ReactNode; type?: string } = {},
+        extra: {
+            placeholder?: string;
+            optional?: boolean;
+            hint?: ReactNode;
+            type?: string;
+        } = {},
     ) => (
         <WizardField label={label} required={!extra.optional} optional={extra.optional} hint={extra.hint}>
             <input
@@ -337,21 +368,31 @@ export function NotificationChannelSheet({
                 <>
                     <div className="grid grid-cols-3 gap-3">
                         <div className="col-span-2">
-                            {text('smtp_host', 'SMTP server', { placeholder: 'smtp.example.com' })}
+                            {text('smtp_host', 'SMTP server', {
+                                placeholder: 'smtp.example.com',
+                            })}
                         </div>
-                        {text('smtp_port', 'SMTP port', { placeholder: '587', type: 'number' })}
+                        {text('smtp_port', 'SMTP port', {
+                            placeholder: '587',
+                            type: 'number',
+                        })}
                     </div>
                     <WizardField label="Encryption">
                         <SearchSelect
                             aria-label="Encryption"
                             value={data.encryption}
                             onValueChange={(v) => setData('encryption', v)}
-                            options={ENCRYPTIONS.map((o) => ({ value: o.value, label: o.label }))}
+                            options={ENCRYPTIONS.map((o) => ({
+                                value: o.value,
+                                label: o.label,
+                            }))}
                         />
                     </WizardField>
                     {text('username', 'Username', { optional: true })}
                     {secret('password', 'Password', { optional: true })}
-                    {text('from_address', 'From address', { placeholder: 'alerts@example.com' })}
+                    {text('from_address', 'From address', {
+                        placeholder: 'alerts@example.com',
+                    })}
                     {text('to_addresses', 'To addresses', {
                         placeholder: 'a@b.com, c@d.com',
                         optional: true,
@@ -363,7 +404,9 @@ export function NotificationChannelSheet({
             {data.kind === 'resend' && (
                 <>
                     {secret('api_key', 'API Key', { placeholder: 're_…' })}
-                    {text('from_address', 'From address', { placeholder: 'alerts@example.com' })}
+                    {text('from_address', 'From address', {
+                        placeholder: 'alerts@example.com',
+                    })}
                     {text('to_addresses', 'To addresses', {
                         placeholder: 'a@b.com, c@d.com',
                         optional: true,
@@ -374,7 +417,9 @@ export function NotificationChannelSheet({
 
             {data.kind === 'gotify' && (
                 <>
-                    {text('server_url', 'Server URL', { placeholder: 'https://gotify.example.com' })}
+                    {text('server_url', 'Server URL', {
+                        placeholder: 'https://gotify.example.com',
+                    })}
                     {secret('app_token', 'App Token')}
                     {priority()}
                     {toggle('Decorate messages with emoji', data.decoration, (v) => setData('decoration', v))}
@@ -385,7 +430,10 @@ export function NotificationChannelSheet({
                 <>
                     {text('server_url', 'Server URL', { placeholder: 'https://ntfy.sh' })}
                     {text('topic', 'Topic', { placeholder: 'openoxide-alerts' })}
-                    {secret('access_token', 'Access Token', { optional: true, hint: 'Only for protected topics.' })}
+                    {secret('access_token', 'Access Token', {
+                        optional: true,
+                        hint: 'Only for protected topics.',
+                    })}
                     {priority()}
                 </>
             )}
@@ -396,7 +444,10 @@ export function NotificationChannelSheet({
                         placeholder: 'https://mattermost.example.com/hooks/…',
                         hint: webhookHint,
                     })}
-                    {text('channel', 'Channel', { placeholder: 'town-square', optional: true })}
+                    {text('channel', 'Channel', {
+                        placeholder: 'town-square',
+                        optional: true,
+                    })}
                 </>
             )}
 
@@ -407,8 +458,16 @@ export function NotificationChannelSheet({
                     {priority()}
                     {data.priority === '2' && (
                         <div className="grid grid-cols-2 gap-3">
-                            {text('retry', 'Retry (s)', { placeholder: '30', type: 'number', optional: true })}
-                            {text('expire', 'Expire (s)', { placeholder: '3600', type: 'number', optional: true })}
+                            {text('retry', 'Retry (s)', {
+                                placeholder: '30',
+                                type: 'number',
+                                optional: true,
+                            })}
+                            {text('expire', 'Expire (s)', {
+                                placeholder: '3600',
+                                type: 'number',
+                                optional: true,
+                            })}
                         </div>
                     )}
                 </>
@@ -485,7 +544,9 @@ export function NotificationChannelSheet({
                 <>
                     {secret('api_key', 'Telnyx API Key', { placeholder: 'KEY…' })}
                     <div className="grid grid-cols-2 gap-3">
-                        {text('from_number', 'From number', { placeholder: '+15555550100' })}
+                        {text('from_number', 'From number', {
+                            placeholder: '+15555550100',
+                        })}
                         {text('to_number', 'To number', { placeholder: '+15555550123' })}
                     </div>
                 </>
@@ -519,6 +580,7 @@ export function NotificationChannelSheet({
                                 setData('kind', v as ChannelKind);
                                 setModalTestResult(null);
                             }}
+                            searchable
                             options={PROVIDERS.map((p) => ({
                                 value: p.id,
                                 label: p.label,
@@ -584,11 +646,7 @@ export function NotificationChannelSheet({
 
                 <FormErrors errors={errors} />
                 <SheetFooter className="justify-between">
-                    <TestConnectionButton
-                        testing={modalTestHttp.processing}
-                        onClick={handleTestInSheet}
-                        className="size-10"
-                    />
+                    <TestConnectionButton testing={modalTestHttp.processing} onClick={handleTestInSheet} />
                     <Button
                         type="submit"
                         form="notification-channel-form"

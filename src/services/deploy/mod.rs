@@ -2,6 +2,7 @@
 
 pub mod archive;
 pub mod detect;
+mod dump;
 mod engine;
 mod execute;
 mod options;
@@ -13,6 +14,7 @@ mod secrets;
 mod source;
 mod stack;
 
+pub use dump::DatabaseDump;
 pub use options::{
     Healthcheck, LOG_DRIVERS, RESTART_POLICIES, RuntimeOptions, apply_options, is_file_name, parse_labels,
     parse_networks,
@@ -26,7 +28,7 @@ pub use remove::remove_from_host;
 pub use rollout::{Readiness, readiness};
 pub use secrets::merge_env;
 pub use source::{RepositoryAuth, app_auth, clone_auth, repository_aliases, repository_auth};
-pub use stack::{is_stale_network_error, restart_stack, stack_containers, stack_env, stack_logs};
+pub use stack::{is_stale_network_error, restart_stack, stack_containers, stack_env, stack_logs, stack_services};
 
 pub(crate) use execute::{execute, registry_sign_in, released};
 pub(crate) use rollout::restore_previous;

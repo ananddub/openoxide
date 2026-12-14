@@ -46,13 +46,11 @@ pub async fn remote_executor_for(server: &Server, key: &SshKey) -> Result<Comman
 
     let auth = build_auth(key);
     let host_key = SshHostKey::PinnedSha256(fingerprint);
-    Ok(CommandExecutor::Remote(Box::new(RemoteExecutor::new(
-        &server.host,
-        port,
-        &server.username,
-        auth,
-        host_key,
-    ))))
+    let mut executor = RemoteExecutor::new(&server.host, port, &server.username, auth, host_key);
+    if server.needs_sudo() {
+        executor = executor.with_sudo();
+    }
+    Ok(CommandExecutor::Remote(Box::new(executor)))
 }
 
 pub async fn bootstrap_ssh_key(
@@ -298,7 +296,12 @@ pub async fn setup_server_stream(
         }
     };
 
-    let script = shell_command(&format!("set -e\n{}", steps.build_str()), server.username != "root");
+    let mut steps = steps.build_str();
+    if server.needs_sudo() {
+        steps.push('\n');
+        steps.push_str(&join_docker_group_script(&server.username));
+    }
+    let script = shell_command(&format!("set -e\n{steps}"), server.needs_sudo());
 
     let (exit_code, stdout, stderr) = tokio::time::timeout(
         Duration::from_secs(240),
@@ -325,6 +328,18 @@ pub async fn setup_server_stream(
         agent_version,
         fallback_reason: None,
     })
+}
+
+/// Terminals and the Docker socket forward run as the SSH user itself, without sudo.
+fn join_docker_group_script(username: &str) -> String {
+    let executor = CommandExecutor::Local(LocalExecutor::new());
+    let cli = OsCli::new(&executor);
+    sh! {
+        if !raw!(cli.system().add_user_to_group(username, "docker")) {
+            echo("==> Warning: could not add the SSH user to the docker group; container terminals will not work.");
+        }
+    }
+    .build_str()
 }
 
 async fn install_agent_or_log(

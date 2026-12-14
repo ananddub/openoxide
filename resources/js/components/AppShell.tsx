@@ -16,7 +16,6 @@ import {
     FileKey,
     Folder,
     GitBranch,
-    Globe,
     InfoIcon,
     KeyRound,
     Loader2Icon,
@@ -44,6 +43,9 @@ import { dismissToast, toast } from '../lib/toast';
 import { Logo } from './Logo';
 import { NotificationInbox } from './NotificationInbox';
 import { ModeToggle, PaletteMenu, useDarkMode } from './ThemeMenu';
+import { type AppVersion, SidebarVersion } from './update/SidebarVersion';
+import { UpdateSheet } from './update/UpdateSheet';
+import { useSystemUpdate } from './update/useSystemUpdate';
 import {
     DropdownMenu,
     DropdownMenuContent,
@@ -56,6 +58,7 @@ import { Sheet, SheetContent, SheetTitle } from './ui/sheet';
 interface SharedProps {
     [key: string]: unknown;
     status?: string | null;
+    appVersion?: AppVersion;
     auth?: {
         user?: AccountUser | null;
     };
@@ -88,10 +91,11 @@ const GROUPS: NavGroup[] = [
         title: 'Infrastructure',
         items: [
             { label: 'Remote Servers', href: '/servers', icon: Server },
-            { label: 'Web Server', href: '/infra', icon: Activity },
+            { label: 'Traefik File System', href: '/infra', icon: Activity },
             { label: 'Registry', href: '/registries', icon: Package },
             { label: 'Certificates', href: '/certificates', icon: FileKey },
-            { label: 'DNS Providers', href: '/dns-providers', icon: Globe },
+            // Hidden until DNS management is ready to publish.
+            // { label: 'DNS Providers', href: '/dns-providers', icon: Globe },
             { label: 'S3 Destinations', href: '/destinations', icon: Database },
         ],
     },
@@ -119,6 +123,19 @@ const GROUPS: NavGroup[] = [
 const isActivePath = (currentPath: string, href: string) => currentPath === href || currentPath.startsWith(`${href}/`);
 
 const SIDEBAR_KEY = 'openoxide.sidebarCollapsed';
+
+const SEARCH_SELECTOR = 'input[data-page-search]';
+
+// Ctrl+K and Cmd+K both land here; false on the server and first client render so hydration matches.
+function useShortcutLabel() {
+    const [mac, setMac] = useState(false);
+    useEffect(() => setMac(/Mac|iPhone|iPad/i.test(navigator.platform)), []);
+    return mac ? '⌘K' : 'Ctrl K';
+}
+
+function focusPageSearch() {
+    document.querySelector<HTMLInputElement>(SEARCH_SELECTOR)?.focus();
+}
 
 const REPOSITORY = 'https://github.com/ananddub/openoxide';
 
@@ -224,12 +241,17 @@ function SidebarPanel({
     sidebarContext,
     onNavigate,
     collapsed = false,
+    version,
+    onOpenUpdates,
 }: {
     currentPath: string;
     sidebarContext: SidebarContext | null;
     onNavigate?: () => void;
     collapsed?: boolean;
+    version?: AppVersion;
+    onOpenUpdates: () => void;
 }) {
+    const shortcut = useShortcutLabel();
     return (
         <>
             <div className={`flex h-12 shrink-0 items-center ${collapsed ? 'justify-center px-2' : 'px-3'}`}>
@@ -252,39 +274,47 @@ function SidebarPanel({
             <div className="relative min-h-0 flex-1 overflow-hidden">
                 <nav
                     aria-label="Main"
-                    className={`h-full overflow-y-auto overscroll-contain pt-3 pb-6 ${collapsed ? '[scrollbar-width:none] [&::-webkit-scrollbar]:hidden' : ''}`}
+                    className={`h-full overflow-y-auto overscroll-contain pt-3 pb-6 ${collapsed ? 'no-scrollbar' : ''}`}
                 >
                     <div className={collapsed ? 'px-2 pb-1' : 'px-3 pb-1'}>
                         <button
                             type="button"
-                            title="Search (⌘K)"
+                            title={`Search (${shortcut})`}
+                            onClick={focusPageSearch}
                             aria-label="Search"
                             className={`flex h-8 w-full cursor-pointer items-center text-[13px] text-muted-foreground transition-colors hover:text-foreground ${collapsed ? 'justify-center rounded-md px-0 hover:bg-sidebar-accent/50' : 'gap-2.5 rounded-lg border border-border/70 bg-background/60 px-2.5 shadow-xs hover:border-foreground/25'}`}
                         >
                             <Search className="size-4 shrink-0" strokeWidth={1.7} />
                             {!collapsed && <span className="flex-1 text-left">Search</span>}
                             {!collapsed && (
-                                <kbd className="rounded border border-border/60 bg-sidebar-accent/50 px-1.5 py-0.5 text-[10px] font-normal text-muted-foreground">
-                                    ⌘K
+                                <kbd className="text-[11px] font-normal text-muted-foreground/60 select-none">
+                                    {shortcut}
                                 </kbd>
                             )}
                         </button>
                     </div>
 
                     {sidebarContext ? (
-                        <div className="animate-in px-2 pt-2 duration-200 fade-in-0">
+                        <div className={`animate-in pt-3 duration-200 fade-in-0 ${collapsed ? 'px-2' : 'px-3'}`}>
                             <Link
                                 prefetch
                                 href={sidebarContext.backHref}
                                 onClick={onNavigate}
                                 aria-label={`Back — ${sidebarContext.label}`}
                                 title={collapsed ? `Back — ${sidebarContext.label}` : undefined}
-                                className={`mb-2 flex h-9 w-full items-center rounded-md text-sm font-semibold text-foreground outline-none transition-colors hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring/40 ${collapsed ? 'justify-center px-0' : 'gap-2 px-2'}`}
+                                className={`mb-2 flex h-8 w-full items-center rounded-md text-[13px] font-semibold text-foreground outline-none transition-colors hover:bg-sidebar-accent/50 focus-visible:ring-2 focus-visible:ring-ring/40 ${collapsed ? 'justify-center px-0' : 'gap-2.5 px-2'}`}
                             >
-                                <ChevronLeft className="size-4 shrink-0 text-muted-foreground" strokeWidth={2} />
-                                {!collapsed && <span className="min-w-0 flex-1 truncate">{sidebarContext.label}</span>}
+                                <ChevronLeft className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.7} />
+                                {!collapsed && (
+                                    <>
+                                        <span className="min-w-0 flex-1 truncate text-center">
+                                            {sidebarContext.label}
+                                        </span>
+                                        <span aria-hidden className="size-4 shrink-0" />
+                                    </>
+                                )}
                             </Link>
-                            <div className="space-y-0.5">
+                            <div className="space-y-px">
                                 {sidebarContext.items.map((item) => {
                                     const Icon = item.icon;
                                     const active = item.id === sidebarContext.active;
@@ -328,6 +358,16 @@ function SidebarPanel({
                 </nav>
                 <div className="pointer-events-none absolute inset-x-0 bottom-0 h-6 bg-gradient-to-t from-sidebar to-transparent" />
             </div>
+            {version && (
+                <SidebarVersion
+                    version={version}
+                    collapsed={collapsed}
+                    onOpen={() => {
+                        onNavigate?.();
+                        onOpenUpdates();
+                    }}
+                />
+            )}
         </>
     );
 }
@@ -346,6 +386,8 @@ export function AppShell({ title, actions, children }: { title?: string; actions
     const pageContext = usePageContext();
     const sidebarContext: SidebarContext | null = pageContext && 'items' in pageContext ? pageContext : null;
     const [accountOpen, setAccountOpen] = useState(false);
+    const version = props.appVersion;
+    const update = useSystemUpdate(!!user && !!version);
     const [navOpen, setNavOpen] = useState(false);
     const [collapsed, setCollapsed] = useState(() => {
         try {
@@ -387,6 +429,16 @@ export function AppShell({ title, actions, children }: { title?: string; actions
         }
     }, [props]);
 
+    useEffect(() => {
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'k') return;
+            e.preventDefault();
+            focusPageSearch();
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, []);
+
     const logout = () => {
         router.post('/logout');
     };
@@ -399,7 +451,13 @@ export function AppShell({ title, actions, children }: { title?: string; actions
                 className={`relative hidden min-h-0 shrink-0 flex-col bg-sidebar transition-[width] duration-200 ease-out md:flex ${collapsed ? 'w-14' : 'w-60'}`}
             >
                 {/* Top workspace band: h-12 + border-b matching topbar */}
-                <SidebarPanel currentPath={currentPath} sidebarContext={sidebarContext} collapsed={collapsed} />
+                <SidebarPanel
+                    currentPath={currentPath}
+                    sidebarContext={sidebarContext}
+                    collapsed={collapsed}
+                    version={version}
+                    onOpenUpdates={() => update.setOpen(true)}
+                />
             </aside>
 
             {/* Main content */}
@@ -509,10 +567,12 @@ export function AppShell({ title, actions, children }: { title?: string; actions
                     </div>
                 </header>
 
-                <main className="relative mx-auto flex min-h-0 w-full min-w-0 max-w-[1920px] flex-1 flex-col gap-6 overflow-x-hidden overflow-y-auto overscroll-contain px-4 pt-4 pb-6">
-                    <DashboardRealtimeConnected.Provider value={realtimeConnected}>
-                        {children}
-                    </DashboardRealtimeConnected.Provider>
+                <main className="relative flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto overscroll-contain px-4 pt-4 pb-6 sm:px-6 lg:px-8 2xl:px-10">
+                    <div className="mx-auto flex min-h-0 w-full max-w-[1920px] min-w-0 flex-1 flex-col gap-6">
+                        <DashboardRealtimeConnected.Provider value={realtimeConnected}>
+                            {children}
+                        </DashboardRealtimeConnected.Provider>
+                    </div>
                 </main>
             </div>
 
@@ -527,11 +587,14 @@ export function AppShell({ title, actions, children }: { title?: string; actions
                         currentPath={currentPath}
                         sidebarContext={sidebarContext}
                         onNavigate={() => setNavOpen(false)}
+                        version={version}
+                        onOpenUpdates={() => update.setOpen(true)}
                     />
                 </SheetContent>
             </Sheet>
 
             {user && <AccountSheet user={user} open={accountOpen} onOpenChange={setAccountOpen} />}
+            {version && <UpdateSheet version={version} update={update} />}
 
             <div
                 onContextMenu={(event) => {

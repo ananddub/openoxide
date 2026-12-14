@@ -1,5 +1,5 @@
 import { Link, router } from '@inertiajs/react';
-import { Check, ChevronDown, Code2, Container, FileArchive, Layers, Trash2, UploadCloud } from 'lucide-react';
+import { Check, ChevronDown, Code2, FileArchive, Layers, Trash2, UploadCloud } from 'lucide-react';
 import { type ComponentType, type DragEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import { cn } from '../../lib/utils';
 import { BitbucketIcon, DockerIcon, GiteaIcon, GithubIcon, GitIcon, GitlabIcon } from '../icons/BrandLogos';
@@ -10,6 +10,7 @@ import { SearchSelect } from '../ui/search-select';
 import { YamlCodeEditor } from '../YamlCodeEditor';
 import { SettingsSheet, SheetField, SheetGroup } from './SettingsSheet';
 import { baseUpdatePayload, type GitProviderItem, INPUT_CLS, type RegistryItem, type ServiceDetail } from './types';
+import { registryOption } from '../shared/ResourceIcons';
 
 type SourceOption = { id: string; label: string; icon: ComponentType<{ className?: string }>; disabled?: boolean };
 
@@ -413,6 +414,7 @@ export function SourceSettingsSheet({
                     <PathField label="Docker image" value={image} onChange={setImage} placeholder="node:16" />
                     <SheetField label="Registry">
                         <SearchSelect
+                            searchable
                             aria-label="Registry"
                             searchPlaceholder="Search registries…"
                             value={registryId}
@@ -423,12 +425,7 @@ export function SourceSettingsSheet({
                                     label: 'Public / Docker Hub',
                                     icon: <DockerIcon className="size-4 shrink-0" />,
                                 },
-                                ...registries.map((r) => ({
-                                    value: String(r.id),
-                                    label: r.name,
-                                    detail: r.registry_url,
-                                    icon: <Container className="size-4 shrink-0 text-muted-foreground" />,
-                                })),
+                                ...registries.map(registryOption),
                             ]}
                         />
                     </SheetField>

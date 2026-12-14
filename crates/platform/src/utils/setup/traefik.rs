@@ -14,7 +14,6 @@ struct StaticConfig {
     global: Global,
     providers: Providers,
     entry_points: EntryPoints,
-    api: Api,
     metrics: Metrics,
     access_log: AccessLog,
     certificates_resolvers: CertResolvers,
@@ -89,13 +88,8 @@ struct TlsOptions {
     cert_resolver: String,
 }
 
-#[derive(Serialize)]
-struct Api {
-    insecure: bool,
-}
-
-/// Per-service request counters for the Traffic view. Scraped by the panel on
-/// the same insecure API port (:8080/metrics); no request payloads are stored.
+/// Per-service request counters, served on Traefik's internal `:8080/metrics`.
+/// That port is never published and the API stays off; no payloads are stored.
 #[derive(Serialize)]
 struct Metrics {
     prometheus: PrometheusMetrics,
@@ -213,7 +207,6 @@ pub fn static_config(config: &SetupConfig) -> String {
                 },
             },
         },
-        api: Api { insecure: true },
         metrics: Metrics {
             prometheus: PrometheusMetrics {
                 add_routers_labels: true,

@@ -16,31 +16,14 @@ select:-webkit-autofill {
     caret-color: var(--foreground);
 }
 
-/* Tables run edge to edge; toolbars and other page content keep the padding. */
+/* Tables sit inside the same px-4 gutter as the toolbar; page insets add no extra padding. */
 main,
-main [data-slot='page-inset'],
-main > div:has([data-slot='data-table'], [data-slot='list-card']) {
+main [data-slot='page-inset'] {
     max-width: none;
 }
 
 main [data-slot='page-inset'] {
     padding-inline: 0;
-}
-
-main :is([data-slot='data-table'], [data-slot='list-card']),
-main [data-slot='list-region']:has([data-slot='data-table'], [data-slot='list-card'], [data-slot='table-empty']) {
-    margin-inline: -1rem;
-    width: auto;
-}
-
-main [data-slot='list-region'] :is([data-slot='data-table'], [data-slot='list-card']),
-main [data-slot='data-table'] [data-slot='data-table'] {
-    margin-inline: 0;
-}
-
-main [data-slot='list-card'] {
-    border-inline-width: 0;
-    border-radius: 0;
 }
 
 /* Thin, unobtrusive scrollbars everywhere (sidebar nav, tables, sheets, code panes). */
@@ -68,8 +51,43 @@ main [data-slot='list-card'] {
     background-color: color-mix(in oklch, var(--foreground) 30%, transparent);
 }
 
+.no-scrollbar {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+    display: none;
+    width: 0;
+    height: 0;
+}
+
 *::-webkit-scrollbar-button {
     display: none;
     width: 0;
     height: 0;
+}
+
+/* Obsidian (default dark): deep frame, lifted content box, crisper edges. */
+html.dark:not([data-palette]) {
+    --sidebar: #050506;
+    --sidebar-border: rgba(255, 255, 255, 0.09);
+    --sidebar-accent: rgba(255, 255, 255, 0.1);
+
+    --background: #0b0b0c;
+    --card: #111113;
+    --popover: #131315;
+    --muted: rgba(255, 255, 255, 0.06);
+    --muted-solid: #19191b;
+    --secondary: rgba(255, 255, 255, 0.06);
+    --accent: rgba(255, 255, 255, 0.06);
+
+    --border: rgba(255, 255, 255, 0.09);
+    --input: rgba(255, 255, 255, 0.14);
+
+    --table-edge: rgba(255, 255, 255, 0.09);
+    --table-edge-cell: rgba(255, 255, 255, 0.08);
+    --table-edge-card: rgba(255, 255, 255, 0.09);
+    --table-foot: #111113;
+    --table-hover: #19191b;
 }

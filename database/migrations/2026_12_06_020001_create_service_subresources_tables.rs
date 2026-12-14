@@ -8,7 +8,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             table.string("host");
             table.string("path").default("/");
             table.integer("port").default(3000);
-            table.boolean("https").default(true);
+            table.boolean("https").default(false);
             table.string("certificate_type").default("letsencrypt");
             table.boolean("strip_path").default(false);
             table.string("service_name").nullable();

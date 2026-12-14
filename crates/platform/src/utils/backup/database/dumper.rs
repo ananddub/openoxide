@@ -5,6 +5,7 @@ use os::database::{
     MongoshBuilder, MysqlAdminBuilder, MysqlClientBuilder, MysqldumpBuilder, PgDumpBuilder, PgIsReadyBuilder,
     PgRestoreBuilder, RedisCliBuilder,
 };
+use os::docker::query::filter::ContainerFilter;
 use os::exec::CommandExecutor;
 use os::{
     OsCli,
@@ -47,6 +48,7 @@ pub enum DatabaseDumper {
     },
     Redis {
         target: ContainerTarget,
+        password: Option<String>,
     },
 }
 
@@ -185,6 +187,10 @@ impl DatabaseDumper {
     pub fn secret_env(&self) -> Option<(&'static str, String)> {
         match self {
             Self::Mysql { creds: c, .. } | Self::MariaDb { creds: c, .. } => Some(("MYSQL_PWD", c.password.clone())),
+            Self::Redis {
+                password: Some(password),
+                ..
+            } => Some(("REDISCLI_AUTH", password.clone())),
             _ => None,
         }
     }
@@ -212,6 +218,24 @@ impl DatabaseDumper {
 
     pub fn container_label(&self) -> &'static str {
         "com.docker.swarm.service.name"
+    }
+
+    /// Ways to find the service's container, most specific first: the swarm service label, the exact
+    /// container name, then the labels OpenOxide puts on containers it creates.
+    pub fn container_filters(&self) -> Vec<ContainerFilter> {
+        let name = self.service_name();
+        let mut filters = vec![
+            ContainerFilter::Label(self.container_label().into(), name.into()),
+            ContainerFilter::Name(format!("^{name}$")),
+            ContainerFilter::Label("io.openoxide.service".into(), name.into()),
+        ];
+        if let Some(id) = name
+            .strip_prefix("openoxide-svc-")
+            .filter(|id| id.bytes().all(|b| b.is_ascii_digit()))
+        {
+            filters.push(ContainerFilter::Label("openoxide.service_id".into(), id.into()));
+        }
+        filters
     }
 
     pub fn connection_check_command(&self) -> String {

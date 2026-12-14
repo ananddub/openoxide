@@ -86,6 +86,9 @@ flowchart LR
 | **API** | `/api/v1` with bearer API tokens (deployments, deploy, cancel, schedules, run). |
 | **Audit log** | Recorded actions with configurable retention. |
 
+![OpenOxide stack architecture topology canvas showing services, domains, volume backups, and schedules](docs/screenshots/architecture.png)
+*Live stack architecture canvas showing services, domains, volume backups, and schedules.*
+
 ## Quick Start
 
 ### One-line install
@@ -137,7 +140,41 @@ Key `.env` / Compose variables:
 
 - The container applies migrations on every start. The database is SQLite (the only driver compiled into this build).
 - Data (database, `storage/`, and the `agent-ca/` certificate authority) lives in the `openoxide_storage` volume. `docker compose down` keeps it; `docker compose down -v` deletes it.
-- Logs: `docker compose logs -f`. Stop: `docker compose stop`. Update: re-run the installer (or `docker compose pull && docker compose up -d`).
+- Logs: `docker compose logs -f`. Stop: `docker compose stop`. Update: use the dashboard or re-run the installer. `docker compose pull && docker compose up -d` also works, except after a dashboard update, which pins a local `openoxide-managed` image that cannot be pulled; re-running the installer removes the pin.
+
+## Updates
+
+The sidebar shows the running version and an **Update** badge when a newer stable release is published. The panel admin (the first registered user, or `OPENOXIDE_CURRENT_HOST_OWNER_ID`) opens it, reads the changelog and clicks **Update Now**. The updater runs outside the panel (its own systemd unit, or a Docker sidecar), so it survives the restart. It verifies the release, backs up the database, migrates, checks health and rolls back if the new panel is not healthy. The panel is read-only until that check passes. Connected agents are then updated, each with its own result.
+
+- **Limits.** SQLite only. The updater does not rewrite `compose.yml`. `scripts/release.sh` builds only for the machine it runs on, so publish from x86_64: the panel image is single-architecture, and only the agent architectures the release ships are updated. An update cannot start while a deployment is running.
+
+### Maintainer setup (once)
+
+Releases are signed with a dedicated Ed25519 key. The `.sha256` files and git tags cannot stand in for it, and neither can the agent CA, which each panel generates for itself. Updates stay disabled until the public half is committed.
+
+1. Create the key outside the repository, then back it up offline. If it is lost, every install needs a manual upgrade to trust a new one.
+   ```sh
+   (umask 077 && mkdir -p ~/.config/openoxide && openssl genpkey -algorithm ed25519 -out ~/.config/openoxide/release.key)
+   ```
+2. Append the public half to `deploy/release.pub`. The file must hold exactly one key.
+   ```sh
+   openssl pkey -in ~/.config/openoxide/release.key -pubout >> deploy/release.pub
+   ```
+3. Commit `deploy/release.pub` and merge it, with this feature, into `master` **before** releasing: the key is compiled into the panel, and the installer downloads `compose.yml` from `master`.
+4. Publish a stable tag. `release.sh` stops before publishing anything if the key and `deploy/release.pub` do not match.
+   ```sh
+   OPENOXIDE_RELEASE_SIGNING_KEY=~/.config/openoxide/release.key ./scripts/release.sh vX.Y.Z
+   ```
+   `OPENOXIDE_RELEASE_NOTES=notes.md` sets the changelog and `OPENOXIDE_RELEASE_MIN_VERSION=vA.B.C` the oldest version that may update directly. Pre-release tags are never announced. Do not use `--no-docker` (Docker installs need the image) or `--no-gh` (panels read the manifest from the GitHub release).
+5. Upgrade each existing install once by re-running the installer. Panels older than this feature cannot update themselves. Later releases appear in the sidebar.
+
+To rotate the key, put the new public key in `deploy/release.pub` and publish one release signed with the **old** key, with `OPENOXIDE_UPDATE_PUBLIC_KEY=<old base64 body>` set. Sign later releases with the new key. A panel that skips that transition release needs a manual upgrade.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `OPENOXIDE_UPDATE_MODE` | detected | `binary`, `docker` or `off` |
+| `OPENOXIDE_UPDATE_FEED` | latest GitHub release | Signed release manifest URL |
+| `OPENOXIDE_UPDATE_PUBLIC_KEY` | `deploy/release.pub` | Trusted signing key |
 
 ## Development & Building `openoxide-host`
 

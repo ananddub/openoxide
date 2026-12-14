@@ -41,7 +41,7 @@ pub struct Metrics {
     pub containers_running: u32,
 }
 
-/// Direct per-container usage as reported by `docker stats --no-stream`.
+/// One usage sample of a container.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ContainerStat {
     pub name: String,

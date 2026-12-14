@@ -201,7 +201,21 @@ impl Plan {
     /// Installs the tool if the host lacks it, writes the files and runs each command in order,
     /// returning their outputs. Stops at the first failure.
     pub async fn run(&self, executor: &CommandExecutor, cancel: &CancellationToken) -> ExecResult<Vec<ExecOutput>> {
-        if let Some(tool) = self.tool {
+        let mut outputs = Vec::with_capacity(self.commands.len());
+        self.run_with(executor, cancel, |output| outputs.push(output)).await?;
+        Ok(outputs)
+    }
+
+    /// Like [`run`](Self::run), forwarding each command's output as it finishes so earlier steps
+    /// are kept if a later command fails.
+    pub async fn run_with(
+        &self,
+        executor: &CommandExecutor,
+        cancel: &CancellationToken,
+        mut on_output: impl FnMut(ExecOutput),
+    ) -> ExecResult<()> {
+        // The gRPC host runs the tools from its toolbox and has no shell to install them with.
+        if let Some(tool) = self.tool.filter(|_| !matches!(executor, CommandExecutor::Agent(_))) {
             tokio_util::future::FutureExt::with_cancellation_token(tool.ensure(executor), cancel)
                 .await
                 .ok_or(ExecError::StreamCancelled)??;
@@ -211,7 +225,6 @@ impl Plan {
                 .run_with_stdin_cancelled("tee", [path], content.as_bytes(), cancel)
                 .await?;
         }
-        let mut outputs = Vec::with_capacity(self.commands.len());
         for command in &self.commands {
             let output = if command.env.is_empty() {
                 executor.run_cancelled(command.program, &command.args, cancel).await?
@@ -222,9 +235,9 @@ impl Plan {
                     .chain(command.args.iter().cloned());
                 executor.run_cancelled("env", args, cancel).await?
             };
-            outputs.push(output);
+            on_output(output);
         }
-        Ok(outputs)
+        Ok(())
     }
 }
 

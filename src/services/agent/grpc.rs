@@ -356,7 +356,7 @@ fn spawn_heartbeat(mut client: Client, events: mpsc::Sender<Event>) {
     });
 }
 
-/// Host metrics and per-container usage, collected off the session loop so a slow `docker stats`
+/// Host metrics and per-container usage, collected off the session loop so a slow Docker
 /// never delays command dispatch.
 fn spawn_collectors(client: Client, events: mpsc::Sender<Event>) {
     let mut metrics_client = client.clone();
@@ -375,24 +375,28 @@ fn spawn_collectors(client: Client, events: mpsc::Sender<Event>) {
         };
         let _ = metrics_events.send(Event::Metrics(result)).await;
     });
-    let mut stats_client = client;
     tokio::spawn(async move {
+        if let Some(containers) = collect_stats(client).await {
+            let _ = events.send(Event::Stats(containers)).await;
+        }
+    });
+}
+
+/// One usage sample of every running container, read from the Docker socket by the host.
+pub async fn collect_stats(mut client: Client) -> Option<Vec<ContainerStat>> {
+    let collect = async {
         let request = StreamStatsRequest {
             stream: false,
             ..Default::default()
         };
-        let collect = async {
-            let mut stream = stats_client.stream_container_stats(request).await.ok()?.into_inner();
-            let mut containers = Vec::new();
-            while let Ok(Some(frame)) = stream.message().await {
-                containers.extend(parse_stats_line(&frame.json_line));
-            }
-            Some(containers)
-        };
-        if let Ok(Some(containers)) = timeout(Duration::from_secs(30), collect).await {
-            let _ = events.send(Event::Stats(containers)).await;
+        let mut stream = client.stream_container_stats(request).await.ok()?.into_inner();
+        let mut containers = Vec::new();
+        while let Some(frame) = stream.message().await.ok()? {
+            containers.extend(parse_stats_line(&frame.json_line));
         }
-    });
+        Some(containers)
+    };
+    timeout(Duration::from_secs(30), collect).await.ok()?
 }
 
 fn metrics_from_point(p: &agent_grpc::v1::ServerMetricPoint) -> Metrics {

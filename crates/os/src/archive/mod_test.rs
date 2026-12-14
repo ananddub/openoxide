@@ -55,3 +55,18 @@ fn archive_actions_build_reusable_commands() {
         "unzip '-Z1' '/tmp/panel.zip'"
     );
 }
+
+#[test]
+fn extraction_can_drop_the_archived_owner() {
+    let executor = CommandExecutor::Local(LocalExecutor::new());
+
+    assert_eq!(
+        OsCli::new(&executor)
+            .archive("/tmp/release.tar.gz")
+            .tar()
+            .extract_to("/tmp/staged")
+            .no_same_owner()
+            .build_str(),
+        "tar '-xzf' '/tmp/release.tar.gz' '-C' '/tmp/staged' '--no-same-owner'"
+    );
+}

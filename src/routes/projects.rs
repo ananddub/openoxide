@@ -60,6 +60,10 @@ pub fn routes(route: &mut Router) {
     );
 
     route.post("/services/{service}/ports", projects::service_resources::store_port);
+    route.patch(
+        "/service-ports/{service_port}",
+        projects::service_resources::update_port,
+    );
     route.delete(
         "/service-ports/{service_port}",
         projects::service_resources::destroy_port,
@@ -78,6 +82,10 @@ pub fn routes(route: &mut Router) {
     route.post(
         "/services/{service}/security",
         projects::service_resources::store_security,
+    );
+    route.patch(
+        "/service-security/{service_security}",
+        projects::service_resources::update_security,
     );
     route.delete(
         "/service-security/{service_security}",

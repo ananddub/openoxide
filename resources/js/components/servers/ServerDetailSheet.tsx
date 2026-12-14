@@ -1,7 +1,6 @@
 import { Trash2 } from 'lucide-react';
 import { type ReactNode } from 'react';
 import { OsLogo } from '../OsLogo';
-import { ScriptSchedules, type ScriptSchedule } from '../shared/ScriptSchedules';
 import { UsageRing } from '../shared/UsageRing';
 import { Button } from '../ui/button';
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '../ui/sheet';
@@ -35,12 +34,12 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
     );
 }
 
-function Gauge({ label, percent }: { label: string; percent: number | null }) {
+function Gauge({ label, kind, percent }: { label: string; kind: 'cpu' | 'mem'; percent: number | null }) {
     const value = percent === null ? 'No stats' : `${percent.toFixed(1)}%`;
 
     return (
         <div className="flex items-center gap-3 px-4 py-3">
-            <UsageRing percent={percent ?? 0} ready={percent !== null} title={`${label} ${value}`} />
+            <UsageRing kind={kind} percent={percent ?? 0} ready={percent !== null} title={`${label} ${value}`} />
             <div>
                 <p className="text-xs text-muted-foreground">{label}</p>
                 <p className="font-mono text-sm text-foreground tabular-nums">{value}</p>
@@ -51,13 +50,11 @@ function Gauge({ label, percent }: { label: string; percent: number | null }) {
 
 export function ServerDetailSheet({
     server,
-    schedules,
     open,
     onClose,
     onDelete,
 }: {
     server: ServerDetail | undefined;
-    schedules: ScriptSchedule[];
     open: boolean;
     onClose: () => void;
     onDelete: () => void;
@@ -79,8 +76,8 @@ export function ServerDetailSheet({
                     <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 py-5">
                         <Section title="Resources">
                             <div className="grid grid-cols-2 divide-x divide-border">
-                                <Gauge label="CPU" percent={server.cpu_percent} />
-                                <Gauge label="Memory" percent={server.memory_percent} />
+                                <Gauge label="CPU" kind="cpu" percent={server.cpu_percent} />
+                                <Gauge label="Memory" kind="mem" percent={server.memory_percent} />
                             </div>
                         </Section>
 
@@ -114,21 +111,11 @@ export function ServerDetailSheet({
                                 <Row label="Docker">{dockerLabel(server.docker_version) || 'Not detected yet'}</Row>
                             </dl>
                         </Section>
-
-                        {!server.is_local && (
-                            <Section title="Schedules">
-                                <ScriptSchedules
-                                    schedules={schedules}
-                                    createUrl={`/servers/${server.id}/schedules`}
-                                    description="Cron scripts that run on this server."
-                                />
-                            </Section>
-                        )}
                     </div>
 
                     {!server.is_local && (
                         <SheetFooter className="justify-between">
-                            <Button type="button" variant="ghost" className="text-danger" onClick={onDelete}>
+                            <Button type="button" variant="outline" className="text-danger" onClick={onDelete}>
                                 <Trash2 className="size-3.5" />
                                 Delete
                             </Button>

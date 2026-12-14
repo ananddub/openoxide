@@ -41,16 +41,14 @@ const STATUS_LABEL: Record<ServerCardData['status'], string> = {
     pending: 'Pending',
 };
 
-function Usage({ label, name, percent }: { label: string; name: string; percent: number | null }) {
+function Usage({ name, kind, percent }: { name: string; kind: 'cpu' | 'mem'; percent: number | null }) {
     return (
-        <span className="flex flex-col items-center gap-0.5">
-            <UsageRing
-                percent={percent ?? 0}
-                ready={percent !== null}
-                title={percent !== null ? `${name} ${percent.toFixed(1)}%` : `${name} — no stats`}
-            />
-            <span className="font-mono text-[8px] tracking-wider text-muted-foreground uppercase">{label}</span>
-        </span>
+        <UsageRing
+            kind={kind}
+            percent={percent ?? 0}
+            ready={percent !== null}
+            title={percent !== null ? `${name} ${percent.toFixed(1)}%` : `${name} — no stats`}
+        />
     );
 }
 
@@ -89,13 +87,13 @@ export function ServerCard({
                     </span>
                 }
             >
-                <div className="flex shrink-0 items-start gap-2">
-                    <Usage label="CPU" name="CPU" percent={server.cpu_percent} />
-                    <Usage label="RAM" name="Memory" percent={server.memory_percent} />
+                <div className="flex shrink-0 items-center gap-2">
+                    <Usage name="CPU" kind="cpu" percent={server.cpu_percent} />
+                    <Usage name="Memory" kind="mem" percent={server.memory_percent} />
                     <button
                         type="button"
                         onClick={onContextMenu}
-                        className="z-10 -mr-1.5 -mt-1 flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none"
+                        className="z-10 flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none"
                         aria-label={`Actions for ${server.name}`}
                         title="Actions"
                     >
@@ -104,7 +102,7 @@ export function ServerCard({
                 </div>
             </CardHeader>
 
-            <CardBody className="line-clamp-2">{system}</CardBody>
+            <CardBody>{system}</CardBody>
 
             <CardFooter at={server.updated_at ?? server.created_at}>
                 {settingUp ? (

@@ -16,71 +16,80 @@ import { load, YAMLException } from 'js-yaml';
 
 export type CodeLanguage = 'yaml' | 'toml';
 
-// VS Code's Light+ and Dark+ palettes. The app marks dark mode with `.dark` on the root element.
+// Colours follow the app's card surface; the app marks dark mode with `.dark` on the root element.
 const theme = EditorView.theme({
     '&': {
-        '--vsc-bg': '#ffffff',
-        '--vsc-fg': '#000000',
-        '--vsc-line-number': '#237893',
-        '--vsc-line-number-active': '#0b216f',
-        '--vsc-line-border': '#eeeeee',
-        '--vsc-selection': '#add6ff',
-        '--vsc-selection-inactive': '#e5ebf1',
-        '--vsc-guide': '#d3d3d3',
-        '--vsc-widget': '#f3f3f3',
-        '--vsc-widget-border': '#c8c8c8',
-        '--vsc-key': '#800000',
-        '--vsc-string': '#0000ff',
-        '--vsc-number': '#098658',
-        '--vsc-constant': '#0000ff',
-        '--vsc-comment': '#008000',
-        '--vsc-type': '#267f99',
+        '--vsc-bg': 'var(--card)',
+        '--vsc-fg': '#27272a',
+        '--vsc-line-number': 'rgba(0, 0, 0, 0.28)',
+        '--vsc-line-number-active': 'rgba(0, 0, 0, 0.7)',
+        '--vsc-line-border': 'transparent',
+        '--vsc-active-line': 'rgba(0, 0, 0, 0.035)',
+        '--vsc-selection': 'rgba(59, 130, 246, 0.25)',
+        '--vsc-selection-inactive': 'rgba(0, 0, 0, 0.07)',
+        '--vsc-guide': 'rgba(0, 0, 0, 0.08)',
+        '--vsc-widget': 'var(--card)',
+        '--vsc-widget-border': 'var(--border)',
+        '--vsc-key': '#2563eb',
+        '--vsc-string': '#0f766e',
+        '--vsc-number': '#c2410c',
+        '--vsc-constant': '#7c3aed',
+        '--vsc-comment': '#9a9aa3',
+        '--vsc-type': '#0e7490',
         height: '100%',
-        fontSize: '13px',
+        fontSize: '12.5px',
         color: 'var(--vsc-fg)',
         backgroundColor: 'var(--vsc-bg)',
     },
     '.dark &': {
-        '--vsc-bg': '#1e1e1e',
-        '--vsc-fg': '#d4d4d4',
-        '--vsc-line-number': '#858585',
-        '--vsc-line-number-active': '#c6c6c6',
-        '--vsc-line-border': '#303030',
-        '--vsc-selection': '#264f78',
-        '--vsc-selection-inactive': '#3a3d41',
-        '--vsc-guide': '#404040',
-        '--vsc-widget': '#252526',
-        '--vsc-widget-border': '#454545',
-        '--vsc-key': '#569cd6',
-        '--vsc-string': '#ce9178',
-        '--vsc-number': '#b5cea8',
-        '--vsc-constant': '#569cd6',
-        '--vsc-comment': '#6a9955',
-        '--vsc-type': '#4ec9b0',
+        '--vsc-fg': '#d4d4d8',
+        '--vsc-line-number': 'rgba(255, 255, 255, 0.22)',
+        '--vsc-line-number-active': 'rgba(255, 255, 255, 0.65)',
+        '--vsc-active-line': 'rgba(255, 255, 255, 0.04)',
+        '--vsc-selection': 'rgba(96, 165, 250, 0.28)',
+        '--vsc-selection-inactive': 'rgba(255, 255, 255, 0.08)',
+        '--vsc-guide': 'rgba(255, 255, 255, 0.07)',
+        '--vsc-key': '#7cb4ff',
+        '--vsc-string': '#7fd6b4',
+        '--vsc-number': '#f0a070',
+        '--vsc-constant': '#c4a5ff',
+        '--vsc-comment': '#71717a',
+        '--vsc-type': '#5fd0e6',
     },
     '&.cm-focused': { outline: 'none' },
     '.cm-scroller': {
         fontFamily:
             "'Cascadia Code', 'Cascadia Mono', Consolas, 'JetBrains Mono', Menlo, 'DejaVu Sans Mono', monospace",
-        lineHeight: '19px',
+        lineHeight: '20px',
     },
     '.cm-content': { caretColor: 'var(--vsc-fg)' },
-    '.cm-cursor': { borderLeft: '2px solid var(--vsc-fg)' },
-    '.cm-gutters': { backgroundColor: 'var(--vsc-bg)', color: 'var(--vsc-line-number)', border: 'none' },
-    '.cm-lineNumbers .cm-gutterElement': { minWidth: '44px', padding: '0 6px 0 12px' },
-    '.cm-activeLine': {
-        backgroundColor: 'transparent',
-        boxShadow: 'inset 0 1px var(--vsc-line-border), inset 0 -1px var(--vsc-line-border)',
+    '.cm-cursor': { borderLeft: '1.5px solid var(--vsc-fg)' },
+    '.cm-gutters': {
+        backgroundColor: 'var(--vsc-bg)',
+        color: 'var(--vsc-line-number)',
+        border: 'none',
     },
-    '.cm-activeLineGutter': { backgroundColor: 'transparent', color: 'var(--vsc-line-number-active)' },
-    '.cm-selectionBackground': { backgroundColor: 'var(--vsc-selection-inactive)' },
+    '.cm-lineNumbers .cm-gutterElement': {
+        minWidth: '40px',
+        padding: '0 10px 0 12px',
+    },
+    '.cm-activeLine': { backgroundColor: 'var(--vsc-active-line)' },
+    '.cm-activeLineGutter': {
+        backgroundColor: 'var(--vsc-active-line)',
+        color: 'var(--vsc-line-number-active)',
+    },
+    '.cm-selectionBackground': {
+        backgroundColor: 'var(--vsc-selection-inactive)',
+    },
     '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': {
         backgroundColor: 'var(--vsc-selection)',
     },
-    '.cm-selectionMatch': { backgroundColor: 'color-mix(in srgb, var(--vsc-selection) 55%, transparent)' },
+    '.cm-selectionMatch': {
+        backgroundColor: 'color-mix(in srgb, var(--vsc-selection) 55%, transparent)',
+    },
     '&.cm-focused .cm-matchingBracket, .cm-matchingBracket': {
-        backgroundColor: 'rgba(0, 100, 0, 0.1)',
-        outline: '1px solid #888888',
+        backgroundColor: 'var(--vsc-selection)',
+        outline: 'none',
     },
     '.cm-indent-guides': {
         backgroundImage: 'repeating-linear-gradient(to right, var(--vsc-guide) 0 1px, transparent 1px 2ch)',
@@ -103,11 +112,20 @@ const theme = EditorView.theme({
 });
 
 const highlight = HighlightStyle.define([
-    { tag: [tags.propertyName, tags.definition(tags.propertyName)], color: 'var(--vsc-key)' },
+    {
+        tag: [tags.propertyName, tags.definition(tags.propertyName)],
+        color: 'var(--vsc-key)',
+    },
     // YAML's unquoted scalars are tagged as content; VS Code colours them as strings.
-    { tag: [tags.content, tags.string, tags.special(tags.string)], color: 'var(--vsc-string)' },
+    {
+        tag: [tags.content, tags.string, tags.special(tags.string)],
+        color: 'var(--vsc-string)',
+    },
     { tag: tags.number, color: 'var(--vsc-number)' },
-    { tag: [tags.bool, tags.null, tags.atom, tags.keyword], color: 'var(--vsc-constant)' },
+    {
+        tag: [tags.bool, tags.null, tags.atom, tags.keyword],
+        color: 'var(--vsc-constant)',
+    },
     { tag: [tags.labelName, tags.typeName], color: 'var(--vsc-type)' },
     { tag: tags.comment, color: 'var(--vsc-comment)' },
 ]);
@@ -134,7 +152,9 @@ const yamlScalar = (pattern: string, color: string) =>
     decorations(
         new MatchDecorator({
             regexp: new RegExp(`(?<=^\\s*(?:-\\s+)?(?:[^#'"]*?:\\s+)?)(?:${pattern})(?=\\s*(?:#|$))`, 'g'),
-            decoration: Decoration.mark({ attributes: { style: `color: var(${color})` } }),
+            decoration: Decoration.mark({
+                attributes: { style: `color: var(${color})` },
+            }),
         }),
     );
 
@@ -171,7 +191,10 @@ function buildIndentGuides(view: EditorView): DecorationSet {
                 guides.add(
                     line.from,
                     line.from,
-                    Decoration.line({ class: 'cm-indent-guides', attributes: { style: `--indent: ${indent}` } }),
+                    Decoration.line({
+                        class: 'cm-indent-guides',
+                        attributes: { style: `--indent: ${indent}` },
+                    }),
                 );
             }
             position = line.to + 1;
@@ -200,7 +223,14 @@ function yamlDiagnostics(view: EditorView): Diagnostic[] {
     } catch (error) {
         if (!(error instanceof YAMLException)) throw error;
         const from = Math.min(error.mark?.position ?? 0, view.state.doc.length);
-        return [{ from, to: view.state.doc.lineAt(from).to, severity: 'error', message: error.reason }];
+        return [
+            {
+                from,
+                to: view.state.doc.lineAt(from).to,
+                severity: 'error',
+                message: error.reason,
+            },
+        ];
     }
 }
 

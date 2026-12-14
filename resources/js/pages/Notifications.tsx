@@ -15,13 +15,20 @@ import {
     CardFooter,
     TestStatusLabel,
     ViewToggle,
+    useViewMode,
     FilterMenu,
     ClearFilters,
     TEST_OPTIONS,
     testOutcome,
 } from '../components/ListKit';
 import { Button } from '../components/ui/button';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../components/ui/dropdown';
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuSeparator,
+    DropdownMenuTrigger,
+} from '../components/ui/dropdown';
 import {
     DataTable,
     PaginationFooter,
@@ -46,7 +53,7 @@ import { connectionTestFeedback, savedStatusToTestStatus, type TestStatus } from
 import { TestConnectionIcon } from '../components/shared/TestConnectionButton';
 
 export default function Notifications({ channels }: { channels: NotificationChannelItem[] }) {
-    const [view, setView] = useState<'list' | 'grid'>('grid');
+    const [view, setView] = useViewMode('notifications', 'grid');
     const [search, setSearch] = useState('');
     const [providerFilter, setProviderFilter] = useState<string>('all');
     const [testFilter, setTestFilter] = useState('all');
@@ -184,7 +191,7 @@ export default function Notifications({ channels }: { channels: NotificationChan
                                     Provider
                                 </Th>
                                 <Th width={140}>Status</Th>
-                                <Th align="right" width={80}>
+                                <Th align="right" width={64}>
                                     Actions
                                 </Th>
                             </>
@@ -252,7 +259,7 @@ export default function Notifications({ channels }: { channels: NotificationChan
                                             onDelete={() => setDeleteTarget(channel)}
                                         />
                                     </CardHeader>
-                                    <CardBody className="line-clamp-2 font-mono break-all">{channel.summary}</CardBody>
+                                    <CardBody className="font-mono">{channel.summary}</CardBody>
                                     <CardFooter at={channel.updated_at ?? channel.created_at}>
                                         <TestStatusLabel status={status} />
                                     </CardFooter>
@@ -311,17 +318,15 @@ function ChannelMenu({
                 }
             />
             <DropdownMenuContent align="end" className="w-44">
+                <DropdownMenuItem onClick={onEdit} className="cursor-pointer gap-2 text-xs">
+                    <Pencil className="size-3.5" /> Edit
+                </DropdownMenuItem>
                 <DropdownMenuItem disabled={testing} onClick={onTest} className="cursor-pointer gap-2 text-xs">
                     <TestConnectionIcon testing={testing} />
                     {testing ? 'Sending…' : 'Send test'}
                 </DropdownMenuItem>
-                <DropdownMenuItem onClick={onEdit} className="cursor-pointer gap-2 text-xs">
-                    <Pencil className="size-3.5" /> Edit
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                    onClick={onDelete}
-                    className="cursor-pointer gap-2 text-xs text-red-700 dark:text-red-400 focus:text-red-600 dark:focus:text-red-400"
-                >
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onClick={onDelete} variant="destructive" className="cursor-pointer gap-2 text-xs">
                     <Trash2 className="size-3.5" /> Delete
                 </DropdownMenuItem>
             </DropdownMenuContent>

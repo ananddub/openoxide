@@ -1,6 +1,8 @@
 use laravel::prelude::*;
 
-use crate::http::handlers::{account_sessions, api_tokens, notification_reads, notifications, settings};
+use crate::http::handlers::{
+    account_sessions, api_tokens, notification_reads, notifications, settings, system_update_checks, system_updates,
+};
 
 pub fn routes(route: &mut Router) {
     route.get("/settings", settings::show);
@@ -15,6 +17,9 @@ pub fn routes(route: &mut Router) {
     route.get("/settings/api-tokens", api_tokens::index);
     route.post("/settings/api-tokens", api_tokens::store);
     route.delete("/settings/api-tokens/{id}", api_tokens::destroy);
+    route.get("/system/updates", system_updates::index);
+    route.post("/system/updates", system_updates::store);
+    route.post("/system/update-checks", system_update_checks::store);
     route.get("/notifications", notifications::index);
     route.post("/notification-reads", notification_reads::store);
     route.patch("/notifications/{id}/read", notification_reads::update);

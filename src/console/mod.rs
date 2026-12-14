@@ -1,5 +1,6 @@
 mod agent;
 mod serve_all;
+mod update;
 
 use std::collections::BTreeSet;
 

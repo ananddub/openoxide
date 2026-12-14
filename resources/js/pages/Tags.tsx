@@ -1,5 +1,6 @@
+import { RowMenu } from '../components/ListKit';
 import { Head, router, useForm } from '@inertiajs/react';
-import { Pencil, Plus, Trash2 } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import { type FormEvent, useId, useMemo, useState } from 'react';
 import { toast } from '../lib/toast';
 import {
@@ -15,13 +16,14 @@ import {
     CardFooter,
     CardMenu,
     ViewToggle,
+    useViewMode,
 } from '../components/ListKit';
 import { WizardField } from '../components/shared/StepTimeline';
 import { TagColorPicker } from '../components/shared/TagColorPicker';
 import { Input } from '../components/ui/input';
 import { Button } from '../components/ui/button';
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '../components/ui/sheet';
-import { DataTable, PaginationFooter, Th, Tr, Td, usePagination, RowActions, RowAction } from '../components/ui/table';
+import { DataTable, PaginationFooter, Th, Tr, Td, usePagination } from '../components/ui/table';
 
 interface TagItem {
     id: number;
@@ -50,7 +52,7 @@ function TagBadge({ name, color = '#3b82f6', className = '' }: { name: string; c
 
 export default function Tags({ tags }: { tags: TagItem[] }) {
     const [search, setSearch] = useState('');
-    const [view, setView] = useState<'grid' | 'list'>('grid');
+    const [view, setView] = useViewMode('tags', 'grid');
     const [sheetOpen, setSheetOpen] = useState(false);
     const [editing, setEditing] = useState<TagItem | null>(null);
     const [deleteTarget, setDeleteTarget] = useState<TagItem | null>(null);
@@ -152,7 +154,7 @@ export default function Tags({ tags }: { tags: TagItem[] }) {
                                             onDelete={() => setDeleteTarget(tag)}
                                         />
                                     </CardHeader>
-                                    <CardBody className="line-clamp-2">{tag.description}</CardBody>
+                                    <CardBody>{tag.description}</CardBody>
                                     <CardFooter at={tag.updated_at ?? tag.created_at}>
                                         <span
                                             aria-hidden
@@ -173,7 +175,7 @@ export default function Tags({ tags }: { tags: TagItem[] }) {
                                 <Th first>Tag</Th>
                                 <Th className="max-md:hidden">Description</Th>
                                 <Th width={130}>Color</Th>
-                                <Th align="right" width={100}>
+                                <Th align="right" width={64}>
                                     Actions
                                 </Th>
                             </>
@@ -199,14 +201,11 @@ export default function Tags({ tags }: { tags: TagItem[] }) {
                                         {color}
                                     </Td>
                                     <Td align="right">
-                                        <RowActions>
-                                            <RowAction label="Edit tag" onClick={() => openTag(tag)}>
-                                                <Pencil className="size-3.5" />
-                                            </RowAction>
-                                            <RowAction label="Delete tag" danger onClick={() => setDeleteTarget(tag)}>
-                                                <Trash2 className="size-3.5" />
-                                            </RowAction>
-                                        </RowActions>
+                                        <RowMenu
+                                            label="Tag"
+                                            onEdit={() => openTag(tag)}
+                                            onDelete={() => setDeleteTarget(tag)}
+                                        />
                                     </Td>
                                 </Tr>
                             );

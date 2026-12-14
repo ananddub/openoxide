@@ -1,23 +1,32 @@
 import { Head } from '@inertiajs/react';
-import { Plus, Server } from 'lucide-react';
+import { CheckCircle2, CircleDot, Clock, History, Layers, PauseCircle, Plus, Server, XCircle } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { ServerOptionIcon } from '../components/OsLogo';
+import { serverOption } from '../components/shared/ResourceIcons';
 import { Button } from '../components/ui/button';
 import { SearchSelect } from '../components/ui/search-select';
-import { ClearFilters, FilterMenu, SectionHeader, Toolbar, ToolbarSearch, ViewToggle } from '../components/ListKit';
+import {
+    ClearFilters,
+    FilterMenu,
+    SectionHeader,
+    Toolbar,
+    ToolbarSearch,
+    ViewToggle,
+    useViewMode,
+} from '../components/ListKit';
 import { ScriptSchedules, type ScheduleTarget, type ScriptSchedule } from '../components/shared/ScriptSchedules';
 
 const STATE_OPTIONS = [
-    { value: 'all', label: 'Any state' },
-    { value: 'active', label: 'Active' },
-    { value: 'paused', label: 'Paused' },
+    { value: 'all', label: 'Any state', icon: <CircleDot className="size-4 text-muted-foreground" /> },
+    { value: 'active', label: 'Active', icon: <CheckCircle2 className="size-4 text-emerald-600" /> },
+    { value: 'paused', label: 'Paused', icon: <PauseCircle className="size-4 text-muted-foreground" /> },
 ];
 
 const RUN_OPTIONS = [
-    { value: 'all', label: 'Any last run' },
-    { value: 'succeeded', label: 'Succeeded' },
-    { value: 'failed', label: 'Failed' },
-    { value: 'never', label: 'Never run' },
+    { value: 'all', label: 'Any last run', icon: <History className="size-4 text-muted-foreground" /> },
+    { value: 'succeeded', label: 'Succeeded', icon: <CheckCircle2 className="size-4 text-emerald-600" /> },
+    { value: 'failed', label: 'Failed', icon: <XCircle className="size-4 text-red-500" /> },
+    { value: 'never', label: 'Never run', icon: <Clock className="size-4 text-muted-foreground" /> },
 ];
 
 export default function Schedules({ schedules, servers }: { schedules: ScriptSchedule[]; servers: ScheduleTarget[] }) {
@@ -27,10 +36,10 @@ export default function Schedules({ schedules, servers }: { schedules: ScriptSch
     const [state, setState] = useState('all');
     const [run, setRun] = useState('all');
     const [search, setSearch] = useState('');
-    const [view, setView] = useState<'grid' | 'list'>('grid');
+    const [view, setView] = useViewMode('schedules', 'grid');
 
     const targetOptions = [
-        { value: 'all', label: 'All targets' },
+        { value: 'all', label: 'All targets', icon: <Layers className="size-4 text-muted-foreground" /> },
         {
             value: 'host',
             label: 'localhost',
@@ -40,7 +49,7 @@ export default function Schedules({ schedules, servers }: { schedules: ScriptSch
                 <Server className="size-4 shrink-0 text-muted-foreground" />
             ),
         },
-        ...remotes.map((s) => ({ value: `server:${s.id}`, label: s.name, icon: <ServerOptionIcon server={s} /> })),
+        ...remotes.map((s) => ({ ...serverOption(s), value: `server:${s.id}`, detail: undefined })),
     ];
 
     const visible = useMemo(() => {
@@ -94,6 +103,7 @@ export default function Schedules({ schedules, servers }: { schedules: ScriptSch
                                 searchPlaceholder="Search targets…"
                                 active={target !== 'all'}
                                 value={target}
+                                searchable
                                 options={targetOptions}
                                 onValueChange={setTarget}
                             />

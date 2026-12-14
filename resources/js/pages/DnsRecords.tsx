@@ -1,5 +1,6 @@
+import { RowMenu } from '../components/ListKit';
 import { Head, router, useForm } from '@inertiajs/react';
-import { Loader2, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { Loader2, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { type FormEvent, useEffect, useState } from 'react';
 import {
     ConfirmDialog,
@@ -32,18 +33,7 @@ import { Button } from '../components/ui/button';
 import { Checkbox } from '../components/ui/checkbox';
 import { SearchSelect } from '../components/ui/search-select';
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '../components/ui/sheet';
-import {
-    Chip,
-    DataTable,
-    PaginationFooter,
-    RowAction,
-    RowActions,
-    TableEmpty,
-    Td,
-    Th,
-    Tr,
-    usePagination,
-} from '../components/ui/table';
+import { Chip, DataTable, PaginationFooter, TableEmpty, Td, Th, Tr, usePagination } from '../components/ui/table';
 import { setPageContext } from '../lib/pageContextNav';
 
 interface DnsRecord {
@@ -85,7 +75,13 @@ export default function DnsRecords({
     const [editing, setEditing] = useState<DnsRecord | null>(null);
     const [deleteTarget, setDeleteTarget] = useState<DnsRecord | null>(null);
     const [syncing, setSyncing] = useState(false);
-    const form = useForm({ record_type: 'A', name: '', content: '', ttl: '', proxied: false });
+    const form = useForm({
+        record_type: 'A',
+        name: '',
+        content: '',
+        ttl: '',
+        proxied: false,
+    });
 
     const { content: _content, ttl: _ttl, ...otherErrors } = form.errors;
     const query = search.trim().toLowerCase();
@@ -179,7 +175,11 @@ export default function DnsRecords({
             ttl: data.ttl && !autoTtl ? Number(data.ttl) : null,
             proxied: proxiable && data.proxied,
         }));
-        const options = { preserveScroll: true, preserveState: true, onSuccess: () => setSheetOpen(false) };
+        const options = {
+            preserveScroll: true,
+            preserveState: true,
+            onSuccess: () => setSheetOpen(false),
+        };
         if (editing) form.patch(`/dns-records/${editing.id}`, options);
         else form.post(`/dns-zones/${zone.id}/records`, options);
     };
@@ -188,7 +188,11 @@ export default function DnsRecords({
         router.post(
             `/dns-zones/${zone.id}/sync`,
             {},
-            { preserveScroll: true, onStart: () => setSyncing(true), onFinish: () => setSyncing(false) },
+            {
+                preserveScroll: true,
+                onStart: () => setSyncing(true),
+                onFinish: () => setSyncing(false),
+            },
         );
 
     return (
@@ -219,6 +223,7 @@ export default function DnsRecords({
             <Toolbar>
                 <ToolbarSearch value={search} onChange={setSearch} placeholder="Search Records" />
                 <FilterMenu
+                    searchable={false}
                     title="Record type"
                     value={typeFilter}
                     onChange={setTypeFilter}
@@ -284,7 +289,7 @@ export default function DnsRecords({
                                         Proxy
                                     </Th>
                                 )}
-                                <Th align="right" width={100}>
+                                <Th align="right" width={64}>
                                     Actions
                                 </Th>
                             </>
@@ -345,18 +350,11 @@ export default function DnsRecords({
                                     )}
                                     <Td align="right">
                                         {editable ? (
-                                            <RowActions>
-                                                <RowAction label="Edit record" onClick={() => open(record)}>
-                                                    <Pencil className="size-3.5" />
-                                                </RowAction>
-                                                <RowAction
-                                                    label="Delete record"
-                                                    danger
-                                                    onClick={() => setDeleteTarget(record)}
-                                                >
-                                                    <Trash2 className="size-3.5" />
-                                                </RowAction>
-                                            </RowActions>
+                                            <RowMenu
+                                                label="Record"
+                                                onEdit={() => open(record)}
+                                                onDelete={() => setDeleteTarget(record)}
+                                            />
                                         ) : (
                                             <Chip>Read-only</Chip>
                                         )}

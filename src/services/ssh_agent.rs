@@ -94,7 +94,7 @@ pub async fn install(
             )
         })?;
 
-    let tunnel = releases::tunnel_address();
+    let tunnel = releases::tunnel_address_for(server);
     match tunnel.as_deref() {
         None => {
             emit_log(
@@ -606,7 +606,7 @@ async fn run_as_root(
     stream: Option<&mpsc::Sender<ExecStreamEvent>>,
     timeout: Duration,
 ) -> Result<(Vec<u8>, Vec<u8>), String> {
-    let script = shell_command(&format!("set -e\n{steps}"), server.username != "root");
+    let script = shell_command(&format!("set -e\n{steps}"), server.needs_sudo());
 
     let (code, stdout, stderr) =
         tokio::time::timeout(timeout, execute_russh_cmd_stream(session, &script, stdin, stream))

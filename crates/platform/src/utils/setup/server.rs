@@ -190,7 +190,6 @@ impl ServerSetup {
             let p_http = Port::tcp(self.config.http_port, self.config.http_port);
             let p_https = Port::tcp(self.config.https_port, self.config.https_port);
             let p_http3 = Port::udp(self.config.http3_port, self.config.http3_port);
-            let p_dashboard = Port::tcp(self.config.dashboard_port, 8080);
 
             docker
                 .containers()
@@ -205,7 +204,6 @@ impl ServerSetup {
                 .publish(p_http)
                 .publish(p_https)
                 .publish(p_http3)
-                .publish(p_dashboard)
                 .run()
                 .await?;
             // See the oneshot script: join the network after the ports are
@@ -597,11 +595,13 @@ impl ServerSetup {
                 os.service("docker").start();
             }
             cmd("docker", "info");
-            if !os.has_command("rclone") {
+        ));
+        if !self.config.toolbox {
+            steps.extend(sh!(if !os.has_command("rclone") {
                 info!("Installing rclone");
                 os.package("rclone").install().update(true).yes(true);
-            }
-        ));
+            }));
+        }
     }
 
     fn append_build_tool_steps(&self, _steps: &mut Vec<ShellIR>, _os: &OsCli<'_>) {}
@@ -830,8 +830,7 @@ impl ServerSetup {
                 .mount(docker_socket_mount)
                 .publish(Port::tcp(self.config.http_port, self.config.http_port))
                 .publish(Port::tcp(self.config.https_port, self.config.https_port))
-                .publish(Port::udp(self.config.http3_port, self.config.http3_port))
-                .publish(Port::tcp(self.config.dashboard_port, 8080));
+                .publish(Port::udp(self.config.http3_port, self.config.http3_port));
             // Publish the ports on the default bridge first, then join the
             // OpenOxide network (keeps port publishing independent of the
             // overlay network's gateway endpoint).

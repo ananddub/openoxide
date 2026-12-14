@@ -4,6 +4,8 @@ use laravel::console::{Console, command};
 use laravel_console::console::{ConsoleInternals as _, Invoke, trap_stop};
 use tokio::task::JoinSet;
 
+use crate::services::update::{self, Store};
+
 /// Run the panel, queue worker, scheduler and Reverb in a single process.
 #[command("serve:all")]
 pub async fn serve_all(console: &mut Console) -> laravel::Result<u8> {
@@ -17,11 +19,11 @@ pub async fn serve_all(console: &mut Console) -> laravel::Result<u8> {
     let mut members: JoinSet<(&'static str, u8)> = JoinSet::new();
 
     let trimmer = tokio::spawn(trim_memory());
+    // The updater reads this to prove which release actually booted.
+    let updates = update::store();
+    updates.record_running(&update::current_version())?;
     spawn_command(&mut members, &invoke, &["serve"]);
-    spawn_command(&mut members, &invoke, &["queue:work"]);
-    let scheduler = invoke.clone();
-    let scheduler_stop = stop.clone();
-    members.spawn(async move { ("schedule:run", run_scheduler(scheduler, scheduler_stop).await) });
+    spawn_workers(&mut members, &invoke, stop.clone(), updates);
     if std::env::var("BROADCAST_CONNECTION").is_ok_and(|connection| connection == "reverb") {
         spawn_command(&mut members, &invoke, &["reverb:start"]);
     }
@@ -42,6 +44,44 @@ pub async fn serve_all(console: &mut Console) -> laravel::Result<u8> {
 
     trimmer.abort();
     Ok(code)
+}
+
+/// Queue and scheduler write to the database, so both wait while an update is still unproven.
+fn spawn_workers(
+    members: &mut JoinSet<(&'static str, u8)>,
+    invoke: &Invoke,
+    stop: tokio::sync::watch::Receiver<bool>,
+    updates: Store,
+) {
+    // Keep deploys on separate workers so periodic jobs cannot starve them.
+    for queue in ["--queue=deploys", "--queue=default"] {
+        let (worker, mut worker_stop, held) = (invoke.clone(), stop.clone(), updates.clone());
+        members.spawn(async move {
+            if wait_for_release(&held, &mut worker_stop).await {
+                let status = run_command(&worker, &["queue:work", queue, "--concurrency=4"]).await;
+                return ("queue:work", status);
+            }
+            ("queue:work", 0)
+        });
+    }
+    let (scheduler, mut scheduler_stop) = (invoke.clone(), stop);
+    members.spawn(async move {
+        if wait_for_release(&updates, &mut scheduler_stop).await {
+            return ("schedule:run", run_scheduler(scheduler, scheduler_stop).await);
+        }
+        ("schedule:run", 0)
+    });
+}
+
+/// `false` when the process is stopping before the update hold is lifted.
+async fn wait_for_release(updates: &Store, stop: &mut tokio::sync::watch::Receiver<bool>) -> bool {
+    while updates.is_held() {
+        tokio::select! {
+            Ok(()) = stop.changed() => return false,
+            () = tokio::time::sleep(Duration::from_secs(1)) => {}
+        }
+    }
+    !*stop.borrow()
 }
 
 fn spawn_command(members: &mut JoinSet<(&'static str, u8)>, invoke: &Invoke, arguments: &[&'static str]) {

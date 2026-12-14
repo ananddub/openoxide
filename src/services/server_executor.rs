@@ -16,12 +16,10 @@ use agent_grpc::{MAX_CHUNK_BYTES, v1};
 use async_trait::async_trait;
 use laravel::context::Context;
 use laravel::model::{create, update};
-use os::OsCli;
-use os::docker::DockerCli;
-use os::exec::script::IntoCommand;
+use os::docker::handles::containers::{ExecEvent, ExecInput};
+use os::docker::{DockerApi, DockerCli, DockerSocket};
 use os::exec::{
     AgentCommandRequest, AgentExecutor, AgentTransport, CommandExecutor, ExecError, ExecResult, ExecStreamEvent,
-    LocalExecutor,
 };
 use os::ssh::{RusshSession, RusshTerminal, execute_russh_cmd_stream};
 use tokio::sync::{Mutex, OnceCell, mpsc};
@@ -37,6 +35,7 @@ const POLL_EVERY: Duration = Duration::from_millis(500);
 /// so a host that dies mid-deployment fails the deployment instead of holding it for the full timeout.
 const OFFLINE_GRACE: Duration = Duration::from_secs(30);
 const DEPLOY_COMMAND_TIMEOUT_SECONDS: u32 = 1800;
+const DOCKER_SOCKET: &str = "/var/run/docker.sock";
 const NO_KEY: &str = "Agent is offline and the server has no SSH key attached for fallback.";
 
 /// Which transport an operation uses for a server.
@@ -181,7 +180,7 @@ impl ServerExecutor {
         self.shell_in(None, cols, rows, shell).await
     }
 
-    /// Opens an interactive PTY inside `container` (`docker exec -it <container> <shell>`).
+    /// Opens an interactive PTY inside `container`.
     pub async fn container_shell(
         &self,
         container: &str,
@@ -216,14 +215,73 @@ impl ServerExecutor {
         }
 
         let session = self.ssh_session().await?;
-        let command = container.map(|name| container_shell_command(name, shell.unwrap_or("sh")));
-        let terminal = RusshTerminal::connect(session, cols, rows, command.as_deref().or(shell))
+        if let Some(name) = container {
+            // No CLI fallback: a `docker exec` terminal leaves its process running on disconnect.
+            return self
+                .open_ssh_container_shell(name, cols, rows, shell.unwrap_or("sh"))
+                .await
+                .map_err(|error| {
+                    format!(
+                        "Cannot open a container terminal through {DOCKER_SOCKET} over SSH: {error}. \
+                         The SSH user needs access to that socket and sshd must allow stream-local forwarding."
+                    )
+                });
+        }
+        let terminal = RusshTerminal::connect(session, cols, rows, shell)
             .await
             .map_err(|e| format!("Failed to start PTY shell: {e}"))?;
         Ok(Shell {
             kind: ShellKind::Ssh {
                 terminal,
                 _session: self.session.clone(),
+            },
+        })
+    }
+
+    /// The Engine API socket of an SSH server, forwarded over one SSH connection.
+    pub async fn docker_api_over_ssh(&self) -> Result<DockerApi, String> {
+        self.ssh_session().await?;
+        Ok(DockerApi::over(DockerSocket::Ssh {
+            session: self.session.clone(),
+            path: DOCKER_SOCKET.into(),
+        }))
+    }
+
+    /// Engine API exec over the SSH connection. Cleanup signals run over SSH too.
+    async fn open_ssh_container_shell(
+        &self,
+        container: &str,
+        cols: u16,
+        rows: u16,
+        shell: &str,
+    ) -> Result<Shell, String> {
+        let socket = DockerSocket::Ssh {
+            session: self.session.clone(),
+            path: DOCKER_SOCKET.into(),
+        };
+        let cli = DockerCli::new_local();
+        let containers = cli.containers();
+        let open = containers
+            .socket_stream(container)
+            .socket(socket)
+            .cmd([shell])
+            .size(cols.clamp(10, 500), rows.clamp(5, 200))
+            .connect();
+        let exec = tokio::time::timeout(Duration::from_secs(10), open)
+            .await
+            .map_err(|_| "Docker did not start the shell in time".to_string())?
+            .map_err(|e| e.to_string())?;
+
+        let mut over_ssh = self.clone();
+        over_ssh.route = Route::Ssh;
+        let (input, requests) = mpsc::channel(64);
+        let (events, output) = mpsc::channel(64);
+        tokio::spawn(exec.bridge(requests, events, over_ssh.builders(Duration::from_secs(10))));
+        Ok(Shell {
+            kind: ShellKind::Exec {
+                input,
+                output: Mutex::new(output),
+                exit: std::sync::Mutex::new(None),
             },
         })
     }
@@ -268,7 +326,8 @@ impl ServerExecutor {
         })
     }
 
-    async fn grpc_client(&self) -> Option<Client> {
+    /// The host link, when this process is the one holding it.
+    pub async fn grpc_client(&self) -> Option<Client> {
         let registry = laravel::resolve::<AgentRegistry>().await.ok()?;
         registry.grpc_client(self.server.id)
     }
@@ -303,10 +362,10 @@ impl ServerExecutor {
     ) -> Result<i32, String> {
         let session = self.ssh_session().await?;
         let command = shell_join(&request.program, &request.args);
-        let script = if self.server.username == "root" {
-            command
-        } else {
+        let script = if self.server.needs_sudo() {
             format!("sudo -n {command}")
+        } else {
+            command
         };
         let timeout = Duration::from_secs(u64::from(request.timeout_seconds));
         let (code, _, _) = tokio::time::timeout(
@@ -567,6 +626,12 @@ enum ShellKind {
         output: Mutex<mpsc::Receiver<Vec<u8>>>,
         exit: Arc<std::sync::Mutex<Option<i32>>>,
     },
+    /// Docker Engine exec over SSH.
+    Exec {
+        input: mpsc::Sender<ExecInput>,
+        output: Mutex<mpsc::Receiver<ExecEvent>>,
+        exit: std::sync::Mutex<Option<i32>>,
+    },
     Ssh {
         terminal: RusshTerminal,
         _session: Arc<OnceCell<RusshSession>>,
@@ -577,7 +642,7 @@ impl Shell {
     pub fn transport(&self) -> &'static str {
         match self.kind {
             ShellKind::Grpc { .. } => "grpc",
-            ShellKind::Ssh { .. } => "ssh",
+            ShellKind::Ssh { .. } | ShellKind::Exec { .. } => "ssh",
         }
     }
 
@@ -585,6 +650,13 @@ impl Shell {
     pub async fn read_next(&self) -> Option<Vec<u8>> {
         match &self.kind {
             ShellKind::Grpc { output, .. } => output.lock().await.recv().await,
+            ShellKind::Exec { output, exit, .. } => match output.lock().await.recv().await? {
+                ExecEvent::Output(data) => Some(data),
+                ExecEvent::Exit(code) => {
+                    *exit.lock().unwrap_or_else(|e| e.into_inner()) = Some(code);
+                    None
+                }
+            },
             ShellKind::Ssh { terminal, .. } => terminal.read_next().await,
         }
     }
@@ -598,6 +670,7 @@ impl Shell {
                 )
                 .await
             }
+            ShellKind::Exec { input, .. } => send_exec(input, ExecInput::Data(data.to_vec())).await,
             ShellKind::Ssh { terminal, .. } => terminal.write(data).await.map_err(|e| e.to_string()),
         }
     }
@@ -614,14 +687,19 @@ impl Shell {
                 )
                 .await
             }
+            ShellKind::Exec { input, .. } => {
+                let (cols, rows) = (cols.clamp(10, 500), rows.clamp(5, 200));
+                send_exec(input, ExecInput::Resize { cols, rows }).await
+            }
             ShellKind::Ssh { terminal, .. } => terminal.resize(cols, rows).await.map_err(|e| e.to_string()),
         }
     }
 
-    /// The shell's exit code once it has ended (gRPC only; SSH does not surface it).
+    /// The shell's exit code once it has ended (not surfaced by an SSH PTY).
     pub fn exit_code(&self) -> Option<i32> {
         match &self.kind {
             ShellKind::Grpc { exit, .. } => *exit.lock().unwrap_or_else(|e| e.into_inner()),
+            ShellKind::Exec { exit, .. } => *exit.lock().unwrap_or_else(|e| e.into_inner()),
             ShellKind::Ssh { .. } => None,
         }
     }
@@ -634,16 +712,11 @@ async fn send_shell(input: &mpsc::Sender<ShellMessage>, payload: shell_message::
         .map_err(|_| "The shell has ended.".to_string())
 }
 
-fn container_shell_command(container: &str, shell: &str) -> String {
-    let executor = CommandExecutor::Local(LocalExecutor::new());
-    OsCli::new(&executor)
-        .docker()
-        .containers()
-        .exec(container)
-        .interactive()
-        .tty(true)
-        .command([shell])
-        .build_str()
+async fn send_exec(input: &mpsc::Sender<ExecInput>, message: ExecInput) -> Result<(), String> {
+    input
+        .send(message)
+        .await
+        .map_err(|_| "The shell has ended.".to_string())
 }
 
 async fn open_grpc_shell(

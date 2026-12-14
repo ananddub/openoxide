@@ -2,10 +2,20 @@ import { type ReactNode, useEffect, useState } from 'react';
 import { cn } from '../../lib/utils';
 import { Input } from '../ui/input';
 import { SearchSelect } from '../ui/search-select';
+import { gitProviderOption } from './ResourceIcons';
 
-export type GitProviderOption = { id: number; name: string; provider_type: string };
+export type GitProviderOption = {
+    id: number;
+    name: string;
+    provider_type: string;
+};
 
-type Repository = { full_name: string; clone_url: string; default_branch: string; private: boolean };
+type Repository = {
+    full_name: string;
+    clone_url: string;
+    default_branch: string;
+    private: boolean;
+};
 
 type Listing<T> = { items: T[]; error: string | null; loading: boolean };
 
@@ -24,10 +34,16 @@ function useListing<T>(url: string | null): Listing<T> {
             if (!abort.signal.aborted) setState({ url, items, error, loading: false });
         };
 
-        fetch(url, { headers: { Accept: 'application/json' }, signal: abort.signal })
+        fetch(url, {
+            headers: { Accept: 'application/json' },
+            signal: abort.signal,
+        })
             .then(async (response) => {
                 if (!response.ok) return done([], `Could not load the list (HTTP ${response.status}).`);
-                const body = (await response.json()) as { items: T[]; error: string | null };
+                const body = (await response.json()) as {
+                    items: T[];
+                    error: string | null;
+                };
                 done(body.items, body.error);
             })
             .catch(() => done([], 'Could not load the list. Check your connection.'));
@@ -116,14 +132,12 @@ export function GitSourceFields({
         <div className="flex flex-col gap-4">
             <Field label="Git provider">
                 <SearchSelect
+                    searchable
                     aria-label="Git provider"
                     searchPlaceholder="Search providers…"
                     value={providerId || 'none'}
                     onValueChange={(v) => onProviderChange(v === 'none' ? '' : v)}
-                    options={[
-                        { value: 'none', label: 'Public / None' },
-                        ...providers.map((p) => ({ value: String(p.id), label: p.name, detail: p.provider_type })),
-                    ]}
+                    options={[{ value: 'none', label: 'Public / None' }, ...providers.map(gitProviderOption)]}
                 />
             </Field>
             <div className="grid gap-3 sm:grid-cols-[2fr_1fr]">
@@ -140,6 +154,7 @@ export function GitSourceFields({
                                 onRepoChange(picked.clone_url);
                                 onBranchChange(picked.default_branch);
                             }}
+                            searchable
                             options={repoOptions}
                         />
                     ) : (
@@ -160,7 +175,11 @@ export function GitSourceFields({
                             placeholder={branches.loading ? 'Loading branches…' : 'Select a branch'}
                             value={branch}
                             onValueChange={onBranchChange}
-                            options={branchNames.map((name) => ({ value: name, label: name }))}
+                            searchable
+                            options={branchNames.map((name) => ({
+                                value: name,
+                                label: name,
+                            }))}
                         />
                     ) : (
                         <Input

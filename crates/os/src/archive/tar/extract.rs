@@ -11,6 +11,7 @@ pub struct ArchiveExtractBuilder<'a> {
     overwrite: TarOverwritePolicy,
     strip_components: Option<u32>,
     numeric_owner: bool,
+    no_same_owner: bool,
     preserve_permissions: bool,
 }
 
@@ -29,6 +30,7 @@ impl<'a> ArchiveExtractBuilder<'a> {
             overwrite: TarOverwritePolicy::Replace,
             strip_components: None,
             numeric_owner: false,
+            no_same_owner: false,
             preserve_permissions: false,
         }
     }
@@ -50,6 +52,11 @@ impl<'a> ArchiveExtractBuilder<'a> {
         self.numeric_owner = true;
         self
     }
+    /// Extracted files belong to the extracting user, not to the uid recorded in the archive.
+    pub fn no_same_owner(mut self) -> Self {
+        self.no_same_owner = true;
+        self
+    }
     pub fn preserve_permissions(mut self) -> Self {
         self.preserve_permissions = true;
         self
@@ -69,6 +76,9 @@ impl<'a> ArchiveExtractBuilder<'a> {
         }
         if self.numeric_owner {
             args.push("--numeric-owner".into());
+        }
+        if self.no_same_owner {
+            args.push("--no-same-owner".into());
         }
         if self.preserve_permissions {
             args.push("--preserve-permissions".into());

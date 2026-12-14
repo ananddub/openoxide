@@ -237,6 +237,20 @@ async fn infra_traefik_files_enforce_authorization_and_path_safety(app: Applicat
     Ok(())
 }
 
+#[test]
+fn traefik_logs_are_readable_but_read_only_and_keys_stay_private() {
+    use app::services::proxy::sanitize_traefik_path;
+
+    assert_eq!(
+        sanitize_traefik_path("logs/access.log", false),
+        Ok(("logs/access.log".to_string(), true))
+    );
+    assert!(sanitize_traefik_path("logs/access.log", true).is_err());
+    for path in ["acme.json", "certs/site.key", "certs/site.pem"] {
+        assert!(sanitize_traefik_path(path, false).is_err(), "{path}");
+    }
+}
+
 #[laravel::test]
 async fn infra_traefik_folders_enforce_authorization_path_safety_and_duplicates(
     app: Application,

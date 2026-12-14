@@ -1,3 +1,4 @@
+import { Cpu, MemoryStick } from 'lucide-react';
 import { useId } from 'react';
 import { cn } from '../../lib/utils';
 
@@ -26,21 +27,19 @@ function toneFor(percent: number) {
     return TONES.ok;
 }
 
-/** Geist bolt glyph shown in the gauge centre instead of the raw number. */
-function GeistBolt() {
-    return (
-        <svg viewBox="0 0 16 16" className="size-2.5" fill="currentColor" aria-hidden>
-            <path
-                fillRule="evenodd"
-                d="M5.51 3.62 3.76 8.35a1 1 0 0 1-.93.65H0V7.5h2.48l2.09-5.64a1 1 0 0 1 1.87-.01l4.07 10.6 1.73-4.32a1 1 0 0 1 .93-.63H16V9h-2.49l-2.08 5.19a1 1 0 0 1-1.86-.02z"
-                clipRule="evenodd"
-            />
-        </svg>
-    );
-}
-
-/** MagicUI-style animated circular gauge — value arc grows clockwise from the top, the leftover arc sits after a moving gap, gradient stroke + glow, bolt glyph in the centre. */
-export function UsageRing({ percent, ready, title }: { percent: number; ready: boolean; title: string }) {
+/** MagicUI-style animated circular gauge — value arc grows clockwise from the top, the leftover arc sits after a moving gap, gradient stroke + glow, CPU/memory icon in the centre. */
+export function UsageRing({
+    percent,
+    ready,
+    title,
+    kind,
+}: {
+    percent: number;
+    ready: boolean;
+    title: string;
+    kind: 'cpu' | 'mem';
+}) {
+    const Glyph = kind === 'cpu' ? Cpu : MemoryStick;
     const C = 2 * Math.PI * 45;
     const percentPx = C / 100;
     const GAP = 5; // gap-percent — 18° of breathing room between the two arcs
@@ -49,7 +48,7 @@ export function UsageRing({ percent, ready, title }: { percent: number; ready: b
     const tone = toneFor(pct);
     const gradientId = useId();
     const origin = { transformOrigin: '50px 50px' };
-    return (
+    const ring = (
         <div className="relative size-8 shrink-0" title={title}>
             <svg viewBox="0 0 100 100" className="size-full" fill="none">
                 <defs>
@@ -98,8 +97,9 @@ export function UsageRing({ percent, ready, title }: { percent: number; ready: b
                     ready ? 'text-foreground' : 'text-muted-foreground',
                 )}
             >
-                <GeistBolt />
+                <Glyph className="size-3.5" strokeWidth={1.8} />
             </span>
         </div>
     );
+    return ring;
 }

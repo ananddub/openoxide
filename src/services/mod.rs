@@ -1,6 +1,7 @@
 pub mod agent;
 pub mod analytics;
 pub mod certificates;
+pub mod container_usage;
 pub mod containers;
 pub mod deploy;
 pub mod dns;
@@ -21,4 +22,5 @@ pub mod ssh;
 pub mod ssh_agent;
 pub mod templates;
 pub mod terminal;
+pub mod update;
 pub mod vault;

@@ -17,6 +17,7 @@ fn config_uses_selected_network_ports_and_acme() {
         parsed["certificatesResolvers"]["letsencrypt"]["acme"]["email"].as_str(),
         Some("ops@example.com")
     );
+    assert!(parsed["api"].is_null());
     assert!(parsed["metrics"]["prometheus"].is_mapping());
     assert_eq!(parsed["accessLog"]["format"].as_str(), Some("json"));
     assert_eq!(

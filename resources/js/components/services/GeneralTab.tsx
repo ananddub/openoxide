@@ -2,6 +2,7 @@ import { ServerOptionIcon } from '../OsLogo';
 import { router } from '@inertiajs/react';
 import { FileCode2, Server } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { deploymentTone, TONE_STYLE } from '../../lib/deployment-format';
 import { ServerTerminalModal } from '../ServerTerminalModal';
 import { terminalTarget } from '../shared/compose';
 import { Button } from '../ui/button';
@@ -78,6 +79,7 @@ export function GeneralTab({
                     </div>
                     {servers.length > 0 && (
                         <SearchSelect
+                            searchable
                             aria-label="Server"
                             className="w-52"
                             searchPlaceholder="Search servers…"
@@ -128,6 +130,7 @@ export function GeneralTab({
                     <HeaderActions
                         service={service}
                         isDeploying={isDeploying}
+                        activeDeploymentId={deployments.find((d) => TONE_STYLE[deploymentTone(d.status)].pulse)?.id}
                         onDeploy={onDeploy}
                         onOpenTerminal={openTerminal}
                         onOpenEnv={() => setSheet('env')}

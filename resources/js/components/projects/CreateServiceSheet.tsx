@@ -1,6 +1,6 @@
 import { useForm } from '@inertiajs/react';
 import { Box, Check, ChevronRight, Database, Layers2 } from 'lucide-react';
-import { type ComponentType, type FormEvent, type ReactNode, useState } from 'react';
+import { type ComponentType, type CSSProperties, type FormEvent, type ReactNode, useState } from 'react';
 import { defaultServerId } from '../../lib/servers';
 import { cn } from '../../lib/utils';
 import { LibsqlIcon, MariadbIcon, MongodbIcon, MysqlIcon, PostgresqlIcon, RedisIcon } from '../icons/BrandLogos';
@@ -16,41 +16,6 @@ import { ServerOptionIcon } from '../OsLogo';
 type ServiceKind = 'app' | 'compose' | 'database';
 
 type Named = { id: number; name: string };
-
-function OptionRow({
-    selected,
-    onClick,
-    icon,
-    title,
-    subtitle,
-}: {
-    selected: boolean;
-    onClick: () => void;
-    icon: ReactNode;
-    title: string;
-    subtitle: ReactNode;
-}) {
-    return (
-        <button
-            type="button"
-            aria-pressed={selected}
-            onClick={onClick}
-            className={cn(
-                'flex min-w-0 cursor-pointer items-center gap-3 rounded-lg border px-3.5 py-2.5 text-start transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
-                selected ? 'border-primary/50 bg-primary/5' : 'bg-card hover:border-foreground/25 hover:bg-muted/30',
-            )}
-        >
-            <span aria-hidden className="flex size-6 shrink-0 items-center justify-center">
-                {icon}
-            </span>
-            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                <span className="text-sm leading-4 font-medium text-foreground">{title}</span>
-                <span className="text-xs leading-4 text-muted-foreground">{subtitle}</span>
-            </span>
-            <Check aria-hidden className={cn('size-4 shrink-0 text-primary', !selected && 'invisible')} />
-        </button>
-    );
-}
 
 const SIMPLE_KINDS = {
     app: {
@@ -72,14 +37,57 @@ const DB_KINDS: {
     label: string;
     image: string;
     port: number;
+    accent: string;
     icon: ComponentType<{ className?: string }>;
 }[] = [
-    { id: 'postgres', label: 'PostgreSQL', image: 'postgres:17', port: 5432, icon: PostgresqlIcon },
-    { id: 'mysql', label: 'MySQL', image: 'mysql:8', port: 3306, icon: MysqlIcon },
-    { id: 'mariadb', label: 'MariaDB', image: 'mariadb:11', port: 3306, icon: MariadbIcon },
-    { id: 'mongodb', label: 'MongoDB', image: 'mongo:7', port: 27017, icon: MongodbIcon },
-    { id: 'redis', label: 'Redis', image: 'redis:7', port: 6379, icon: RedisIcon },
-    { id: 'libsql', label: 'LibSQL', image: 'ghcr.io/turso-labs/libsql:latest', port: 8080, icon: LibsqlIcon },
+    {
+        id: 'postgres',
+        label: 'PostgreSQL',
+        image: 'postgres:17',
+        port: 5432,
+        accent: '#3b82f6',
+        icon: PostgresqlIcon,
+    },
+    {
+        id: 'mysql',
+        label: 'MySQL',
+        image: 'mysql:8',
+        port: 3306,
+        accent: '#0ea5e9',
+        icon: MysqlIcon,
+    },
+    {
+        id: 'mariadb',
+        label: 'MariaDB',
+        image: 'mariadb:11',
+        port: 3306,
+        accent: '#d97706',
+        icon: MariadbIcon,
+    },
+    {
+        id: 'mongodb',
+        label: 'MongoDB',
+        image: 'mongo:7',
+        port: 27017,
+        accent: '#10b981',
+        icon: MongodbIcon,
+    },
+    {
+        id: 'redis',
+        label: 'Redis',
+        image: 'redis:7',
+        port: 6379,
+        accent: '#ef4444',
+        icon: RedisIcon,
+    },
+    {
+        id: 'libsql',
+        label: 'LibSQL',
+        image: 'ghcr.io/turso-labs/libsql:latest',
+        port: 8080,
+        accent: '#14b8a6',
+        icon: LibsqlIcon,
+    },
 ];
 
 export const RESOURCE_PRESETS = [
@@ -90,7 +98,11 @@ export const RESOURCE_PRESETS = [
 ] as const;
 
 const SIZES = [
-    ...RESOURCE_PRESETS.map((p) => ({ id: p.id, label: p.label, detail: `${p.cpu} vCPU · ${p.mem}` })),
+    ...RESOURCE_PRESETS.map((p) => ({
+        id: p.id,
+        label: p.label,
+        detail: `${p.cpu} vCPU · ${p.mem}`,
+    })),
     { id: 'default', label: 'No limits', detail: 'Server default' },
     { id: 'custom', label: 'Custom', detail: 'Set your own' },
 ];
@@ -110,7 +122,12 @@ export function Disclosure({ title, hint, children }: { title: string; hint: str
     );
 }
 
-type Server = Named & { host: string; status: string; os_info?: string | null; is_local?: boolean | null };
+type Server = Named & {
+    host: string;
+    status: string;
+    os_info?: string | null;
+    is_local?: boolean | null;
+};
 
 type CreateProps = {
     open: boolean;
@@ -125,7 +142,11 @@ export function CreateServiceSheet({
     environments,
     vaultProviders,
     ...props
-}: CreateProps & { kind: ServiceKind; environments: Named[]; vaultProviders: Named[] }) {
+}: CreateProps & {
+    kind: ServiceKind;
+    environments: Named[];
+    vaultProviders: Named[];
+}) {
     return kind === 'database' ? (
         <CreateDatabaseSheet {...props} environments={environments} vaultProviders={vaultProviders} />
     ) : (
@@ -150,6 +171,7 @@ function ServerSelect({
                 value={value}
                 onValueChange={onValueChange}
                 placeholder="No servers yet. Add one before deploying."
+                searchable
                 options={servers.map((s) => ({
                     value: String(s.id),
                     label: s.name,
@@ -170,7 +192,11 @@ function CreateSimpleSheet({
     onClose,
 }: CreateProps & { kind: keyof typeof SIMPLE_KINDS }) {
     const meta = SIMPLE_KINDS[kind];
-    const form = useForm({ server_id: defaultServerId(servers), name: '', description: '' });
+    const form = useForm({
+        server_id: defaultServerId(servers),
+        name: '',
+        description: '',
+    });
     const { data, setData } = form;
 
     const submit = (e: FormEvent) => {
@@ -334,12 +360,19 @@ function CreateDatabaseSheet({
             cpu_limit: preset?.cpu ?? (custom ? customCpu.trim() : ''),
             memory_limit: preset?.mem ?? (custom ? customMem.trim() : ''),
         }));
-        form.post(`/projects/${project.id}/services`, { preserveScroll: true, onSuccess: onClose });
+        form.post(`/projects/${project.id}/services`, {
+            preserveScroll: true,
+            onSuccess: onClose,
+        });
     };
 
     const steps = [
         { id: 'source', label: 'Engine', summary: engine?.label },
-        { id: 'runtime', label: 'Server and size', summary: `${server?.name ?? 'No server'} · ${size?.label}` },
+        {
+            id: 'runtime',
+            label: 'Server and size',
+            summary: `${server?.name ?? 'No server'} · ${size?.label}`,
+        },
         { id: 'details', label: 'Name and settings', summary: data.name },
     ];
 
@@ -360,17 +393,44 @@ function CreateDatabaseSheet({
                     <div className="flex-1 overflow-y-auto px-6 py-5">
                         <StepTimeline steps={steps} idx={stepIdx} reached={reached} onJump={setStepIdx}>
                             {stepIdx === 0 && (
-                                <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,11rem),1fr))] gap-2">
-                                    {DB_KINDS.map((k) => (
-                                        <OptionRow
-                                            key={k.id}
-                                            selected={data.db_kind === k.id}
-                                            onClick={() => pickEngine(k)}
-                                            icon={<k.icon className="size-6" />}
-                                            title={k.label}
-                                            subtitle={<span className="font-mono">:{k.port}</span>}
-                                        />
-                                    ))}
+                                <div className="grid grid-cols-3 gap-2.5">
+                                    {DB_KINDS.map((k) => {
+                                        const selected = data.db_kind === k.id;
+                                        return (
+                                            <button
+                                                key={k.id}
+                                                type="button"
+                                                title={k.label}
+                                                aria-label={k.label}
+                                                aria-pressed={selected}
+                                                onClick={() => pickEngine(k)}
+                                                style={{ '--accent': k.accent } as CSSProperties}
+                                                className={cn(
+                                                    'group relative flex h-24 cursor-pointer items-center justify-center overflow-hidden rounded-xl border bg-card transition-all duration-200 outline-none focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.97]',
+                                                    selected
+                                                        ? 'border-[color:var(--accent)] shadow-[0_0_0_1px_var(--accent),0_6px_20px_-8px_var(--accent)]'
+                                                        : 'hover:-translate-y-0.5 hover:border-[color:color-mix(in_srgb,var(--accent)_45%,transparent)]',
+                                                )}
+                                            >
+                                                <span
+                                                    aria-hidden
+                                                    className={cn(
+                                                        'pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_40%,color-mix(in_srgb,var(--accent)_22%,transparent),transparent_70%)] transition-opacity duration-200',
+                                                        selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100',
+                                                    )}
+                                                />
+                                                <k.icon className="relative size-11 transition-transform duration-200 group-hover:scale-110" />
+                                                {selected && (
+                                                    <span
+                                                        aria-hidden
+                                                        className="absolute end-1.5 top-1.5 flex size-4 items-center justify-center rounded-full bg-[color:var(--accent)] text-white"
+                                                    >
+                                                        <Check className="size-2.5" strokeWidth={3} />
+                                                    </span>
+                                                )}
+                                            </button>
+                                        );
+                                    })}
                                 </div>
                             )}
 
@@ -500,7 +560,6 @@ function CreateDatabaseSheet({
                                         hint={envRows.length ? `${envRows.length} added` : 'None'}
                                     >
                                         <EnvRowsCard
-                                            flat
                                             rows={envRows}
                                             onRowsChange={updateEnvRows}
                                             fileName={`${data.name.trim() || 'database'}.env`}
@@ -530,14 +589,7 @@ function CreateDatabaseSheet({
                     <FormErrors errors={form.errors} />
 
                     <SheetFooter className="justify-between">
-                        <SearchSelect
-                            aria-label="Environment"
-                            className="w-44"
-                            searchPlaceholder="Search environments…"
-                            value={data.environment_id}
-                            onValueChange={(v) => setData('environment_id', v)}
-                            options={environments.map((env) => ({ value: String(env.id), label: env.name }))}
-                        />
+                        <span />
                         <Button type="submit" disabled={!canContinue || form.processing} className="min-w-32">
                             {!last ? 'Continue' : form.processing ? 'Creating…' : 'Create database'}
                         </Button>

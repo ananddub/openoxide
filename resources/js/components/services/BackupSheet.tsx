@@ -1,15 +1,15 @@
 import { router } from '@inertiajs/react';
-import { Play, Trash2 } from 'lucide-react';
+import { Database, HardDrive, Pencil, Play } from 'lucide-react';
 import { useState } from 'react';
 import { cronError } from '../../lib/cron';
 import { toast } from '../../lib/toast';
 import { cn } from '../../lib/utils';
-import { DestinationIcon } from '../shared/DestinationIcon';
-import { composeVolumes, pastedCompose } from '../shared/compose';
+import { composeVolumes, parseComposeServiceNames, pastedCompose } from '../shared/compose';
 import { CronScheduleInput } from '../shared/CronScheduleInput';
+import { ServiceIcon } from '../shared/ServiceIcon';
 import { Button } from '../ui/button';
 import { Checkbox } from '../ui/checkbox';
-import { SearchSelect } from '../ui/search-select';
+import { SearchSelect, type SearchSelectOption } from '../ui/search-select';
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '../ui/sheet';
 import {
     type DestinationItem,
@@ -18,26 +18,50 @@ import {
     type ServiceDetail,
     type ServiceMountItem,
 } from './types';
+import { destinationOption } from '../shared/ResourceIcons';
 
 const CUSTOM_VOLUME = '__custom__';
 
 /** Everything the backup job accepts: named volumes, and a database's own data directory. */
-function volumeOptions(service: ServiceDetail, mounts: ServiceMountItem[]) {
-    const options = new Map<string, string>();
+function volumeOptions(service: ServiceDetail, mounts: ServiceMountItem[]): SearchSelectOption[] {
+    const options = new Map<string, SearchSelectOption>();
     if (service.kind === 'database') {
-        options.set(`/opt/openoxide/db/${service.id}/data`, 'Database data directory');
+        const value = `/opt/openoxide/db/${service.id}/data`;
+        options.set(value, {
+            value,
+            label: 'Database data directory',
+            icon: <Database className="size-4 text-muted-foreground" />,
+        });
     }
     if (service.kind === 'compose') {
-        for (const v of composeVolumes(pastedCompose(service), service.id)) {
-            options.set(v.name, v.service ? `${v.key} · ${v.service}:${v.target}` : v.key);
+        const yaml = pastedCompose(service);
+        const images = new Map(parseComposeServiceNames(yaml).map((s) => [s.name, s.image]));
+        for (const v of composeVolumes(yaml, service.id)) {
+            options.set(v.name, {
+                value: v.name,
+                label: v.service ? `${v.key} · ${v.service}:${v.target}` : v.key,
+                icon: v.service ? (
+                    <ServiceIcon
+                        key={v.name}
+                        service={{ kind: 'compose', name: v.service, image: images.get(v.service) }}
+                        className="size-4"
+                    />
+                ) : (
+                    <HardDrive className="size-4 text-muted-foreground" />
+                ),
+            });
         }
     }
     for (const m of mounts) {
         if (m.mount_type.toLowerCase() === 'volume' && !options.has(m.source)) {
-            options.set(m.source, `${m.source} · ${m.target}`);
+            options.set(m.source, {
+                value: m.source,
+                label: `${m.source} · ${m.target}`,
+                icon: <HardDrive className="size-4 text-muted-foreground" />,
+            });
         }
     }
-    return [...options].map(([value, label]) => ({ value, label }));
+    return [...options.values()];
 }
 
 export function runBackup(id: number) {
@@ -145,11 +169,19 @@ function BackupForm({ service, mounts, destinations, backup, onClose }: BackupFo
                 <div className="flex flex-col gap-1.5">
                     <span className="text-xs font-medium text-foreground">Volume / Mount</span>
                     <SearchSelect
+                        searchable
                         aria-label="Volume / Mount"
                         searchPlaceholder="Search volumes…"
                         value={volumeChoice}
                         onValueChange={setPicked}
-                        options={[...volumes, { value: CUSTOM_VOLUME, label: 'Custom volume name…' }]}
+                        options={[
+                            ...volumes,
+                            {
+                                value: CUSTOM_VOLUME,
+                                label: 'Custom volume name…',
+                                icon: <Pencil className="size-4 text-muted-foreground" />,
+                            },
+                        ]}
                     />
                     {volumeChoice === CUSTOM_VOLUME ? (
                         <input
@@ -166,17 +198,13 @@ function BackupForm({ service, mounts, destinations, backup, onClose }: BackupFo
                 <label className="flex flex-col gap-1.5">
                     <span className="text-xs font-medium text-foreground">S3 Destination</span>
                     <SearchSelect
+                        searchable
                         aria-label="S3 Destination"
                         searchPlaceholder="Search destinations…"
                         placeholder={destinations.length ? 'Select a destination' : 'No S3 destinations yet'}
                         value={destinationId}
                         onValueChange={setDestinationId}
-                        options={destinations.map((d) => ({
-                            value: String(d.id),
-                            label: d.name,
-                            detail: d.bucket,
-                            icon: <DestinationIcon provider={d.provider} />,
-                        }))}
+                        options={destinations.map(destinationOption)}
                     />
                 </label>
                 <div className="flex flex-col gap-1.5">
@@ -211,30 +239,22 @@ function BackupForm({ service, mounts, destinations, backup, onClose }: BackupFo
                 </label>
             </div>
             <SheetFooter className="justify-between">
-                <div className="flex items-center gap-1">
+                <div className="flex items-center gap-2">
                     {backup && (
-                        <>
-                            <Button
-                                type="button"
-                                variant="ghost"
-                                onClick={() => deleteBackup(backup.id, onClose)}
-                                className="h-8 gap-1.5 text-xs text-destructive hover:text-destructive"
-                            >
-                                <Trash2 className="size-3.5" /> Delete
-                            </Button>
-                            <Button
-                                type="button"
-                                variant="ghost"
-                                title="Runs the saved settings"
-                                onClick={() => runBackup(backup.id)}
-                                className="h-8 gap-1.5 text-xs"
-                            >
-                                <Play className="size-3.5" /> Run now
-                            </Button>
-                        </>
+                        <Button
+                            type="button"
+                            variant="outline"
+                            size="icon"
+                            className="size-9"
+                            title="Run now (runs the saved settings)"
+                            aria-label="Run now"
+                            onClick={() => runBackup(backup.id)}
+                        >
+                            <Play className="size-4" />
+                        </Button>
                     )}
                 </div>
-                <Button type="button" onClick={save} disabled={saving} className="h-8 px-4 text-xs">
+                <Button type="button" onClick={save} disabled={saving}>
                     {saving ? 'Saving…' : backup ? 'Save changes' : 'Create Backup Rule'}
                 </Button>
             </SheetFooter>

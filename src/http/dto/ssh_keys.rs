@@ -27,3 +27,21 @@ pub struct StoreSshKey {
     pub public_key: Option<String>,
     pub private_key: Option<String>,
 }
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct UpdateSshKey {
+    #[validate(required, max_length(120))]
+    pub name: String,
+    pub public_key: Option<String>,
+    pub private_key: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct SshKeyDetails {
+    pub id: u64,
+    pub name: String,
+    pub public_key: String,
+    pub private_key: String,
+    pub fingerprint: Option<String>,
+}

@@ -1,5 +1,5 @@
 import { type MouseEvent, useEffect, useMemo, useRef, useState } from 'react';
-import { Check, ChevronDown, Plus, Tags as TagsIcon, X } from 'lucide-react';
+import { Check, ChevronDown, Plus, Search, Tags as TagsIcon, X } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { Button } from '../ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover';
@@ -157,25 +157,23 @@ export function TagSelector({
                 }
             />
 
-            <PopoverContent
-                align={variant === 'filter' ? 'end' : 'start'}
-                className="border-border bg-card p-0 text-foreground"
-            >
+            <PopoverContent align={variant === 'filter' ? 'end' : 'start'} className="bg-popover p-0 text-foreground">
                 <div className="flex flex-col">
-                    <div className="sticky top-0 z-10 flex items-center gap-2 border-b border-border bg-card p-2">
+                    <div className="sticky top-0 z-10 flex items-center gap-2 border-b border-border/60 bg-popover px-3">
+                        <Search className="size-4 shrink-0 text-muted-foreground/70" />
                         <input
                             ref={inputRef}
                             type="text"
                             placeholder="Search tags..."
                             value={searchQuery}
                             onChange={(e) => setSearchQuery(e.target.value)}
-                            className="h-8 flex-1 rounded-md border border-border bg-card px-2.5 text-xs text-foreground placeholder:text-muted-foreground focus:border-ring focus:outline-none"
+                            className="h-10 min-w-0 flex-1 bg-transparent text-[13px] text-foreground outline-none placeholder:text-muted-foreground/70"
                         />
                         {selectedTags.length > 0 && (
                             <button
                                 type="button"
                                 onClick={handleClearAll}
-                                className="h-8 shrink-0 cursor-pointer rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                                className="h-6 shrink-0 cursor-pointer rounded-md px-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
                             >
                                 Clear
                             </button>
@@ -192,7 +190,7 @@ export function TagSelector({
                                         type="button"
                                         onClick={() => handleToggleTag(tag.name)}
                                         className={cn(
-                                            'flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors outline-none hover:bg-accent/70 focus-visible:bg-accent/70',
+                                            'flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] transition-colors outline-none hover:bg-accent/70 focus-visible:bg-accent/70',
                                             isSelected && 'font-medium',
                                         )}
                                     >
@@ -205,12 +203,12 @@ export function TagSelector({
                                             />
                                             <span className="truncate text-foreground">{tag.name}</span>
                                         </span>
-                                        {isSelected && <Check className="size-3.5 shrink-0 text-foreground" />}
+                                        {isSelected && <Check className="size-4 shrink-0 text-foreground" />}
                                     </button>
                                 );
                             })
                         ) : !showAddRow ? (
-                            <div className="px-2 py-5 text-center text-xs text-muted-foreground">
+                            <div className="px-2 py-6 text-center text-[13px] text-muted-foreground">
                                 {availableTags.length === 0
                                     ? allowCreate && variant === 'form'
                                         ? 'No tags yet — create some in Tags or type to add.'
@@ -227,7 +225,7 @@ export function TagSelector({
                                 handleToggleTag(query);
                                 setSearchQuery('');
                             }}
-                            className="flex w-full cursor-pointer items-center gap-2 border-t border-border px-3 py-2 text-left text-xs font-medium text-foreground transition-colors outline-none hover:bg-accent/70 focus-visible:bg-accent/70"
+                            className="flex w-full cursor-pointer items-center gap-2 border-t border-border/60 px-3 py-2 text-left text-[13px] font-medium text-foreground transition-colors outline-none hover:bg-accent/70 focus-visible:bg-accent/70"
                         >
                             <Plus className="size-3.5 shrink-0 text-muted-foreground" />
                             <span className="truncate">Add &ldquo;{query}&rdquo; as a new tag</span>

@@ -1,4 +1,47 @@
-import { Check, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
+import {
+    Activity,
+    AtSign,
+    Boxes,
+    Calendar,
+    Check,
+    ChevronDown,
+    ChevronLeft,
+    ChevronRight,
+    Clock,
+    Cloud,
+    Cpu,
+    FileText,
+    Fingerprint,
+    FolderGit2,
+    FolderOpen,
+    GitCommitHorizontal,
+    Globe,
+    HardDrive,
+    Hash,
+    KeyRound,
+    Layers,
+    ListTree,
+    type LucideIcon,
+    MemoryStick,
+    Monitor,
+    Network,
+    Palette,
+    Plug,
+    Route,
+    Rocket,
+    Send,
+    Server,
+    ShieldCheck,
+    SlidersHorizontal,
+    Tag,
+    Tags,
+    Target,
+    Terminal,
+    Timer,
+    Type,
+    User,
+    Zap,
+} from 'lucide-react';
 import {
     Children,
     type ComponentProps,
@@ -82,6 +125,84 @@ function getPageNumbers(current: number, totalPages: number): Array<number | 'el
     return pages;
 }
 
+const HEADER_ICONS: Record<string, LucideIcon> = {
+    name: Type,
+    server: Server,
+    service: Boxes,
+    services: Boxes,
+    project: FolderGit2,
+    projects: FolderGit2,
+    type: Layers,
+    kind: Layers,
+    category: Layers,
+    status: Activity,
+    state: Activity,
+    system: Monitor,
+    os: Monitor,
+    cpu: Cpu,
+    memory: MemoryStick,
+    ram: MemoryStick,
+    'last updated': Clock,
+    updated: Clock,
+    created: Calendar,
+    added: Calendar,
+    started: Calendar,
+    when: Calendar,
+    'last run': Clock,
+    'last synced': Clock,
+    duration: Timer,
+    ttl: Timer,
+    schedule: Calendar,
+    cron: Calendar,
+    domain: Globe,
+    host: Globe,
+    url: Globe,
+    proxy: Network,
+    routing: Route,
+    provider: Cloud,
+    user: User,
+    username: User,
+    actor: User,
+    account: User,
+    from: AtSign,
+    port: Plug,
+    path: FolderOpen,
+    mount: FolderOpen,
+    'volume → prefix': HardDrive,
+    region: Globe,
+    bucket: HardDrive,
+    key: KeyRound,
+    'private key': KeyRound,
+    'public key': KeyRound,
+    fingerprint: Fingerprint,
+    certificate: ShieldCheck,
+    tag: Tag,
+    tags: Tags,
+    color: Palette,
+    target: Target,
+    command: Terminal,
+    script: Terminal,
+    event: Zap,
+    action: Zap,
+    actions: SlidersHorizontal,
+    channel: Send,
+    content: FileText,
+    description: FileText,
+    commit: GitCommitHorizontal,
+    deployment: Rocket,
+    reference: Hash,
+    resource: Layers,
+    records: ListTree,
+    zone: Network,
+    zones: Network,
+};
+
+function headerIcon(children: ReactNode): ReactNode {
+    if (typeof children !== 'string') return null;
+    const Icon = HEADER_ICONS[children.trim().toLowerCase()];
+    return Icon ? <Icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground/75" /> : null;
+}
+
 type ColumnWidths = Record<number, number>;
 
 interface ColumnContext {
@@ -108,7 +229,7 @@ function readWidths(storageKey?: string): ColumnWidths {
     }
 }
 
-/** Flush (card-less) shell with a top hairline, like the panel's DashTable + resizable fixed-layout table. Pass `storageKey` to remember column widths. */
+/** Framed (rounded, bordered) shell inside the page gutter, like the panel's DashTable + resizable fixed-layout table. Pass `storageKey` to remember column widths. */
 export function DataTable({
     head,
     children,
@@ -139,24 +260,66 @@ export function DataTable({
     const [hovered, setHovered] = useState<number | null>(null);
     const [dragged, setDragged] = useState<number | null>(null);
     const guided = dragged ?? hovered;
-    const scrollerRef = useRef<HTMLDivElement>(null);
+    const rootRef = useRef<HTMLDivElement>(null);
+    const headScrollRef = useRef<HTMLDivElement>(null);
+    const headTableRef = useRef<HTMLTableElement>(null);
+    const bodyScrollRef = useRef<HTMLDivElement>(null);
+    const bodyTableRef = useRef<HTMLTableElement>(null);
     const guideRef = useRef<HTMLSpanElement>(null);
+    const [gutter, setGutter] = useState(0);
+    const [columnSizes, setColumnSizes] = useState<number[]>([]);
 
     // Written straight to the DOM: the edge is only known after the new widths are laid out.
     const placeGuide = () => {
         const guide = guideRef.current;
-        const scroller = scrollerRef.current;
-        const table = scroller?.querySelector('table');
-        const cell = guided === null ? undefined : table?.tHead?.rows[0]?.cells[guided];
-        if (!guide || !scroller || !table || !cell) return;
-        const view = scroller.getBoundingClientRect();
+        const root = rootRef.current;
+        const headScroll = headScrollRef.current;
+        const body = bodyScrollRef.current;
+        const bodyTable = bodyTableRef.current;
+        const cell = guided === null ? undefined : headTableRef.current?.tHead?.rows[0]?.cells[guided];
+        if (!guide || !root || !headScroll || !body || !bodyTable || !cell) return;
+        const frame = root.getBoundingClientRect();
+        const view = headScroll.getBoundingClientRect();
         const edge = cell.getBoundingClientRect().right;
-        const bottom = Math.min(table.getBoundingClientRect().bottom, view.top + scroller.clientHeight);
-        guide.style.left = `${edge - view.left - 1}px`;
-        guide.style.height = `${bottom - view.top}px`;
-        guide.hidden = edge < view.left || edge > view.left + scroller.clientWidth;
+        const bottom = Math.min(
+            bodyTable.getBoundingClientRect().bottom,
+            body.getBoundingClientRect().top + body.clientHeight,
+        );
+        guide.style.left = `${edge - frame.left - root.clientLeft - 1}px`;
+        guide.style.height = `${bottom - frame.top - root.clientTop}px`;
+        guide.hidden = edge < view.left || edge > view.left + headScroll.clientWidth;
     };
     useLayoutEffect(placeGuide);
+
+    // The header lives above the vertical scroller, so its scrollbar starts below the labels. The header
+    // follows the body horizontally, and its columns are copied to the body through a <colgroup>.
+    const syncBody = () => {
+        const body = bodyScrollRef.current;
+        const head = headScrollRef.current;
+        if (body && head) head.scrollLeft = body.scrollLeft;
+    };
+    const measure = () => {
+        const body = bodyScrollRef.current;
+        const row = headTableRef.current?.tHead?.rows[0];
+        if (!body) return;
+        const nextGutter = body.offsetWidth - body.clientWidth;
+        setGutter((prev) => (prev === nextGutter ? prev : nextGutter));
+        if (!row) return;
+        const sizes = Array.from(row.cells)
+            .map((cell) => cell.getBoundingClientRect().width)
+            .filter((w) => w > 0);
+        setColumnSizes((prev) =>
+            prev.length === sizes.length && prev.every((w, i) => Math.abs(w - sizes[i]) < 0.01) ? prev : sizes,
+        );
+        syncBody();
+    };
+    useLayoutEffect(measure);
+    useLayoutEffect(() => {
+        const observer = new ResizeObserver(measure);
+        [bodyScrollRef.current, bodyTableRef.current, headTableRef.current].forEach((el) => el && observer.observe(el));
+        return () => observer.disconnect();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [head]);
 
     const context = useMemo<ColumnContext>(
         () => ({
@@ -186,30 +349,57 @@ export function DataTable({
     );
 
     const total = Object.values(widths).reduce((sum, w) => sum + w, 0);
+    const tableMin = Math.max(customized ? total + MIN_COLUMN_WIDTH : 0, 640);
+    const tableClass = 'w-full table-fixed border-separate border-spacing-0 text-left';
 
     return (
         <div
+            ref={rootRef}
             data-slot="data-table"
             className={cx(
-                'relative flex min-h-0 w-full min-w-0 flex-1 flex-col justify-between overflow-hidden border-t-[0.5px] border-(--table-edge)',
+                'relative flex min-h-0 w-full min-w-0 flex-1 flex-col justify-between overflow-hidden rounded-xl border border-border/70 bg-card/40',
                 className,
             )}
         >
-            <div ref={scrollerRef} onScroll={placeGuide} className="min-h-0 w-full min-w-0 flex-1 overflow-auto">
-                <ColumnsContext.Provider value={context}>
-                    <table
-                        style={{ minWidth: Math.max(customized ? total + MIN_COLUMN_WIDTH : 0, 640) }}
-                        className="w-full table-fixed border-separate border-spacing-0 text-left"
-                    >
+            <ColumnsContext.Provider value={context}>
+                {head && (
+                    <div className="flex shrink-0">
+                        <div ref={headScrollRef} className="min-w-0 flex-1 overflow-hidden">
+                            <table ref={headTableRef} style={{ minWidth: tableMin }} className={tableClass}>
+                                <thead>
+                                    <tr>{head}</tr>
+                                </thead>
+                            </table>
+                        </div>
+                        {gutter > 0 && (
+                            <div
+                                aria-hidden
+                                style={{ width: gutter }}
+                                className="h-9 shrink-0 border-b-[0.5px] border-(--table-edge) bg-[color-mix(in_srgb,var(--foreground)_3%,var(--background))]"
+                            />
+                        )}
+                    </div>
+                )}
+                <div
+                    ref={bodyScrollRef}
+                    onScroll={() => {
+                        syncBody();
+                        placeGuide();
+                    }}
+                    className="min-h-0 w-full min-w-0 flex-1 overflow-auto"
+                >
+                    <table ref={bodyTableRef} style={{ minWidth: tableMin }} className={tableClass}>
                         {head && (
-                            <thead className="sticky top-0 z-10">
-                                <tr>{head}</tr>
-                            </thead>
+                            <colgroup>
+                                {columnSizes.map((w, i) => (
+                                    <col key={i} style={{ width: w }} />
+                                ))}
+                            </colgroup>
                         )}
                         <tbody>{children}</tbody>
                     </table>
-                </ColumnsContext.Provider>
-            </div>
+                </div>
+            </ColumnsContext.Provider>
             {guided !== null && (
                 <span
                     ref={guideRef}
@@ -241,10 +431,13 @@ export function Th({
     first,
     align,
     width,
-    minWidth = MIN_COLUMN_WIDTH,
+    minWidth,
     className,
+    icon,
 }: {
     children?: ReactNode;
+    /** Overrides the icon inferred from the label. */
+    icon?: ReactNode;
     first?: boolean;
     align?: 'right';
     width?: number;
@@ -264,6 +457,8 @@ export function Th({
 
     const current = index >= 0 ? columns?.widths[index] : undefined;
     const effective = last && columns?.customized ? undefined : (current ?? width);
+    const effectiveMinWidth = minWidth ?? (width !== undefined ? Math.min(MIN_COLUMN_WIDTH, width) : MIN_COLUMN_WIDTH);
+    const isActions = typeof children === 'string' && children.trim().toLowerCase() === 'actions';
 
     const startResize = (event: PointerEvent<HTMLSpanElement>) => {
         const th = ref.current;
@@ -287,7 +482,7 @@ export function Th({
             if (!frozen && delta === 0) return;
             if (!frozen) columns.freeze(measured);
             frozen = true;
-            columns.resize(col, Math.max(minWidth, startWidth + delta));
+            columns.resize(col, Math.max(effectiveMinWidth, startWidth + delta));
         };
         const stop = () => {
             columns.drag(null);
@@ -304,7 +499,8 @@ export function Th({
         <th
             ref={ref}
             scope="col"
-            style={effective ? { width: effective, minWidth } : { minWidth }}
+            title={isActions ? 'Actions' : undefined}
+            style={effective ? { width: effective, minWidth: effectiveMinWidth } : { minWidth: effectiveMinWidth }}
             className={cx(
                 'group/th relative h-9 border-r-[0.5px] border-b-[0.5px] border-(--table-edge) border-r-(--table-edge-cell) bg-[color-mix(in_srgb,var(--foreground)_3%,var(--background))] pr-4 align-middle text-xs/4 font-medium whitespace-nowrap text-muted-foreground select-none last:border-r-0 last:pr-5',
                 first ? 'pl-5' : 'pl-3',
@@ -312,8 +508,22 @@ export function Th({
                 className,
             )}
         >
-            <span className={cx('flex min-w-0 items-center gap-2 overflow-hidden', align === 'right' && 'justify-end')}>
-                <span className="truncate">{children}</span>
+            <span
+                className={cx('flex min-w-0 items-center gap-1.5 overflow-hidden', align === 'right' && 'justify-end')}
+            >
+                {isActions ? (
+                    <>
+                        <span className="flex size-7 shrink-0 items-center justify-center">
+                            {icon ?? headerIcon(children)}
+                        </span>
+                        <span className="sr-only">{children}</span>
+                    </>
+                ) : (
+                    <>
+                        {icon ?? headerIcon(children)}
+                        <span className="truncate">{children}</span>
+                    </>
+                )}
             </span>
             {columns && !last && (
                 <span
@@ -546,7 +756,7 @@ export function TableEmpty({ icon, title, hint }: { icon?: ReactNode; title: str
     return (
         <div
             data-slot="table-empty"
-            className="flex flex-col items-center justify-center border-t-[0.5px] border-(--table-edge) px-6 py-16 text-center"
+            className="flex flex-col items-center justify-center rounded-xl border border-border/70 bg-card/40 px-6 py-16 text-center"
         >
             {icon && <div className="mb-3 text-muted-foreground/45">{icon}</div>}
             <p className="text-sm font-medium text-foreground">{title}</p>

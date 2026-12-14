@@ -1,16 +1,27 @@
 use super::{destination::S3Destination, dumper::DatabaseDumper};
+use crate::os::OsCli;
+use crate::utils::backup::retention;
 use crate::utils::docker::query::filter::{ContainerFilter, ContainerStatus};
 use crate::utils::docker::{DockerCli, DockerError};
 use crate::utils::exec::script::IntoCommand;
 use crate::utils::exec::script::sh;
 use crate::utils::exec::{CommandExecutor, ExecError, ExecOutput, ExecResult, ScriptPipeline};
-use crate::utils::rclone::{RcloneBuilder, RcloneCommand};
+use crate::utils::rclone::{RcloneBuilder, RcloneCommand, RcloneTarget};
 use tokio_util::sync::CancellationToken;
+
+/// Where a dump waits between the container and rclone when no shell can pipe them (the gRPC host):
+/// one directory seen from the host and from inside the container, e.g. the bind-mounted data directory.
+#[derive(Debug, Clone)]
+pub struct Scratch {
+    pub host_dir: String,
+    pub container_dir: String,
+}
 
 pub struct BackupRunner<'a> {
     executor: &'a CommandExecutor,
     dumper: &'a DatabaseDumper,
     destination: &'a S3Destination,
+    scratch: Option<Scratch>,
 }
 
 impl<'a> BackupRunner<'a> {
@@ -19,34 +30,47 @@ impl<'a> BackupRunner<'a> {
             executor,
             dumper,
             destination,
+            scratch: None,
         }
+    }
+
+    pub fn staged_through(mut self, scratch: Scratch) -> Self {
+        self.scratch = Some(scratch);
+        self
+    }
+
+    fn stages(&self) -> bool {
+        matches!(self.executor, CommandExecutor::Agent(_))
     }
 
     fn docker(&self) -> DockerCli {
         DockerCli::from_executor(self.executor.clone())
     }
 
+    /// The running container of the service: a swarm task, or a plain container found by its exact name
+    /// or by the labels OpenOxide puts on the containers it creates.
     async fn resolve_container_id(&self) -> ExecResult<String> {
         let service_name = self.dumper.service_name();
 
-        let label_key = self.dumper.container_label();
+        for filter in self.dumper.container_filters() {
+            let containers = self
+                .docker()
+                .containers()
+                .ps()
+                .filter(ContainerFilter::Status(ContainerStatus::Running))
+                .filter(filter)
+                .list()
+                .await
+                .map_err(docker_to_exec_error)?;
+            if let Some(container) = containers.into_iter().next() {
+                return Ok(container.id);
+            }
+        }
 
-        let containers = self
-            .docker()
-            .containers()
-            .ps()
-            .filter(ContainerFilter::Status(ContainerStatus::Running))
-            .filter(ContainerFilter::Label(label_key.into(), service_name.into()))
-            .list()
-            .await
-            .map_err(docker_to_exec_error)?;
-
-        let container = containers.into_iter().next().ok_or_else(|| ExecError::CommandFailed {
+        Err(ExecError::CommandFailed {
             code: Some(1),
             stderr: format!("no running container found for service '{service_name}'"),
-        })?;
-
-        Ok(container.id)
+        })
     }
 
     async fn verify_connection(&self, container_id: &str) -> ExecResult<()> {
@@ -78,10 +102,23 @@ impl<'a> BackupRunner<'a> {
     /// a shell pipeline with `sh!`: the exec step and the rclone step are both
     /// typed builders rendered with full per-token quoting (Gates G2/G3), and
     /// `pipefail` makes any stage failure abort the whole stream.
+    /// A failed dump can still leave a truncated object behind, which retention would count as a backup,
+    /// so whatever reached the bucket under `object_key` is deleted again.
     pub async fn run(&self, object_key: &str, cancel: &CancellationToken) -> ExecResult<ExecOutput> {
+        let result = self.dump(object_key, cancel).await;
+        if result.is_err() {
+            let _ = retention::delete(self.executor, self.destination, object_key).await;
+        }
+        result
+    }
+
+    async fn dump(&self, object_key: &str, cancel: &CancellationToken) -> ExecResult<ExecOutput> {
         let container_id = self.resolve_container_id().await?;
 
         self.verify_connection(&container_id).await?;
+        if self.stages() {
+            return self.stage_to_s3(&container_id, object_key, cancel).await;
+        }
 
         let inner_cmd = self.dumper.inner_dump_command(self.executor);
 
@@ -113,6 +150,9 @@ impl<'a> BackupRunner<'a> {
         let container_id = self.resolve_container_id().await?;
 
         self.verify_connection(&container_id).await?;
+        if self.stages() {
+            return self.stage_from_s3(&container_id, object_key, cancel).await;
+        }
 
         let inner_cmd = self.dumper.inner_restore_command(self.executor);
 
@@ -139,6 +179,106 @@ impl<'a> BackupRunner<'a> {
             .execute_cancelled(self.executor, cancel)
             .await
     }
+
+    fn scratch(&self) -> ExecResult<(&Scratch, String)> {
+        let scratch = self.scratch.as_ref().ok_or_else(|| ExecError::CommandFailed {
+            code: None,
+            stderr: "this host cannot pipe a dump to rclone and has no scratch directory to stage it in".into(),
+        })?;
+        Ok((scratch, format!(".openoxide-dump-{}", staged_suffix())))
+    }
+
+    /// Dumps into a file the container shares with the host, uploads that file, and removes it again.
+    async fn stage_to_s3(
+        &self,
+        container_id: &str,
+        object_key: &str,
+        cancel: &CancellationToken,
+    ) -> ExecResult<ExecOutput> {
+        let (scratch, file) = self.scratch()?;
+        let inside = format!("{}/{file}", scratch.container_dir);
+        // `inside` is generated here and holds no input, so it is safe in the shell redirect.
+        let script = format!("{{\n{}\n}} > '{inside}'", self.dumper.inner_dump_command(self.executor));
+        let result = async {
+            self.exec_in(container_id, &script).await?;
+            RcloneBuilder::new(RcloneCommand::Copyto)
+                .source(RcloneTarget::Local {
+                    path: format!("{}/{file}", scratch.host_dir),
+                })
+                .destination(self.destination.to_rclone_target(object_key))
+                .execute_cancelled(self.executor, cancel)
+                .await
+                .and_then(succeeded)
+        }
+        .await;
+        self.unstage(scratch, &file).await;
+        result
+    }
+
+    async fn stage_from_s3(
+        &self,
+        container_id: &str,
+        object_key: &str,
+        cancel: &CancellationToken,
+    ) -> ExecResult<ExecOutput> {
+        let (scratch, file) = self.scratch()?;
+        let inside = format!("{}/{file}", scratch.container_dir);
+        let script = format!(
+            "{{\n{}\n}} < '{inside}'",
+            self.dumper.inner_restore_command(self.executor)
+        );
+        let result = async {
+            RcloneBuilder::new(RcloneCommand::Copyto)
+                .source(self.destination.to_rclone_target(object_key))
+                .destination(RcloneTarget::Local {
+                    path: format!("{}/{file}", scratch.host_dir),
+                })
+                .execute_cancelled(self.executor, cancel)
+                .await
+                .and_then(succeeded)?;
+            self.exec_in(container_id, &script).await
+        }
+        .await;
+        self.unstage(scratch, &file).await;
+        result
+    }
+
+    async fn exec_in(&self, container_id: &str, script: &str) -> ExecResult<ExecOutput> {
+        let docker = self.docker();
+        let containers = docker.containers();
+        let mut exec = containers.exec(container_id).interactive();
+        if let Some((key, value)) = self.dumper.secret_env() {
+            exec = exec.env(key, value);
+        }
+        let out = exec.run(["sh", "-c", script]).await.map_err(docker_to_exec_error)?;
+        succeeded(out)
+    }
+
+    async fn unstage(&self, scratch: &Scratch, file: &str) {
+        let _ = OsCli::new(self.executor)
+            .file_api()
+            .file(format!("{}/{file}", scratch.host_dir))
+            .delete()
+            .force(true)
+            .run()
+            .await;
+    }
+}
+
+fn staged_suffix() -> String {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    format!("{nanos:x}")
+}
+
+fn succeeded(output: ExecOutput) -> ExecResult<ExecOutput> {
+    if output.success() {
+        return Ok(output);
+    }
+    Err(ExecError::CommandFailed {
+        code: output.status.code(),
+        stderr: output.stderr,
+    })
 }
 
 fn docker_to_exec_error(e: DockerError) -> ExecError {

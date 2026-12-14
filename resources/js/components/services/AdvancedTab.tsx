@@ -4,15 +4,25 @@ import {
     Activity,
     AlertTriangle,
     ArrowRightLeft,
+    Ban,
     Cable,
     Check,
+    CircleOff,
     Cpu,
+    FileText,
+    Folder,
     HardDrive,
     HeartPulse,
+    Layers,
     Lock,
+    Network,
+    Pencil,
     Plus,
+    Radio,
+    RotateCw,
     Server,
     Settings2,
+    Terminal,
     Trash2,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -22,7 +32,7 @@ import { SectionHeader } from '../ListKit';
 import { FormErrors } from '../shared/FormErrors';
 import { Button } from '../ui/button';
 import { Checkbox } from '../ui/checkbox';
-import { SearchSelect } from '../ui/search-select';
+import { SearchSelect, type SearchSelectOption } from '../ui/search-select';
 import { SettingsSheet, SheetField, SheetGroup } from './SettingsSheet';
 import {
     baseUpdatePayload,
@@ -38,26 +48,54 @@ import {
 } from './types';
 
 const PRESETS = [
-    { id: 'micro', label: 'Micro', cpu: '0.25', mem: '256m', desc: 'Light workloads and background jobs.' },
-    { id: 'small', label: 'Small', cpu: '0.5', mem: '512m', desc: 'Most applications. Recommended.' },
-    { id: 'medium', label: 'Medium', cpu: '1', mem: '1024m', desc: 'Busy APIs and moderate traffic.' },
-    { id: 'large', label: 'Large', cpu: '2', mem: '2048m', desc: 'Heavy compute and high traffic.' },
+    {
+        id: 'micro',
+        label: 'Micro',
+        cpu: '0.25',
+        mem: '256m',
+        desc: 'Light workloads and background jobs.',
+    },
+    {
+        id: 'small',
+        label: 'Small',
+        cpu: '0.5',
+        mem: '512m',
+        desc: 'Most applications. Recommended.',
+    },
+    {
+        id: 'medium',
+        label: 'Medium',
+        cpu: '1',
+        mem: '1024m',
+        desc: 'Busy APIs and moderate traffic.',
+    },
+    {
+        id: 'large',
+        label: 'Large',
+        cpu: '2',
+        mem: '2048m',
+        desc: 'Heavy compute and high traffic.',
+    },
 ];
 
-const RESTART_POLICIES = [
-    { value: 'unless-stopped', label: 'Unless stopped (default)' },
-    { value: 'always', label: 'Always' },
-    { value: 'on-failure', label: 'On failure' },
-    { value: 'no', label: 'Never' },
+const RESTART_POLICIES: SearchSelectOption[] = [
+    {
+        value: 'unless-stopped',
+        label: 'Unless stopped (default)',
+        icon: <RotateCw className="size-4 text-muted-foreground" />,
+    },
+    { value: 'always', label: 'Always', icon: <RotateCw className="size-4 text-emerald-600" /> },
+    { value: 'on-failure', label: 'On failure', icon: <AlertTriangle className="size-4 text-amber-500" /> },
+    { value: 'no', label: 'Never', icon: <CircleOff className="size-4 text-muted-foreground" /> },
 ];
 
-const LOG_DRIVERS = [
-    { value: 'default', label: 'Server default' },
-    { value: 'json-file', label: 'json-file' },
-    { value: 'local', label: 'local' },
-    { value: 'journald', label: 'journald' },
-    { value: 'syslog', label: 'syslog' },
-    { value: 'none', label: 'none' },
+const LOG_DRIVERS: SearchSelectOption[] = [
+    { value: 'default', label: 'Server default', icon: <Server className="size-4 text-muted-foreground" /> },
+    { value: 'json-file', label: 'json-file', icon: <FileText className="size-4 text-muted-foreground" /> },
+    { value: 'local', label: 'local', icon: <HardDrive className="size-4 text-muted-foreground" /> },
+    { value: 'journald', label: 'journald', icon: <Terminal className="size-4 text-muted-foreground" /> },
+    { value: 'syslog', label: 'syslog', icon: <Radio className="size-4 text-muted-foreground" /> },
+    { value: 'none', label: 'none', icon: <Ban className="size-4 text-muted-foreground" /> },
 ];
 
 function OptionSelect({
@@ -67,7 +105,7 @@ function OptionSelect({
 }: {
     value: string;
     onChange: (value: string) => void;
-    options: { value: string; label: string }[];
+    options: SearchSelectOption[];
 }) {
     return <SearchSelect value={value} onValueChange={onChange} options={options} />;
 }
@@ -105,6 +143,7 @@ export function AdvancedTab({
     // Basic auth
     const [username, setUsername] = useState('');
     const [password, setPassword] = useState('');
+    const [editingUser, setEditingUser] = useState<ServiceSecurityItem | null>(null);
 
     // General
     const [startCommand, setStartCommand] = useState(service.start_command || '');
@@ -121,6 +160,7 @@ export function AdvancedTab({
     const [targetPort, setTargetPort] = useState(String(service.port || 3000));
     const [protocol, setProtocol] = useState('TCP');
     const [savingPort, setSavingPort] = useState(false);
+    const [editingPort, setEditingPort] = useState<ServicePortItem | null>(null);
 
     // Mounts
     const [mountType, setMountType] = useState('volume');
@@ -129,12 +169,14 @@ export function AdvancedTab({
     const [mountContent, setMountContent] = useState('');
     const [mountReadOnly, setMountReadOnly] = useState(false);
     const [savingMount, setSavingMount] = useState(false);
+    const [editingMount, setEditingMount] = useState<ServiceMountItem | null>(null);
 
     // Redirects
     const [regex, setRegex] = useState('');
     const [replacement, setReplacement] = useState('');
     const [permanent, setPermanent] = useState(true);
     const [savingRedirect, setSavingRedirect] = useState(false);
+    const [editingRedirect, setEditingRedirect] = useState<ServiceRedirectItem | null>(null);
 
     // Resources
     const [cpuLimit, setCpuLimit] = useState(service.cpu_limit || '');
@@ -216,11 +258,38 @@ export function AdvancedTab({
 
     const addPort = () => {
         if (!pubPort.trim() || !targetPort.trim()) return;
-        router.post(
-            `/services/${service.id}/ports`,
-            { published_port: Number(pubPort), target_port: Number(targetPort), protocol },
-            visit(setSavingPort, () => setPubPort('')),
-        );
+        const payload = {
+            published_port: Number(pubPort),
+            target_port: Number(targetPort),
+            protocol,
+        };
+        const options = visit(setSavingPort, () => {
+            setPubPort('');
+            setEditingPort(null);
+        });
+        if (editingPort) {
+            router.patch(
+                `/service-ports/${editingPort.id}`,
+                { ...payload, publish_mode: editingPort.publish_mode },
+                options,
+            );
+        } else {
+            router.post(`/services/${service.id}/ports`, payload, options);
+        }
+    };
+
+    const editPort = (p: ServicePortItem) => {
+        setEditingPort(p);
+        setPubPort(String(p.published_port));
+        setTargetPort(String(p.target_port));
+        setProtocol(p.protocol);
+    };
+
+    const cancelPortEdit = () => {
+        setEditingPort(null);
+        setPubPort('');
+        setTargetPort(String(service.port || 3000));
+        setProtocol('TCP');
     };
 
     const addMount = () => {
@@ -231,21 +300,38 @@ export function AdvancedTab({
             toast.error(isCompose ? 'File name is required' : 'Mount source and target are required');
             return;
         }
-        router.post(
-            `/services/${service.id}/mounts`,
-            {
-                mount_type: type,
-                source,
-                target,
-                content: type === 'file' ? mountContent : null,
-                read_only: mountReadOnly,
-            },
-            visit(setSavingMount, () => {
-                setMountSource('');
-                setMountTarget('');
-                setMountContent('');
-            }),
-        );
+        const payload = {
+            mount_type: type,
+            source,
+            target,
+            content: type === 'file' ? mountContent : null,
+            read_only: mountReadOnly,
+        };
+        const options = visit(setSavingMount, () => {
+            setMountSource('');
+            setMountTarget('');
+            setMountContent('');
+            setEditingMount(null);
+        });
+        if (editingMount) router.patch(`/service-mounts/${editingMount.id}`, payload, options);
+        else router.post(`/services/${service.id}/mounts`, payload, options);
+    };
+
+    const editMount = (m: ServiceMountItem) => {
+        setEditingMount(m);
+        setMountType(m.mount_type);
+        setMountSource(m.source);
+        setMountTarget(m.target);
+        setMountContent(m.content ?? '');
+        setMountReadOnly(m.read_only);
+    };
+
+    const cancelMountEdit = () => {
+        setEditingMount(null);
+        setMountSource('');
+        setMountTarget('');
+        setMountContent('');
+        setMountReadOnly(false);
     };
 
     const addRedirect = () => {
@@ -253,34 +339,68 @@ export function AdvancedTab({
             toast.error('Regex and replacement are required');
             return;
         }
-        router.post(
-            `/services/${service.id}/redirects`,
-            { regex: regex.trim(), replacement: replacement.trim(), permanent },
-            visit(setSavingRedirect, () => {
-                setRegex('');
-                setReplacement('');
-            }),
-        );
+        const payload = {
+            regex: regex.trim(),
+            replacement: replacement.trim(),
+            permanent,
+        };
+        const options = visit(setSavingRedirect, () => {
+            setRegex('');
+            setReplacement('');
+            setEditingRedirect(null);
+        });
+        if (editingRedirect) router.patch(`/service-redirects/${editingRedirect.id}`, payload, options);
+        else router.post(`/services/${service.id}/redirects`, payload, options);
+    };
+
+    const editRedirect = (r: ServiceRedirectItem) => {
+        setEditingRedirect(r);
+        setRegex(r.regex);
+        setReplacement(r.replacement);
+        setPermanent(r.permanent);
+    };
+
+    const cancelRedirectEdit = () => {
+        setEditingRedirect(null);
+        setRegex('');
+        setReplacement('');
+        setPermanent(true);
     };
 
     const addUser = () => {
-        if (!username.trim() || !password) {
+        if (!username.trim() || (!password && !editingUser)) {
             toast.error('Username and password are required');
             return;
         }
-        router.post(
-            `/services/${service.id}/security`,
-            { username: username.trim(), password },
-            visit(setSavingRuntime, () => {
-                setUsername('');
-                setPassword('');
-            }),
-        );
+        const payload = { username: username.trim(), password };
+        const options = visit(setSavingRuntime, () => {
+            setUsername('');
+            setPassword('');
+            setEditingUser(null);
+        });
+        if (editingUser) router.patch(`/service-security/${editingUser.id}`, payload, options);
+        else router.post(`/services/${service.id}/security`, payload, options);
+    };
+
+    const editUser = (user: ServiceSecurityItem) => {
+        setEditingUser(user);
+        setUsername(user.username);
+        setPassword('');
+    };
+
+    const cancelUserEdit = () => {
+        setEditingUser(null);
+        setUsername('');
+        setPassword('');
     };
 
     const saveResources = () =>
         save(
-            { cpu_limit: cpuLimit || null, memory_limit: memLimit || null, memory_reservation: memRes || null },
+            {
+                cpu_limit: cpuLimit || null,
+                memory_limit: memLimit || null,
+                memory_reservation: memRes || null,
+            },
             setSavingResources,
         );
 
@@ -430,6 +550,7 @@ export function AdvancedTab({
                             <div className="grid gap-4 sm:grid-cols-2">
                                 <SheetField label="Target server">
                                     <SearchSelect
+                                        searchable
                                         aria-label="Target server"
                                         searchPlaceholder="Search servers…"
                                         value={serverId}
@@ -451,13 +572,22 @@ export function AdvancedTab({
                                 </SheetField>
                                 <SheetField label="Environment">
                                     <SearchSelect
+                                        searchable
                                         aria-label="Environment"
                                         searchPlaceholder="Search environments…"
                                         value={envId}
                                         onValueChange={setEnvId}
                                         options={[
-                                            { value: 'none', label: 'Default' },
-                                            ...environments.map((env) => ({ value: String(env.id), label: env.name })),
+                                            {
+                                                value: 'none',
+                                                label: 'Default',
+                                                icon: <Layers className="size-4 text-muted-foreground" />,
+                                            },
+                                            ...environments.map((env) => ({
+                                                value: String(env.id),
+                                                label: env.name,
+                                                icon: <Layers className="size-4 text-muted-foreground" />,
+                                            })),
                                         ]}
                                     />
                                 </SheetField>
@@ -481,7 +611,7 @@ export function AdvancedTab({
                         }
                     >
                         <FormErrors errors={errors} />
-                        <SheetGroup title="New Port Mapping">
+                        <SheetGroup title={editingPort ? 'Edit Port Mapping' : 'New Port Mapping'}>
                             <div className="grid grid-cols-2 gap-3">
                                 <SheetField label="Published Port">
                                     <input
@@ -507,8 +637,16 @@ export function AdvancedTab({
                                         value={protocol}
                                         onValueChange={setProtocol}
                                         options={[
-                                            { value: 'TCP', label: 'TCP' },
-                                            { value: 'UDP', label: 'UDP' },
+                                            {
+                                                value: 'TCP',
+                                                label: 'TCP',
+                                                icon: <Network className="size-4 text-muted-foreground" />,
+                                            },
+                                            {
+                                                value: 'UDP',
+                                                label: 'UDP',
+                                                icon: <Radio className="size-4 text-muted-foreground" />,
+                                            },
                                         ]}
                                     />
                                 </SheetField>
@@ -519,8 +657,14 @@ export function AdvancedTab({
                                 disabled={savingPort}
                                 className="mt-2 h-8 w-fit gap-1.5 text-xs"
                             >
-                                <Plus className="size-3.5" /> New Port
+                                {editingPort ? <Check className="size-3.5" /> : <Plus className="size-3.5" />}{' '}
+                                {editingPort ? 'Save Changes' : 'New Port'}
                             </Button>
+                            {editingPort && (
+                                <Button type="button" variant="ghost" onClick={cancelPortEdit} className="h-8 text-xs">
+                                    Cancel
+                                </Button>
+                            )}
                         </SheetGroup>
 
                         <SheetGroup title="Configured Ports">
@@ -533,20 +677,32 @@ export function AdvancedTab({
                                             <span className="font-mono text-foreground">
                                                 {p.published_port} → {p.target_port} ({p.protocol})
                                             </span>
-                                            <Button
-                                                type="button"
-                                                variant="ghost"
-                                                size="icon"
-                                                onClick={() =>
-                                                    router.delete(`/service-ports/${p.id}`, {
-                                                        preserveScroll: true,
-                                                        preserveState: true,
-                                                    })
-                                                }
-                                                className="size-7 text-muted-foreground hover:text-destructive"
-                                            >
-                                                <Trash2 className="size-3.5" />
-                                            </Button>
+                                            <div className="flex shrink-0 items-center">
+                                                <Button
+                                                    type="button"
+                                                    variant="ghost"
+                                                    size="icon"
+                                                    aria-label="Edit port"
+                                                    onClick={() => editPort(p)}
+                                                    className="size-7 shrink-0 text-muted-foreground"
+                                                >
+                                                    <Pencil className="size-3.5" />
+                                                </Button>
+                                                <Button
+                                                    type="button"
+                                                    variant="ghost"
+                                                    size="icon"
+                                                    onClick={() =>
+                                                        router.delete(`/service-ports/${p.id}`, {
+                                                            preserveScroll: true,
+                                                            preserveState: true,
+                                                        })
+                                                    }
+                                                    className="size-7 text-muted-foreground hover:text-destructive"
+                                                >
+                                                    <Trash2 className="size-3.5" />
+                                                </Button>
+                                            </div>
                                         </div>
                                     ))}
                                 </div>
@@ -573,7 +729,7 @@ export function AdvancedTab({
                     }
                 >
                     <FormErrors errors={errors} />
-                    <SheetGroup title="New Mount">
+                    <SheetGroup title={editingMount ? 'Edit Mount' : 'New Mount'}>
                         <div className="flex flex-col gap-3">
                             {!isCompose && (
                                 <SheetField label="Mount Type">
@@ -581,9 +737,21 @@ export function AdvancedTab({
                                         value={mountType}
                                         onChange={setMountType}
                                         options={[
-                                            { value: 'volume', label: 'Named Volume' },
-                                            { value: 'bind', label: 'Host Bind Path' },
-                                            { value: 'file', label: 'Inline Config File' },
+                                            {
+                                                value: 'volume',
+                                                label: 'Named Volume',
+                                                icon: <HardDrive className="size-4 text-muted-foreground" />,
+                                            },
+                                            {
+                                                value: 'bind',
+                                                label: 'Host Bind Path',
+                                                icon: <Folder className="size-4 text-muted-foreground" />,
+                                            },
+                                            {
+                                                value: 'file',
+                                                label: 'Inline Config File',
+                                                icon: <FileText className="size-4 text-muted-foreground" />,
+                                            },
                                         ]}
                                     />
                                 </SheetField>
@@ -650,8 +818,14 @@ export function AdvancedTab({
                                 disabled={savingMount}
                                 className="h-8 w-fit gap-1.5 text-xs"
                             >
-                                <Plus className="size-3.5" /> New Mount
+                                {editingMount ? <Check className="size-3.5" /> : <Plus className="size-3.5" />}{' '}
+                                {editingMount ? 'Save Changes' : 'New Mount'}
                             </Button>
+                            {editingMount && (
+                                <Button type="button" variant="ghost" onClick={cancelMountEdit} className="h-8 text-xs">
+                                    Cancel
+                                </Button>
+                            )}
                         </div>
                     </SheetGroup>
 
@@ -674,20 +848,32 @@ export function AdvancedTab({
                                                 {m.read_only ? ' · read-only' : ''}
                                             </div>
                                         </div>
-                                        <Button
-                                            type="button"
-                                            variant="ghost"
-                                            size="icon"
-                                            onClick={() =>
-                                                router.delete(`/service-mounts/${m.id}`, {
-                                                    preserveScroll: true,
-                                                    preserveState: true,
-                                                })
-                                            }
-                                            className="size-7 shrink-0 text-muted-foreground hover:text-destructive"
-                                        >
-                                            <Trash2 className="size-3.5" />
-                                        </Button>
+                                        <div className="flex shrink-0 items-center">
+                                            <Button
+                                                type="button"
+                                                variant="ghost"
+                                                size="icon"
+                                                aria-label="Edit mount"
+                                                onClick={() => editMount(m)}
+                                                className="size-7 shrink-0 text-muted-foreground"
+                                            >
+                                                <Pencil className="size-3.5" />
+                                            </Button>
+                                            <Button
+                                                type="button"
+                                                variant="ghost"
+                                                size="icon"
+                                                onClick={() =>
+                                                    router.delete(`/service-mounts/${m.id}`, {
+                                                        preserveScroll: true,
+                                                        preserveState: true,
+                                                    })
+                                                }
+                                                className="size-7 shrink-0 text-muted-foreground hover:text-destructive"
+                                            >
+                                                <Trash2 className="size-3.5" />
+                                            </Button>
+                                        </div>
                                     </div>
                                 ))}
                             </div>
@@ -710,7 +896,7 @@ export function AdvancedTab({
                         }
                     >
                         <FormErrors errors={errors} />
-                        <SheetGroup title="New Redirect Rule">
+                        <SheetGroup title={editingRedirect ? 'Edit Redirect Rule' : 'New Redirect Rule'}>
                             <div className="flex flex-col gap-3">
                                 <SheetField label="Regex Pattern">
                                     <input
@@ -738,8 +924,19 @@ export function AdvancedTab({
                                     disabled={savingRedirect}
                                     className="h-8 w-fit gap-1.5 text-xs"
                                 >
-                                    <Plus className="size-3.5" /> New Redirect
+                                    {editingRedirect ? <Check className="size-3.5" /> : <Plus className="size-3.5" />}{' '}
+                                    {editingRedirect ? 'Save Changes' : 'New Redirect'}
                                 </Button>
+                                {editingRedirect && (
+                                    <Button
+                                        type="button"
+                                        variant="ghost"
+                                        onClick={cancelRedirectEdit}
+                                        className="h-8 text-xs"
+                                    >
+                                        Cancel
+                                    </Button>
+                                )}
                             </div>
                         </SheetGroup>
                         <SheetGroup title="Active Redirects">
@@ -755,20 +952,32 @@ export function AdvancedTab({
                                             <span className="truncate font-mono text-foreground">
                                                 {r.regex} → {r.replacement} ({r.permanent ? '301' : '302'})
                                             </span>
-                                            <Button
-                                                type="button"
-                                                variant="ghost"
-                                                size="icon"
-                                                onClick={() =>
-                                                    router.delete(`/service-redirects/${r.id}`, {
-                                                        preserveScroll: true,
-                                                        preserveState: true,
-                                                    })
-                                                }
-                                                className="size-7 shrink-0 text-muted-foreground hover:text-destructive"
-                                            >
-                                                <Trash2 className="size-3.5" />
-                                            </Button>
+                                            <div className="flex shrink-0 items-center">
+                                                <Button
+                                                    type="button"
+                                                    variant="ghost"
+                                                    size="icon"
+                                                    aria-label="Edit redirect"
+                                                    onClick={() => editRedirect(r)}
+                                                    className="size-7 shrink-0 text-muted-foreground"
+                                                >
+                                                    <Pencil className="size-3.5" />
+                                                </Button>
+                                                <Button
+                                                    type="button"
+                                                    variant="ghost"
+                                                    size="icon"
+                                                    onClick={() =>
+                                                        router.delete(`/service-redirects/${r.id}`, {
+                                                            preserveScroll: true,
+                                                            preserveState: true,
+                                                        })
+                                                    }
+                                                    className="size-7 shrink-0 text-muted-foreground hover:text-destructive"
+                                                >
+                                                    <Trash2 className="size-3.5" />
+                                                </Button>
+                                            </div>
                                         </div>
                                     ))}
                                 </div>
@@ -792,7 +1001,7 @@ export function AdvancedTab({
                         }
                     >
                         <FormErrors errors={errors} />
-                        <SheetGroup title="New User">
+                        <SheetGroup title={editingUser ? 'Edit User' : 'New User'}>
                             <div className="grid gap-3 sm:grid-cols-2">
                                 <SheetField label="Username">
                                     <input
@@ -818,8 +1027,14 @@ export function AdvancedTab({
                                 disabled={savingRuntime}
                                 className="h-8 w-fit gap-1.5 text-xs"
                             >
-                                <Plus className="size-3.5" /> New User
+                                {editingUser ? <Check className="size-3.5" /> : <Plus className="size-3.5" />}{' '}
+                                {editingUser ? 'Save Changes' : 'New User'}
                             </Button>
+                            {editingUser && (
+                                <Button type="button" variant="ghost" onClick={cancelUserEdit} className="h-8 text-xs">
+                                    Cancel
+                                </Button>
+                            )}
                         </SheetGroup>
                         <SheetGroup title="Users">
                             {securities.length === 0 ? (
@@ -832,21 +1047,33 @@ export function AdvancedTab({
                                             className="flex items-center justify-between px-3 py-2 text-xs"
                                         >
                                             <span className="truncate font-mono text-foreground">{user.username}</span>
-                                            <Button
-                                                type="button"
-                                                variant="ghost"
-                                                size="icon"
-                                                aria-label={`Remove ${user.username}`}
-                                                onClick={() =>
-                                                    router.delete(`/service-security/${user.id}`, {
-                                                        preserveScroll: true,
-                                                        preserveState: true,
-                                                    })
-                                                }
-                                                className="size-7 shrink-0 text-muted-foreground hover:text-destructive"
-                                            >
-                                                <Trash2 className="size-3.5" />
-                                            </Button>
+                                            <div className="flex shrink-0 items-center">
+                                                <Button
+                                                    type="button"
+                                                    variant="ghost"
+                                                    size="icon"
+                                                    aria-label="Edit user"
+                                                    onClick={() => editUser(user)}
+                                                    className="size-7 shrink-0 text-muted-foreground"
+                                                >
+                                                    <Pencil className="size-3.5" />
+                                                </Button>
+                                                <Button
+                                                    type="button"
+                                                    variant="ghost"
+                                                    size="icon"
+                                                    aria-label={`Remove ${user.username}`}
+                                                    onClick={() =>
+                                                        router.delete(`/service-security/${user.id}`, {
+                                                            preserveScroll: true,
+                                                            preserveState: true,
+                                                        })
+                                                    }
+                                                    className="size-7 shrink-0 text-muted-foreground hover:text-destructive"
+                                                >
+                                                    <Trash2 className="size-3.5" />
+                                                </Button>
+                                            </div>
                                         </div>
                                     ))}
                                 </div>
@@ -1088,7 +1315,9 @@ export function AdvancedTab({
                                 variant="outline"
                                 onClick={() => {
                                     if (!confirm('Clear deployment history? Past build logs are deleted.')) return;
-                                    router.delete(`/services/${service.id}/deployments`, { preserveScroll: true });
+                                    router.delete(`/services/${service.id}/deployments`, {
+                                        preserveScroll: true,
+                                    });
                                 }}
                                 className="h-8 shrink-0 px-3 text-xs"
                             >

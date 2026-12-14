@@ -1,9 +1,10 @@
 use std::sync::{Arc, Mutex};
 
 use app::console::queue_due_backups;
-use app::jobs::service_backup::{back_up, transfer};
+use app::jobs::service_backup::{back_up, dump_database, restore_database, transfer};
 use app::jobs::{BackupOperation, RunServiceBackup};
 use app::models::{Destination, Project, ScheduleStatus, Server, ServerTransport, Service, ServiceBackup, User};
+use app::services::deploy::DatabaseDump;
 use async_trait::async_trait;
 use laravel::http::StatusCode;
 use laravel::model::{create, update};
@@ -11,7 +12,7 @@ use laravel::queue;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use os::exec::{AgentCommandRequest, AgentExecutor, AgentTransport, CommandExecutor, ExecResult, ExecStreamEvent};
-use platform::utils::backup::database::S3Destination;
+use platform::utils::backup::database::{ContainerTarget, DatabaseDumper, DbCredentials, S3Destination, Scratch};
 use tokio::sync::mpsc;
 
 async fn fixture() -> laravel::Result<(User, ServiceBackup)> {
@@ -200,24 +201,39 @@ async fn recorded(operation: BackupOperation, volume: &str, fail: Option<&'stati
 }
 
 #[tokio::test]
-async fn a_backup_streams_the_volume_through_rclone() {
+async fn a_backup_stages_the_volume_for_rclone_without_a_shell() {
     let (ok, commands) = recorded(BackupOperation::Backup, "web_data", None).await;
 
     assert!(ok, "{commands:?}");
-    let script = commands.last().unwrap();
-    assert!(script.starts_with("sh "));
-    assert!(script.contains("web_data"));
-    assert!(script.contains("'rcat'"));
+    assert!(!commands.iter().any(|line| line.starts_with("sh ")), "{commands:?}");
+    let position = |needle: &str| commands.iter().position(|line| line.contains(needle)).unwrap();
+    assert!(position("tar cf /stage/") < position("rclone copyto"));
+    assert!(commands[position("tar cf /stage/")].contains("web_data:/volume_data"));
+    let upload = &commands[position("rclone copyto")];
+    assert!(upload.starts_with("env RCLONE_CONFIG_DEST_"), "{upload}");
+    assert!(upload.contains("/var/lib/openoxide/backups/"));
+    assert!(upload.contains("dest_s3:backups/p/one.tar"));
+    assert!(
+        commands
+            .last()
+            .unwrap()
+            .starts_with("rm -f /var/lib/openoxide/backups/")
+    );
 }
 
 #[tokio::test]
 async fn a_restore_stops_the_containers_using_the_volume_and_restarts_them_after_failure() {
-    let (ok, commands) = recorded(BackupOperation::Restore, "web_data", Some("'cat'")).await;
+    let (ok, commands) = recorded(BackupOperation::Restore, "web_data", Some("rclone copyto")).await;
 
     assert!(!ok);
     let position = |needle: &str| commands.iter().position(|line| line.contains(needle)).unwrap();
-    assert!(position("stop") < position("'cat'"));
-    assert!(position("'cat'") < position("start"));
+    assert!(position("stop") < position("rclone copyto"));
+    assert!(position("rclone copyto") < position("start"));
+    assert!(
+        commands
+            .iter()
+            .any(|line| line.starts_with("rm -f /var/lib/openoxide/backups/"))
+    );
 }
 
 #[tokio::test]
@@ -228,7 +244,7 @@ async fn host_paths_and_missing_volumes_are_never_mounted() {
 
     let (ok, commands) = recorded(BackupOperation::Backup, "gone", Some("volume inspect")).await;
     assert!(!ok);
-    assert!(!commands.iter().any(|line| line.contains("rcat")));
+    assert!(!commands.iter().any(|line| line.contains("copyto")));
 }
 
 /// Answers `lsf` with `listing` and fails commands mentioning `fail`.
@@ -249,7 +265,7 @@ impl AgentTransport for Bucket {
             String::from_utf8_lossy(&request.stdin)
         );
         let failed = self.fail.is_some_and(|fail| line.contains(fail));
-        if line.contains("'lsf'") {
+        if line.contains("rclone lsf") {
             let _ = output.send(ExecStreamEvent::Stdout(self.listing.into())).await;
         }
         if line.starts_with("docker volume inspect") {
@@ -282,9 +298,9 @@ async fn backed_up(keep_latest: usize, fail: Option<&'static str>) -> (Result<Op
 fn deletions(commands: &[String]) -> Vec<&str> {
     commands
         .iter()
-        .filter(|line| line.contains("'delete'"))
+        .filter(|line| line.contains("rclone delete"))
         .filter_map(|line| line.split("backups/").nth(1))
-        .map(|key| key.trim_end().trim_end_matches('\''))
+        .map(str::trim_end)
         .collect()
 }
 
@@ -301,7 +317,7 @@ async fn retention_deletes_only_the_backups_beyond_keep_latest() {
 
 #[tokio::test]
 async fn a_failed_upload_removes_its_partial_object_and_prunes_nothing() {
-    let (result, commands) = backed_up(1, Some("'rcat'")).await;
+    let (result, commands) = backed_up(1, Some("rclone copyto")).await;
 
     assert!(result.is_err());
     assert_eq!(deletions(&commands), ["p/new.tar"]);
@@ -309,7 +325,7 @@ async fn a_failed_upload_removes_its_partial_object_and_prunes_nothing() {
 
 #[tokio::test]
 async fn a_pruning_failure_is_only_a_warning() {
-    let (result, _) = backed_up(1, Some("'lsf'")).await;
+    let (result, _) = backed_up(1, Some("rclone lsf")).await;
 
     assert!(result.is_ok_and(|warning| warning.is_some_and(|warning| warning.contains("not pruned"))));
 }
@@ -360,9 +376,10 @@ async fn a_database_directory_is_backed_up_with_its_container_stopped() {
     assert!(ok, "{commands:?}");
     let position = |needle: &str| commands.iter().position(|line| line.contains(needle)).unwrap();
     assert!(position("openoxide.service_id=1") < position("stop"));
-    assert!(position("stop") < position("'rcat'"));
-    assert!(position("'rcat'") < position("start"));
-    assert!(commands[position("'rcat'")].contains("/opt/openoxide/db/1/data:/volume_data"));
+    assert!(position("stop") < position("tar cf /stage/"));
+    assert!(position("tar cf /stage/") < position("rclone copyto"));
+    assert!(position("rclone copyto") < position("start"));
+    assert!(commands[position("tar cf /stage/")].contains("/opt/openoxide/db/1/data:/volume_data"));
 
     let (ok, commands) = recorded(BackupOperation::Backup, "/opt/openoxide/db/2/data", None).await;
     assert!(!ok);
@@ -373,7 +390,7 @@ async fn a_database_directory_is_backed_up_with_its_container_stopped() {
 async fn a_database_directory_is_only_replaced_by_a_complete_restore() {
     let directory = "/opt/openoxide/db/1/data";
 
-    let (ok, commands) = recorded(BackupOperation::Restore, directory, Some("'cat'")).await;
+    let (ok, commands) = recorded(BackupOperation::Restore, directory, Some("rclone copyto")).await;
     assert!(!ok);
     assert!(!commands.iter().any(|line| line.starts_with("mv ")), "{commands:?}");
 
@@ -428,4 +445,124 @@ async fn editing_a_backup_rule_needs_ownership(app: Application) -> laravel::Res
     assert!(!saved.enabled);
 
     Ok(())
+}
+
+/// Finds the container only by its exact name, as OpenOxide's own containers are (no swarm label).
+#[derive(Debug, Default)]
+struct PlainContainers {
+    commands: Mutex<Vec<String>>,
+    fail: Option<&'static str>,
+}
+
+#[async_trait]
+impl AgentTransport for PlainContainers {
+    async fn execute(&self, request: AgentCommandRequest, output: mpsc::Sender<ExecStreamEvent>) -> ExecResult<i32> {
+        let line = format!("{} {}", request.program, request.args.join(" "));
+        if line.contains("container ls") && line.contains("name=^openoxide-svc-1$") {
+            let _ = output
+                .send(ExecStreamEvent::Stdout(
+                    br#"{"ID":"abc123","Names":"openoxide-svc-1","State":"running"}"#.to_vec(),
+                ))
+                .await;
+        }
+        let failed = self.fail.is_some_and(|fail| line.contains(fail));
+        self.commands.lock().unwrap().push(line);
+        Ok(i32::from(failed))
+    }
+}
+
+fn postgres_dump() -> DatabaseDump {
+    DatabaseDump {
+        dumper: DatabaseDumper::Postgres {
+            creds: DbCredentials {
+                user: "app".into(),
+                password: "secret".into(),
+                database: "shop".into(),
+            },
+            target: ContainerTarget {
+                service_name: "openoxide-svc-1".into(),
+            },
+        },
+        scratch: Scratch {
+            host_dir: "/opt/openoxide/db/1/data".into(),
+            container_dir: "/var/lib/postgresql/data".into(),
+        },
+    }
+}
+
+async fn dumped(fail: Option<&'static str>, restore: bool) -> (Result<(), String>, Vec<String>) {
+    let transport = Arc::new(PlainContainers {
+        fail,
+        ..Default::default()
+    });
+    let executor = CommandExecutor::Agent(AgentExecutor::new(transport.clone()));
+    let key = "database-backups/service-1/backup-1/new.dump.gz";
+    let result = if restore {
+        restore_database(&executor, &postgres_dump(), &destination(), key).await
+    } else {
+        dump_database(&executor, &postgres_dump(), &destination(), key, 0)
+            .await
+            .map(drop)
+    };
+    let commands = transport.commands.lock().unwrap().clone();
+
+    (result, commands)
+}
+
+#[tokio::test]
+async fn a_database_dump_runs_in_the_live_container_found_by_name_and_is_staged_for_rclone() {
+    let (result, commands) = dumped(None, false).await;
+
+    assert_eq!(result, Ok(()), "{commands:?}");
+    let position = |needle: &str| commands.iter().position(|line| line.contains(needle)).unwrap();
+    assert!(!commands.iter().any(|line| line.contains(" stop ")), "{commands:?}");
+    assert!(position("pg_isready") < position("pg_dump"));
+    assert!(position("pg_dump") < position("rclone copyto"));
+    assert!(commands[position("pg_dump")].contains("> '/var/lib/postgresql/data/.openoxide-dump-"));
+    assert!(commands[position("rclone copyto")].contains("/opt/openoxide/db/1/data/.openoxide-dump-"));
+    assert!(
+        commands[position("rclone copyto")].contains("dest_s3:backups/database-backups/service-1/backup-1/new.dump.gz")
+    );
+    assert!(
+        commands
+            .last()
+            .unwrap()
+            .starts_with("rm -f /opt/openoxide/db/1/data/.openoxide-dump-")
+    );
+}
+
+#[tokio::test]
+async fn a_failed_dump_leaves_no_staged_file_and_no_partial_object() {
+    for failing in ["pg_dump", "rclone copyto"] {
+        let (result, commands) = dumped(Some(failing), false).await;
+
+        assert!(result.is_err(), "{failing}");
+        assert!(
+            commands
+                .iter()
+                .any(|line| line.starts_with("rm -f /opt/openoxide/db/1/data/.openoxide-dump-"))
+        );
+        assert!(
+            commands
+                .iter()
+                .any(|line| line.contains("rclone delete") && line.contains("new.dump.gz")),
+            "{commands:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_database_restore_downloads_then_loads_the_dump_into_the_live_container() {
+    let (result, commands) = dumped(None, true).await;
+
+    assert_eq!(result, Ok(()), "{commands:?}");
+    let position = |needle: &str| commands.iter().position(|line| line.contains(needle)).unwrap();
+    assert!(position("rclone copyto") < position("pg_restore"));
+    assert!(commands[position("pg_restore")].contains("< '/var/lib/postgresql/data/.openoxide-dump-"));
+    assert!(
+        commands
+            .last()
+            .unwrap()
+            .starts_with("rm -f /opt/openoxide/db/1/data/.openoxide-dump-")
+    );
 }

@@ -48,6 +48,14 @@ impl<'a> SystemCli<'a> {
     pub fn current_groups(&self) -> SystemCommandBuilder<'a> {
         SystemCommandBuilder::new(self.executor, "groups", vec![])
     }
+    /// Appends `group` to the user's supplementary groups; it applies from their next login.
+    pub fn add_user_to_group(&self, user: impl IntoCommand, group: impl IntoCommand) -> SystemCommandBuilder<'a> {
+        SystemCommandBuilder::new(
+            self.executor,
+            "usermod",
+            vec!["-aG".into(), group.build_str(), user.build_str()],
+        )
+    }
     pub fn has_command(&self, bin: impl IntoCommand) -> CommandExistsBuilder<'a> {
         CommandExistsBuilder::new(self.executor, bin)
     }

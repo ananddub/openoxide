@@ -29,3 +29,15 @@ fn probe_reports_the_pretty_os_name_wherever_os_release_lists_it() {
     );
     assert_eq!(parse_probe("LOGO=x\nnone\n"), ("unknown".into(), None));
 }
+
+#[test]
+fn a_failed_docker_group_change_only_warns() {
+    let script = join_docker_group_script("ec2-user");
+    assert!(script.contains("usermod '-aG' 'docker' 'ec2-user'"), "{script}");
+    assert!(script.contains("Warning"), "{script}");
+    let status = std::process::Command::new("sh")
+        .args(["-c", &format!("set -e\nusermod() {{ return 6; }}\n{script}")])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}

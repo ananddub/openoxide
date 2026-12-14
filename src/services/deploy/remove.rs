@@ -144,8 +144,8 @@ async fn remove_files(service: &Service, executor: &ServerExecutor, remove_volum
         }
     }
 
-    let ssh = executor.ssh_command_executor().await?;
-    let cli = OsCli::new(&ssh);
+    let host = executor.command_executor().await?;
+    let cli = OsCli::new(&host);
     for path in &paths {
         cli.dir_api()
             .dir(path.as_str())

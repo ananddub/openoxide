@@ -1,10 +1,21 @@
 import { router } from '@inertiajs/react';
-import { CheckCircle2, KeyRound, Loader2, LockOpen, ShieldCheck, Trash2, TriangleAlert, Wand2 } from 'lucide-react';
+import {
+    CheckCircle2,
+    KeyRound,
+    Loader2,
+    LockOpen,
+    Pencil,
+    Plug,
+    ShieldCheck,
+    TriangleAlert,
+    Wand2,
+} from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { csrfToken } from '../../lib/csrfToken';
 import { toast } from '../../lib/toast';
 import { cn } from '../../lib/utils';
 import { parseComposeServiceNames, pastedCompose } from '../shared/compose';
+import { ServiceIcon } from '../shared/ServiceIcon';
 import { Button } from '../ui/button';
 import { Checkbox } from '../ui/checkbox';
 import { SearchSelect } from '../ui/search-select';
@@ -92,7 +103,7 @@ function DomainForm({ service, servers, domain, defaultServiceName, onClose }: D
     const [host, setHost] = useState(domain?.host ?? '');
     const [path, setPath] = useState(domain?.path || '/');
     const [port, setPort] = useState(() => String(domain?.port || preset?.containerPorts[0] || service.port || 3000));
-    const [https, setHttps] = useState(domain?.https ?? true);
+    const [https, setHttps] = useState(domain?.https ?? false);
     const [certType, setCertType] = useState(domain?.certificate_type || 'letsencrypt');
     const [stripPath, setStripPath] = useState(domain?.strip_path ?? false);
     const [serviceName, setServiceName] = useState(initialService);
@@ -254,6 +265,7 @@ function DomainForm({ service, servers, domain, defaultServiceName, onClose }: D
                         <span className="text-xs font-medium text-foreground">Compose Service Name</span>
                         {pickService ? (
                             <SearchSelect
+                                searchable
                                 aria-label="Compose service"
                                 searchPlaceholder="Search services…"
                                 placeholder="Select a service"
@@ -264,8 +276,19 @@ function DomainForm({ service, servers, domain, defaultServiceName, onClose }: D
                                         value: s.name,
                                         label: s.name,
                                         detail: s.image,
+                                        icon: (
+                                            <ServiceIcon
+                                                key={s.name}
+                                                service={{ kind: 'compose', name: s.name, image: s.image }}
+                                                className="size-4"
+                                            />
+                                        ),
                                     })),
-                                    { value: CUSTOM, label: 'Custom name…' },
+                                    {
+                                        value: CUSTOM,
+                                        label: 'Custom name…',
+                                        icon: <Pencil className="size-4 text-muted-foreground" />,
+                                    },
                                 ]}
                             />
                         ) : (
@@ -293,13 +316,22 @@ function DomainForm({ service, servers, domain, defaultServiceName, onClose }: D
                         <span className="text-xs font-medium text-foreground">Container Port</span>
                         {pickPort ? (
                             <SearchSelect
+                                searchable
                                 aria-label="Container port"
                                 searchPlaceholder="Search ports…"
                                 value={port}
                                 onValueChange={(v) => (v === CUSTOM ? setCustomPort(true) : setPort(v))}
                                 options={[
-                                    ...ports.map((p) => ({ value: String(p), label: String(p) })),
-                                    { value: CUSTOM, label: 'Custom port…' },
+                                    ...ports.map((p) => ({
+                                        value: String(p),
+                                        label: String(p),
+                                        icon: <Plug className="size-4 text-muted-foreground" />,
+                                    })),
+                                    {
+                                        value: CUSTOM,
+                                        label: 'Custom port…',
+                                        icon: <Pencil className="size-4 text-muted-foreground" />,
+                                    },
                                 ]}
                             />
                         ) : (
@@ -352,20 +384,8 @@ function DomainForm({ service, servers, domain, defaultServiceName, onClose }: D
                     </label>
                 </div>
             </div>
-            <SheetFooter className="justify-between">
-                <div>
-                    {domain && (
-                        <Button
-                            type="button"
-                            variant="ghost"
-                            onClick={() => deleteDomain(domain.id, onClose)}
-                            className="h-8 gap-1.5 text-xs text-destructive hover:text-destructive"
-                        >
-                            <Trash2 className="size-3.5" /> Delete
-                        </Button>
-                    )}
-                </div>
-                <Button type="button" onClick={saveDomain} disabled={saving} className="h-8 px-4 text-xs">
+            <SheetFooter>
+                <Button type="button" onClick={saveDomain} disabled={saving}>
                     {saving ? 'Saving…' : domain ? 'Save changes' : 'New Domain'}
                 </Button>
             </SheetFooter>
