@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::time::{Duration, Instant};
 
 use laravel::db;
 use laravel::model::{create, row, update};
@@ -7,6 +8,11 @@ use crate::config::servers::Servers;
 use crate::jobs::SetupServer;
 use crate::models::{Server, ServerSetup, ServerSetupStatus, SshKey, User};
 use crate::services::{agent, public_ip};
+
+/// A setup no worker picks up within this long will not be picked up while the caller watches.
+const PICKUP_WAIT: Duration = Duration::from_secs(60);
+/// Just past the setup job's own timeout.
+const SETUP_WAIT: Duration = Duration::from_secs(9 * 60);
 
 pub async fn ensure(user: &User) -> laravel::Result<()> {
     let config = laravel::config();
@@ -76,10 +82,15 @@ pub async fn ensure(user: &User) -> laravel::Result<()> {
     queue_first_setup(user, &mut server).await
 }
 
-/// Run by the installer: sets up the owner's local server without a page visit and queues the setup
-/// again for local hosts whose agent never reached the panel.
+/// Run by the installer: sets up the owner's local server without a page visit, even before the
+/// owner signs up, and queues the setup again for local hosts whose agent never reached the panel.
 pub async fn provision() -> laravel::Result<usize> {
-    let owner = laravel::config().section::<Servers>().current_host_owner_id;
+    let config = laravel::config();
+    let settings = config.section::<Servers>();
+    let owner = settings.current_host_owner_id;
+    if owner.is_some() && settings.current_host().is_some() {
+        User::reserve_owner().await?;
+    }
     let mut users: BTreeSet<u64> = Server::query()
         .filter(Server::is_local.eq(Some(true)))
         .get()
@@ -108,6 +119,42 @@ pub async fn provision() -> laravel::Result<usize> {
         }
     }
     Ok(queued)
+}
+
+/// The local hosts' setups that are still queued or running.
+pub async fn pending_setups() -> laravel::Result<Vec<ServerSetup>> {
+    let servers: Vec<u64> = Server::query()
+        .filter(Server::is_local.eq(Some(true)))
+        .get()
+        .await?
+        .into_iter()
+        .map(|server| server.id)
+        .collect();
+    ServerSetup::query()
+        .filter(ServerSetup::server_id.is_in(servers))
+        .filter(ServerSetup::status.is_in([ServerSetupStatus::Queued, ServerSetupStatus::Running]))
+        .get()
+        .await
+}
+
+/// Watches the panel's queue worker run these setups. One that is still unfinished on return either
+/// was never picked up or outlived the job's timeout.
+pub async fn wait_for_setups(mut setups: Vec<ServerSetup>) -> laravel::Result<Vec<ServerSetup>> {
+    let ids: Vec<u64> = setups.iter().map(|setup| setup.id).collect();
+    let started = Instant::now();
+    loop {
+        let finished = setups.iter().all(|setup| setup.status.is_finished());
+        let ignored =
+            started.elapsed() >= PICKUP_WAIT && setups.iter().all(|setup| setup.status == ServerSetupStatus::Queued);
+        if finished || ignored || started.elapsed() >= SETUP_WAIT {
+            return Ok(setups);
+        }
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        setups = ServerSetup::query()
+            .filter(ServerSetup::id.is_in(ids.clone()))
+            .get()
+            .await?;
+    }
 }
 
 /// Installs the host agent on the local server once, so deployments, shells and files use the gRPC

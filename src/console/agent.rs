@@ -5,7 +5,7 @@ use laravel::model::{create, update};
 
 use crate::actions::server_leases;
 use crate::jobs::ReconcileAgentVersions;
-use crate::models::{AgentCommand, AgentStatus, Server, SshKey};
+use crate::models::{AgentCommand, AgentStatus, Server, ServerSetupStatus, SshKey};
 use crate::services::agent::grpc::{self, ModulePushPayload, ModuleRollbackPayload};
 use crate::services::agent::{self, releases};
 use crate::services::{local_server, ssh_agent};
@@ -42,14 +42,32 @@ pub async fn publish(
     Ok(0)
 }
 
-/// Set up this machine as the panel owner's local server and retry a host that never connected.
+/// Set up this machine as the panel owner's local server, retry a host that never connected, and
+/// wait for the running panel to finish the setup.
 #[command("host:local")]
 pub async fn setup_local(console: &mut Console) -> laravel::Result<u8> {
-    let queued = local_server::provision().await?;
-    if queued > 0 {
-        console.info("Queued the local host setup; follow it under Servers.");
+    local_server::provision().await?;
+    let pending = local_server::pending_setups().await?;
+    if pending.is_empty() {
+        return Ok(0);
     }
-    Ok(0)
+
+    console.info("Setting up this machine (Docker, host agent, Traefik); this can take a few minutes...");
+    let mut code = 0;
+    for setup in local_server::wait_for_setups(pending).await? {
+        let message = setup.message.as_deref().unwrap_or_default();
+        match setup.status {
+            ServerSetupStatus::Succeeded => console.success(message),
+            ServerSetupStatus::Failed => {
+                console.error(message);
+                code = 1;
+            }
+            ServerSetupStatus::Queued | ServerSetupStatus::Running => {
+                console.warn("The setup has not finished yet; follow it under Servers.");
+            }
+        }
+    }
+    Ok(code)
 }
 
 /// Publish whatever scripts/build-host.sh staged (host binary and `.wasm` modules) when it changed.
