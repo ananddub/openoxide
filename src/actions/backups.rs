@@ -2,13 +2,13 @@ use laravel::db;
 use laravel::http::StatusCode;
 use laravel::model::{create, update};
 use laravel::prelude::*;
-use platform::utils::backup::database::S3Destination;
+use platform::utils::backup::database::ENCRYPTED_SUFFIX;
 use platform::utils::backup::retention::{self, StoredObject};
 
 use crate::http::dto::errors::ApiError;
-use crate::jobs::{BackupOperation, RunServiceBackup};
+use crate::jobs::{BackupOperation, RunPanelBackup, RunServiceBackup};
 use crate::models::{
-    Destination, Project, ScheduleStatus, Server, Service, ServiceBackup, ServiceBackupRun, ServiceKind,
+    Destination, PanelBackup, Project, ScheduleStatus, Server, Service, ServiceBackup, ServiceBackupRun, ServiceKind,
 };
 use crate::services::deploy::{DatabaseDump, data_dir};
 use crate::services::server_executor::ServerExecutor;
@@ -50,24 +50,6 @@ pub async fn target(
     };
 
     Ok(Ok((server, destination)))
-}
-
-pub fn s3_destination(destination: &Destination) -> S3Destination {
-    S3Destination {
-        access_key: destination.access_key.clone(),
-        secret_key: destination.secret_access_key.to_string(),
-        bucket: destination.bucket.clone(),
-        region: destination.region.clone(),
-        endpoint: destination.endpoint.clone().unwrap_or_default(),
-        provider: Some(destination.provider.clone()),
-    }
-}
-
-pub fn redact(error: String, destination: &Destination) -> String {
-    [destination.secret_access_key.as_str(), destination.access_key.as_str()]
-        .into_iter()
-        .filter(|secret| !secret.is_empty())
-        .fold(error, |error, secret| error.replace(secret, "********"))
 }
 
 /// The logical dump that stands for `volume` under this rule: a compose database, or a database
@@ -135,22 +117,28 @@ pub async fn queue_backup(backup_id: u64) -> laravel::Result<()> {
 pub async fn queue_restore(backup_id: u64, source: RestoreSource) -> laravel::Result<()> {
     let backup = ServiceBackup::query().find_or_fail(backup_id).await?;
     let destination_id = source.destination_id.or(backup.destination_id);
-    if let Err(reason) = target(&backup, destination_id).await? {
-        return Err(unprocessable("backup_target_missing", reason));
-    }
+    let destination = match target(&backup, destination_id).await? {
+        Ok((_, destination)) => destination,
+        Err(reason) => return Err(unprocessable("backup_target_missing", reason)),
+    };
     let Some(object_key) = source.object_key.or_else(|| backup.last_object_key.clone()) else {
         return Err(unprocessable(
             "backup_missing",
             "There is no successful backup to restore.",
         ));
     };
+    destination
+        .readable(&object_key)
+        .map_err(|reason| unprocessable("backup_unreadable", reason))?;
+    // What the object holds, whether or not it is stored encrypted.
+    let contents = object_key.strip_suffix(ENCRYPTED_SUFFIX).unwrap_or(&object_key);
     let service = Service::query().find_or_fail(backup.service_id).await?;
     let volume = source.volume_name.unwrap_or_else(|| backup.volume_name.clone());
     let database = source.database_name.filter(|name| !name.is_empty());
 
     // A `.tar` is a copy of files; anything else is a dump to load into the running database.
     let dump = match logical_dump(&service, &backup, &volume) {
-        Some(dump) if backup.compose_service.is_some() || !object_key.ends_with(".tar") => {
+        Some(dump) if backup.compose_service.is_some() || !contents.ends_with(".tar") => {
             Some(dump.map_err(|reason| unprocessable("database_unsupported", reason))?)
         }
         _ => None,
@@ -159,7 +147,7 @@ pub async fn queue_restore(backup_id: u64, source: RestoreSource) -> laravel::Re
     match &dump {
         Some(dump) => {
             let extension = dump.dumper.file_extension();
-            if !object_key.ends_with(&format!(".{extension}")) {
+            if !contents.ends_with(&format!(".{extension}")) {
                 return Err(unprocessable(
                     "backup_incompatible",
                     format!("This database restores `.{extension}` objects."),
@@ -192,7 +180,7 @@ pub async fn queue_restore(backup_id: u64, source: RestoreSource) -> laravel::Re
             database_name = database.or_else(|| dump.database().map(str::to_string));
         }
         None => {
-            if !object_key.ends_with(".tar") {
+            if !contents.ends_with(".tar") {
                 return Err(unprocessable(
                     "backup_incompatible",
                     "A volume can only be restored from a `.tar` backup.",
@@ -302,17 +290,46 @@ pub async fn stored_objects(
     let (server, destination) = target(backup, destination_id)
         .await?
         .map_err(|reason| unprocessable("backup_target_missing", reason))?;
-    let failed = |reason: String| unprocessable("listing_failed", redact(reason, &destination));
+    let failed = |reason: String| unprocessable("listing_failed", destination.redact(reason));
     let executor = ServerExecutor::new(&server)
         .map_err(failed)?
         .command_executor()
         .await
         .map_err(failed)?;
-    let mut objects = retention::list_recursive(&executor, &s3_destination(&destination), folder.trim_matches('/'))
+    let mut objects = retention::list_recursive(&executor, &destination.s3(), folder.trim_matches('/'))
         .await
         .map_err(|error| failed(format!("Could not list the bucket: {error}")))?;
     objects.sort_unstable_by(|a, b| b.modified.cmp(&a.modified));
     objects.truncate(LISTED_OBJECTS);
 
     Ok(objects)
+}
+
+/// Queues a backup of the panel itself, answering 409 while one is queued or running.
+pub async fn queue_panel(backup_id: u64) -> laravel::Result<()> {
+    db::transaction_with_attempts(3, async |_| {
+        let stale = laravel::now() - 35.minutes();
+        let claimable = PanelBackup::last_status.is_null()
+            | PanelBackup::last_status.is_in([ScheduleStatus::Succeeded, ScheduleStatus::Failed])
+            | PanelBackup::updated_at.lt(stale);
+        let run_id = laravel::str::random(32);
+        let claimed = update!(PanelBackup::query().filter(PanelBackup::id.eq(backup_id)).filter(claimable) {
+            last_status: Some(ScheduleStatus::Queued),
+            run_id: Some(run_id.as_str()),
+            updated_at: laravel::now(),
+        })
+        .await?;
+        if claimed == 0 {
+            return Err(ApiError::response(
+                StatusCode::CONFLICT,
+                "backup_run_in_progress",
+                "A panel backup is already in progress.",
+            ));
+        }
+
+        RunPanelBackup { backup_id, run_id }.dispatch().await?;
+
+        Ok(())
+    })
+    .await
 }

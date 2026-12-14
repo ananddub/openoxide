@@ -140,7 +140,7 @@ impl<'a> BackupRunner<'a> {
 
         let inner_cmd = self.dumper.inner_dump_command(self.executor);
 
-        let rclone_target = self.destination.to_rclone_target(object_key);
+        let rclone_target = self.destination.to_object_target(object_key);
 
         let rclone = RcloneBuilder::new(RcloneCommand::Rcat).destination(rclone_target);
 
@@ -174,7 +174,7 @@ impl<'a> BackupRunner<'a> {
 
         let inner_cmd = self.dumper.inner_restore_command(self.executor);
 
-        let rclone_target = self.destination.to_rclone_target(object_key);
+        let rclone_target = self.destination.to_object_target(object_key);
 
         let rclone = RcloneBuilder::new(RcloneCommand::Cat).source(rclone_target);
 
@@ -223,7 +223,7 @@ impl<'a> BackupRunner<'a> {
                 .source(RcloneTarget::Local {
                     path: format!("{}/{file}", scratch.host_dir),
                 })
-                .destination(self.destination.to_rclone_target(object_key))
+                .destination(self.destination.to_object_target(object_key))
                 .execute_cancelled(self.executor, cancel)
                 .await
                 .and_then(succeeded)
@@ -247,7 +247,7 @@ impl<'a> BackupRunner<'a> {
         );
         let result = async {
             RcloneBuilder::new(RcloneCommand::Copyto)
-                .source(self.destination.to_rclone_target(object_key))
+                .source(self.destination.to_object_target(object_key))
                 .destination(RcloneTarget::Local {
                     path: format!("{}/{file}", scratch.host_dir),
                 })

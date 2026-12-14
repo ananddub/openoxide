@@ -13,6 +13,7 @@ import {
     ClipboardList,
     Clock,
     Database,
+    DatabaseBackup,
     FileKey,
     Folder,
     GitBranch,
@@ -62,6 +63,7 @@ interface SharedProps {
     appVersion?: AppVersion;
     auth?: {
         user?: AccountUser | null;
+        isPanelAdmin?: boolean;
     };
 }
 
@@ -70,6 +72,8 @@ interface NavItem {
     href: string;
     icon: ComponentType<{ className?: string; strokeWidth?: number }>;
     disabled?: boolean;
+    /** Shown only to the installation's owner. */
+    ownerOnly?: boolean;
 }
 
 interface NavGroup {
@@ -97,6 +101,7 @@ const GROUPS: NavGroup[] = [
             { label: 'Certificates', href: '/certificates', icon: FileKey },
             { label: 'DNS Providers', href: '/dns-providers', icon: Globe },
             { label: 'S3 Destinations', href: '/destinations', icon: Database },
+            { label: 'Panel Backup', href: '/settings/panel-backup', icon: DatabaseBackup, ownerOnly: true },
         ],
     },
     {
@@ -211,6 +216,7 @@ function NavGroupSection({
     onNavigate?: () => void;
     collapsed?: boolean;
 }) {
+    const isPanelAdmin = usePage<SharedProps>().props.auth?.isPanelAdmin;
     return (
         <div className={collapsed ? 'px-2 pt-0 first:pt-3' : 'px-3 pt-5 first:pt-3'}>
             {group.title &&
@@ -222,15 +228,17 @@ function NavGroupSection({
                     </h2>
                 ))}
             <div className="space-y-px">
-                {group.items.map((item) => (
-                    <NavLink
-                        key={item.href}
-                        item={item}
-                        active={!item.disabled && isActivePath(currentPath, item.href)}
-                        onNavigate={onNavigate}
-                        collapsed={collapsed}
-                    />
-                ))}
+                {group.items
+                    .filter((item) => !item.ownerOnly || isPanelAdmin)
+                    .map((item) => (
+                        <NavLink
+                            key={item.href}
+                            item={item}
+                            active={!item.disabled && isActivePath(currentPath, item.href)}
+                            onNavigate={onNavigate}
+                            collapsed={collapsed}
+                        />
+                    ))}
             </div>
         </div>
     );

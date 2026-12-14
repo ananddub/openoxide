@@ -1,9 +1,9 @@
-use crate::utils::backup::database::destination::S3Destination;
+use crate::utils::backup::database::destination::{ENCRYPTED_SUFFIX, S3Destination};
 use crate::utils::exec::{CommandExecutor, ExecError, ExecOutput, ExecResult};
 use crate::utils::rclone::{RcloneBuilder, RcloneCommand, RcloneListFormat, RcloneSeparator};
 
 /// Deletes all but the `keep_latest` newest objects of `current`'s kind (same extension, e.g. `.tar` or
-/// `.dump.gz`) directly under `directory`, returning the deleted keys. `current` is always one of those kept, and a `keep_latest` of zero keeps everything.
+/// `.dump.gz`, encrypted or not) directly under `directory`, returning the deleted keys. `current` is always one of those kept, and a `keep_latest` of zero keeps everything.
 pub async fn prune(
     executor: &CommandExecutor,
     destination: &S3Destination,
@@ -16,7 +16,7 @@ pub async fn prune(
     }
     let listing = list(executor, destination, directory).await?;
 
-    let suffix = current
+    let suffix = plain(current)
         .rsplit('/')
         .next()
         .and_then(|name| name.split_once('.'))
@@ -24,7 +24,7 @@ pub async fn prune(
     let suffix = format!(".{}", suffix.trim_start_matches('.'));
     let mut older: Vec<(String, String)> = listing
         .into_iter()
-        .filter(|object| object.key.ends_with(&suffix) && object.key != current)
+        .filter(|object| plain(&object.key).ends_with(&suffix) && object.key != current)
         .map(|object| (object.modified, object.key))
         .collect();
     older.sort_unstable_by(|a, b| b.cmp(a));
@@ -97,6 +97,10 @@ async fn listed(
             })
         })
         .collect())
+}
+
+fn plain(key: &str) -> &str {
+    key.strip_suffix(ENCRYPTED_SUFFIX).unwrap_or(key)
 }
 
 pub async fn delete(executor: &CommandExecutor, destination: &S3Destination, object_key: &str) -> ExecResult<()> {

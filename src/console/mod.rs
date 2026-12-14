@@ -11,7 +11,7 @@ use crate::jobs::{
     CheckAgentHeartbeat, PruneAgentCommands, PruneAuditLogs, PruneDeployments, PruneServerMetrics,
     PruneServiceAnalytics, ReconcileAgentVersions, SyncAccessLogs,
 };
-use crate::models::{Schedule as UserSchedule, Service, ServiceBackup, ServiceDomain};
+use crate::models::{PanelBackup, Schedule as UserSchedule, Service, ServiceBackup, ServiceDomain};
 
 #[schedule::tasks]
 fn schedule(schedule: &mut Schedule) {
@@ -31,6 +31,12 @@ fn schedule(schedule: &mut Schedule) {
         .call(queue_due_backups)
         .every_minute()
         .name("service-backups")
+        .without_overlapping()
+        .on_one_runner();
+    schedule
+        .call(queue_due_panel_backup)
+        .every_minute()
+        .name("panel-backup")
         .without_overlapping()
         .on_one_runner();
     schedule
@@ -93,6 +99,24 @@ pub async fn queue_due_backups() -> laravel::Result<()> {
     Ok(())
 }
 
+pub async fn queue_due_panel_backup() -> laravel::Result<()> {
+    let now = laravel::now();
+    let Some(backup) = PanelBackup::query()
+        .filter(PanelBackup::enabled.eq(true))
+        .first()
+        .await?
+    else {
+        return Ok(());
+    };
+    if is_due(&backup.cron_expression, now.timestamp().as_second())
+        && let Err(error) = actions::backups::queue_panel(backup.id).await
+    {
+        tracing::warn!(%error, "scheduled panel backup was not queued");
+    }
+
+    Ok(())
+}
+
 /// One sync per server that has a routed service.
 pub async fn queue_access_log_syncs() -> laravel::Result<()> {
     let routed: Vec<u64> = ServiceDomain::query()
@@ -113,6 +137,11 @@ pub async fn queue_access_log_syncs() -> laravel::Result<()> {
     }
 
     Ok(())
+}
+
+/// Whether `expression` is a five-field cron expression [`is_due`] can read.
+pub fn is_cron(expression: &str) -> bool {
+    expression.split_whitespace().count() == 5 && cronexpr::parse_crontab(&format!("{expression} UTC")).is_ok()
 }
 
 /// Whether a five-field UTC cron expression matches the minute containing `unix_seconds`.

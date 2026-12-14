@@ -103,6 +103,7 @@ async fn round_trip(executor: CommandExecutor, scratch_host: &str, tag: &str) {
         region: "us-east-1".into(),
         endpoint: format!("http://127.0.0.1:{}", std::env::var("E2E_MINIO_PORT").unwrap()),
         provider: Some("MINIO".into()),
+        passphrase: None,
     };
 
     psql("DROP TABLE IF EXISTS orders; CREATE TABLE orders(id int); INSERT INTO orders SELECT generate_series(1, 250)");

@@ -26,6 +26,7 @@ import {
 import { WizardField } from '../components/shared/StepTimeline';
 import { FormErrors } from '../components/shared/FormErrors';
 import { Button } from '../components/ui/button';
+import { Checkbox } from '../components/ui/checkbox';
 import {
     DropdownMenu,
     DropdownMenuContent,
@@ -63,6 +64,7 @@ interface Destination {
     region: string;
     endpoint?: string | null;
     access_key: string;
+    encryption_enabled: boolean;
     last_test_status?: string | null;
     last_tested_at?: string | null;
     created_at?: string;
@@ -178,7 +180,7 @@ function KebabMenu({ onTest, onEdit, onDelete }: { onTest: () => void; onEdit: (
     );
 }
 
-export default function Destinations({ destinations }: { destinations: Destination[] }) {
+export default function Destinations({ destinations, keyedIds }: { destinations: Destination[]; keyedIds: number[] }) {
     const [search, setSearch] = useState('');
     const [providerFilter, setProviderFilter] = useState<ProviderFilter>('All');
     const [testFilter, setTestFilter] = useState('all');
@@ -198,6 +200,8 @@ export default function Destinations({ destinations }: { destinations: Destinati
         endpoint: '',
         access_key: '',
         secret_access_key: '',
+        encryption_enabled: false,
+        encryption_key: '',
     });
 
     const testHttp = useHttp<{
@@ -257,6 +261,8 @@ export default function Destinations({ destinations }: { destinations: Destinati
             endpoint: '',
             access_key: '',
             secret_access_key: '',
+            encryption_enabled: false,
+            encryption_key: '',
         });
         setShowSecret(false);
         setFormTestStatus(undefined);
@@ -273,6 +279,8 @@ export default function Destinations({ destinations }: { destinations: Destinati
             endpoint: d.endpoint ?? '',
             access_key: d.access_key,
             secret_access_key: '',
+            encryption_enabled: d.encryption_enabled,
+            encryption_key: '',
         });
         setShowSecret(false);
         setFormTestStatus(undefined);
@@ -362,7 +370,10 @@ export default function Destinations({ destinations }: { destinations: Destinati
 
     const hasFilters = search.trim().length > 0 || providerFilter !== 'All';
     const selectedProviderMeta = PROVIDERS.find((p) => p.id === data.provider) ?? PROVIDERS[0];
+    const hasStoredKey = !!editing && keyedIds.includes(editing.id);
+    const needsKey = data.encryption_enabled && !hasStoredKey;
     const formReady =
+        (!needsKey || data.encryption_key.length >= 16) &&
         !!data.name.trim() &&
         !!data.bucket.trim() &&
         !!data.access_key.trim() &&
@@ -472,7 +483,11 @@ export default function Destinations({ destinations }: { destinations: Destinati
                                             </div>
                                         }
                                         title={d.name}
-                                        subtitle={providerLabel(d.provider)}
+                                        subtitle={
+                                            d.encryption_enabled
+                                                ? `${providerLabel(d.provider)} · Encrypted`
+                                                : providerLabel(d.provider)
+                                        }
                                     >
                                         <div className="flex shrink-0 items-center gap-1">
                                             <KebabMenu
@@ -709,6 +724,44 @@ export default function Destinations({ destinations }: { destinations: Destinati
                                         </button>
                                     </div>
                                 </WizardField>
+
+                                <div className="flex items-start gap-2.5">
+                                    <Checkbox
+                                        id="dest-encryption"
+                                        className="mt-0.5"
+                                        checked={data.encryption_enabled}
+                                        onCheckedChange={(checked) => setData('encryption_enabled', checked)}
+                                    />
+                                    <label htmlFor="dest-encryption" className="flex flex-col gap-1 text-xs">
+                                        <span className="font-semibold text-foreground">Encrypt backups</span>
+                                        <span className="text-muted-foreground">
+                                            New backups are encrypted with rclone crypt before they are uploaded.
+                                            {hasStoredKey && ' The saved key is kept, so older backups stay readable.'}
+                                        </span>
+                                    </label>
+                                </div>
+
+                                {needsKey && (
+                                    <WizardField
+                                        label="Encryption Key"
+                                        htmlFor="dest-key"
+                                        required
+                                        error={errors.encryption_key}
+                                        hint="At least 16 characters. It cannot be changed later, and encrypted backups cannot be restored without it — keep a copy outside this panel."
+                                    >
+                                        <input
+                                            id="dest-key"
+                                            name="backup_encryption_key"
+                                            type={showSecret ? 'text' : 'password'}
+                                            autoComplete="new-password"
+                                            value={data.encryption_key}
+                                            onChange={(e) => setData('encryption_key', e.target.value)}
+                                            minLength={16}
+                                            className="h-9 w-full rounded-md border border-input bg-card px-3 font-mono text-sm text-foreground focus:border-ring focus:outline-none"
+                                            required
+                                        />
+                                    </WizardField>
+                                )}
                             </div>
                         </div>
 

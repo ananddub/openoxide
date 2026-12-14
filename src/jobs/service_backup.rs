@@ -9,13 +9,13 @@ use os::OsCli;
 use os::docker::DockerCli;
 use os::docker::query::filter::{ContainerFilter, ContainerStatus};
 use os::exec::CommandExecutor;
-use platform::utils::backup::database::{DatabaseDumper, S3Destination};
+use platform::utils::backup::database::{DatabaseDumper, ENCRYPTED_SUFFIX, S3Destination};
 use platform::utils::backup::retention::{self, StoredObject};
 use platform::utils::backup::volume::{VolumeBackup, VolumeBackupRunner, VolumeServiceTarget, VolumeSource};
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
-use crate::actions::backups::{logical_dump, redact, s3_destination, target, volume_source};
+use crate::actions::backups::{logical_dump, target, volume_source};
 use crate::actions::deployments::operation_lock;
 use crate::models::{
     Deployment, DeploymentStatus, InAppNotification, NotificationLevel, Project, ScheduleStatus, Service,
@@ -112,12 +112,18 @@ impl RunServiceBackup {
         let database = restoring.and_then(|run| run.database_name.clone());
         let dump = logical_dump(&service, &backup, &volume)
             .map(|dump| dump.map(|dump| dump.with_database(database.as_deref())));
-        let restoring_dump = backup.compose_service.is_some() || !restored_key.ends_with(".tar");
+        let restoring_dump = backup.compose_service.is_some()
+            || !restored_key
+                .strip_suffix(ENCRYPTED_SUFFIX)
+                .unwrap_or(&restored_key)
+                .ends_with(".tar");
         let object_key = match self.operation {
             // Redis keeps serving from its append-only file, so only a copy of its directory restores it.
             BackupOperation::Backup => match &dump {
-                Some(Ok(dump)) if !is_redis(dump) => new_key(&backup, "database-backups", dump.dumper.file_extension()),
-                _ => new_key(&backup, "volume-backups", "tar"),
+                Some(Ok(dump)) if !is_redis(dump) => {
+                    new_key(&backup, "database-backups", dump.dumper.file_extension()) + destination.object_suffix()
+                }
+                _ => new_key(&backup, "volume-backups", "tar") + destination.object_suffix(),
             },
             BackupOperation::Restore => restored_key,
         };
@@ -133,7 +139,8 @@ impl RunServiceBackup {
             if logical && backup.compose_service.is_some() && matches!(executor, CommandExecutor::Agent(_)) {
                 executor = server.ssh_command_executor().await?;
             }
-            let s3 = s3_destination(&destination);
+            let s3 = destination.s3();
+            destination.readable(&object_key)?;
             let keep_latest = usize::try_from(backup.keep_latest).unwrap_or_default();
             // A database directory is copied while stopped; a logical dump is taken from the live
             // container, which is also how old `.tar` backups of a database stay restorable.
@@ -192,10 +199,10 @@ impl RunServiceBackup {
         }
         .map(|(warning, stored)| Outcome {
             object_key,
-            warning: warning.map(|warning| redact(warning, &destination)),
+            warning: warning.map(|warning| destination.redact(warning)),
             stored,
         })
-        .map_err(|error| redact(error, &destination));
+        .map_err(|error| destination.redact(error));
 
         self.record(&backup, result).await
     }

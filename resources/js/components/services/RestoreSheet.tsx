@@ -79,7 +79,9 @@ function RestoreForm({
 
     const chosen = stored.find((r) => String(r.id) === source);
     const key = source === BROWSE ? objectKey.trim() : source === LAST ? backup.last_object_key : chosen?.object_key;
-    const isArchive = !!key?.endsWith('.tar') && !backup.compose_service;
+    // An encrypted object keeps a `.bin` suffix over the name of what it holds.
+    const contents = key?.replace(/\.bin$/, '');
+    const isArchive = !!contents?.endsWith('.tar') && !backup.compose_service;
     const volumes = volumeOptions(service, mounts);
     if (backup.volume_name && !volumes.some((v) => v.value === backup.volume_name)) {
         volumes.push({ value: backup.volume_name, label: backup.volume_name });
@@ -247,7 +249,7 @@ function RestoreForm({
                         />
                     </div>
                 )}
-                {!isArchive && key && !key.endsWith('.rdb.gz') && (
+                {!isArchive && key && !contents?.endsWith('.rdb.gz') && (
                     <label className="flex flex-col gap-1.5">
                         <span className="text-xs font-medium text-foreground">Restore into database</span>
                         <input

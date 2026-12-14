@@ -12,6 +12,7 @@ pub mod local_server;
 pub mod mail;
 pub mod notification_providers;
 pub mod notifications;
+pub mod panel_backup;
 pub mod proxy;
 pub mod public_ip;
 pub mod registry;

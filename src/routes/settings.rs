@@ -1,8 +1,10 @@
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    account_sessions, api_tokens, notification_reads, notifications, settings, system_update_checks, system_updates,
+    account_sessions, api_tokens, notification_reads, notifications, panel_backup_runs, panel_backups, settings,
+    system_update_checks, system_updates,
 };
+use crate::routes::backup_limit;
 
 pub fn routes(route: &mut Router) {
     route.get("/settings", settings::show);
@@ -14,6 +16,11 @@ pub fn routes(route: &mut Router) {
     route.delete("/settings/sessions/{key}", account_sessions::destroy);
     route.delete("/settings/sessions", account_sessions::destroy_others);
     route.get("/settings/audit/export", settings::export_audit);
+    route.get("/settings/panel-backup", panel_backups::show);
+    route.put("/settings/panel-backup", panel_backups::update);
+    route
+        .post("/settings/panel-backup/runs", panel_backup_runs::store)
+        .middleware(backup_limit());
     route.get("/settings/api-tokens", api_tokens::index);
     route.post("/settings/api-tokens", api_tokens::store);
     route.delete("/settings/api-tokens/{id}", api_tokens::destroy);

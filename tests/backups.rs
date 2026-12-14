@@ -190,6 +190,7 @@ fn destination() -> S3Destination {
         region: "auto".into(),
         endpoint: String::new(),
         provider: None,
+        passphrase: None,
     }
 }
 
@@ -1090,4 +1091,34 @@ async fn a_bucket_folder_is_listed_with_full_keys() {
     assert_eq!(objects[0].key, "database-backups/service-1/backup-1/new.dump.gz");
     assert_eq!(objects[0].size, 42);
     assert!(bucket.commands.lock().unwrap()[0].contains("--recursive"));
+}
+
+#[laravel::test]
+async fn an_encrypted_object_is_transferred_through_rclone_crypt(_app: Application) -> laravel::Result<()> {
+    let recorder = Arc::new(Recorder::default());
+    let executor = CommandExecutor::Agent(AgentExecutor::new(recorder.clone()));
+    let destination = S3Destination {
+        passphrase: Some("correct horse battery staple".into()),
+        ..destination()
+    };
+    transfer(
+        &executor,
+        BackupOperation::Backup,
+        1,
+        "web_data",
+        &destination,
+        "p/one.tar.bin",
+        false,
+    )
+    .await
+    .unwrap();
+
+    let commands = recorder.commands.lock().unwrap().clone();
+    let upload = commands.iter().find(|line| line.contains("copyto")).unwrap();
+    assert!(upload.contains("RCLONE_CONFIG_DEST_CRYPT_TYPE=crypt"), "{upload}");
+    assert!(upload.contains("RCLONE_CONFIG_DEST_CRYPT_REMOTE=dest_wrapped_s3:backups/"));
+    assert!(upload.trim_end().ends_with("dest_crypt:p/one.tar"), "{upload}");
+    assert!(!upload.contains("horse"), "the passphrase must be obscured");
+
+    Ok(())
 }

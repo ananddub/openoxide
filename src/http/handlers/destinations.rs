@@ -3,11 +3,12 @@ use laravel::http::Json;
 use laravel::inertia::{self, Page, props};
 use laravel::model::{create, update};
 use laravel::prelude::*;
+use laravel::validation::InvalidInput;
 
 use crate::events::AuditRecorded;
 use crate::http::dto::connection_test::ConnectionTest;
 use crate::http::dto::destinations::{StoreDestination, TestDestinationInput, UpdateDestination};
-use crate::models::{Destination, DestinationPolicy, ServiceBackup, User};
+use crate::models::{Destination, DestinationPolicy, PanelBackup, ServiceBackup, User};
 use crate::services::s3;
 
 pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
@@ -20,6 +21,7 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
     Ok(inertia::render(
         "Destinations",
         props! {
+            keyedIds => destinations.iter().filter(|d| d.passphrase().is_some()).map(|d| d.id).collect::<Vec<_>>(),
             destinations => destinations,
         },
     ))
@@ -32,6 +34,7 @@ pub async fn store(
     let name = form.name.as_str();
     let provider = form.provider.as_deref().unwrap_or("aws");
     let region = form.region.as_deref().unwrap_or("us-east-1");
+    let encryption_enabled = form.encryption_enabled.unwrap_or_default();
 
     create!(Destination {
         user_id: user.id,
@@ -42,6 +45,8 @@ pub async fn store(
         endpoint: form.endpoint.as_deref(),
         access_key: &form.access_key,
         secret_access_key: &form.secret_access_key,
+        encryption_enabled: encryption_enabled,
+        encryption_key: form.encryption_key.as_deref().filter(|_| encryption_enabled),
     })
     .await?;
 
@@ -92,6 +97,27 @@ pub async fn update(
         .secret_access_key
         .clone()
         .unwrap_or_else(|| destination.secret_access_key.to_string());
+    let encryption_enabled = form
+        .encryption_enabled
+        .present()
+        .copied()
+        .unwrap_or(destination.encryption_enabled);
+    let stored_key = destination.passphrase().map(str::to_string);
+    let sent_key = form.encryption_key.clone().filter(|key| !key.is_empty());
+    let mut errors = InvalidInput::new();
+    if stored_key.is_some() && sent_key.is_some() && stored_key != sent_key {
+        errors.add(
+            "encryption_key",
+            "The encryption key cannot be changed: existing backups need it.",
+        );
+    }
+    if encryption_enabled && stored_key.is_none() && sent_key.is_none() {
+        errors.add("encryption_key", "An encryption key is required to encrypt backups.");
+    }
+    if !errors.is_empty() {
+        return Err(errors.into());
+    }
+    let encryption_key = stored_key.or(sent_key.filter(|_| encryption_enabled));
 
     update!(destination {
         name: &name,
@@ -101,6 +127,8 @@ pub async fn update(
         endpoint: endpoint.as_deref(),
         access_key: &access_key,
         secret_access_key: &secret_access_key,
+        encryption_enabled: encryption_enabled,
+        encryption_key: encryption_key.as_deref(),
         last_test_status: None::<String>,
         last_tested_at: None::<laravel::time::Timestamp>,
     })
@@ -128,6 +156,16 @@ pub async fn destroy(Authenticated(user): Authenticated<User>, destination: Dest
     if backups > 0 {
         let message = format!("Delete failed: {backups} backup(s) are stored in this destination.");
         return Ok(redirect!(index).with("status", message));
+    }
+    if PanelBackup::query()
+        .filter(PanelBackup::destination_id.eq(destination.id))
+        .exists()
+        .await?
+    {
+        return Ok(redirect!(index).with(
+            "status",
+            "Delete failed: the panel backup is stored in this destination.",
+        ));
     }
     let name = destination.name.clone();
     destination.delete().await?;

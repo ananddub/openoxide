@@ -177,7 +177,7 @@ impl<'a> VolumeBackupRunner<'a> {
                 .source(RcloneTarget::Local {
                     path: format!("{STAGING_DIR}/{file}"),
                 })
-                .destination(self.destination.to_rclone_target(object_key))
+                .destination(self.destination.to_object_target(object_key))
                 .execute_cancelled(self.executor, cancel)
                 .await
                 .and_then(succeeded)
@@ -197,7 +197,7 @@ impl<'a> VolumeBackupRunner<'a> {
         let tar = ["tar", "xf", &format!("/stage/{file}"), "-C", "/volume_data"];
         let result = async {
             let download = RcloneBuilder::new(RcloneCommand::Copyto)
-                .source(self.destination.to_rclone_target(object_key))
+                .source(self.destination.to_object_target(object_key))
                 .destination(RcloneTarget::Local {
                     path: format!("{STAGING_DIR}/{file}"),
                 })
@@ -253,7 +253,7 @@ impl<'a> VolumeBackupRunner<'a> {
         if self.stages() {
             return self.stage_to_s3(object_key, cancel).await;
         }
-        let rclone_target = self.destination.to_rclone_target(object_key);
+        let rclone_target = self.destination.to_object_target(object_key);
 
         let rclone = RcloneBuilder::new(RcloneCommand::Rcat).destination(rclone_target);
 
@@ -325,7 +325,7 @@ impl<'a> VolumeBackupRunner<'a> {
         if self.stages() {
             return self.stage_from_s3(object_key, mount, cancel).await;
         }
-        let rclone_target = self.destination.to_rclone_target(object_key);
+        let rclone_target = self.destination.to_object_target(object_key);
 
         let rclone = RcloneBuilder::new(RcloneCommand::Cat).source(rclone_target);
 

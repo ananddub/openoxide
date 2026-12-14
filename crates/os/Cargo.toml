@@ -24,6 +24,8 @@ libc = "0.2"
 getrandom = "0.3"
 zeroize = "1.9.0"
 base64 = "0.22"
+aes = "0.8"
+ctr = "0.9"
 uuid = { version = "1.2.2", features = ["v4", "serde"] }
 chrono = { version = "0.4.45", features = ["serde"] }
 sh_macros = { version = "0.1.0", path = "../sh_macros" }
