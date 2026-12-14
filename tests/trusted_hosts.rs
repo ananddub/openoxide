@@ -11,6 +11,7 @@ async fn production_serves_any_host_header() {
             config.app.url = "http://example.org:18000".into();
         })
         .create();
+    app.command("migrate --force").await.assert_successful();
 
     for host in [
         "16.178.136.229:8000",
