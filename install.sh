@@ -11,7 +11,8 @@
 #              refuses root) and wires OPENOXIDE_CURRENT_HOST* into .env (skip with OPENOXIDE_LOCAL_HOST=0;
 #              pick the account with OPENOXIDE_CURRENT_HOST_USER).
 #   --binary   Download the release tarball, verify its sha256, install to /opt/openoxide and run it as the
-#              `openoxide` systemd service (needs systemd, curl, tar; root or sudo).
+#              `openoxide` systemd service (needs systemd, curl, tar; root or sudo). Sets up the local "Host" the
+#              same way as Docker mode, with the key in <dir>/storage/app/local-ssh and the panel on 127.0.0.1.
 #   --docker   Same as the default. OPENOXIDE_INSTALL_MODE=docker|binary also selects the mode.
 # Options via environment: PORT (8000), TUNNEL_PORT (7443, docker), OPENOXIDE_HOST (address the panel is reached on),
 #   OPENOXIDE_VERSION (latest), OPENOXIDE_DIR (/opt/openoxide for binary; ~/openoxide, or the running install, for
@@ -31,7 +32,7 @@ for arg in "$@"; do
     case "$arg" in
         --docker) mode=docker ;;
         --binary) mode=binary ;;
-        -h|--help) sed -n '2,19p' "${BASH_SOURCE[0]:-$0}" 2>/dev/null || true; exit 0 ;;
+        -h|--help) sed -n '2,20p' "${BASH_SOURCE[0]:-$0}" 2>/dev/null || true; exit 0 ;;
         *) echo "unknown argument: $arg (use --binary or --docker)" >&2; exit 2 ;;
     esac
 done
@@ -52,10 +53,10 @@ case "$mode" in docker|binary) ;; *) die "unknown mode '$mode' (docker or binary
 
 # Address the panel is reached on (APP_URL, sslip.io domains, remote hosts dialing back).
 # Prefer the public IP (cloud VMs behind 1:1 NAT only expose a private IP locally), then LAN IP, then localhost.
-is_ip() { printf '%s' "$1" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$'; }
+is_ip() { grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$' <<<"$1"; }
 is_ipv6() { case "$1" in *[!0-9a-fA-F:.]*) return 1 ;; *:*:*) return 0 ;; *) return 1 ;; esac; }
 is_public_ipv4() {
-    is_ip "$1" && ! printf '%s' "$1" | grep -Eq '^(0\.|10\.|127\.|169\.254\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.|2(2[4-9]|[3-5][0-9])\.)'
+    is_ip "$1" && ! grep -Eq '^(0\.|10\.|127\.|169\.254\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.|2(2[4-9]|[3-5][0-9])\.)' <<<"$1"
 }
 # IPv6 literals need brackets inside a URL.
 url_of() { if is_ipv6 "$1"; then printf 'http://[%s]:%s' "$1" "$2"; else printf 'http://%s:%s' "$1" "$2"; fi; }
@@ -74,7 +75,7 @@ lan_ip="$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\
 host="${OPENOXIDE_HOST:-}"
 host="${host#[}"; host="${host%]}"
 case "$host" in */*|*" "*) die "OPENOXIDE_HOST is a bare IP or domain, without http:// or a path" ;; esac
-! printf '%s' "$host" | grep -Eq '^[^:]+:[0-9]+$' || die "OPENOXIDE_HOST must not include a port; use PORT=..."
+! grep -Eq '^[^:]+:[0-9]+$' <<<"$host" || die "OPENOXIDE_HOST must not include a port; use PORT=..."
 if [ -z "$host" ] && command -v curl >/dev/null 2>&1; then
     host="$(lookup_ip -4 is_ip https://api.ipify.org https://checkip.amazonaws.com https://ifconfig.me)"
     [ -n "$host" ] || host="$(lookup_ip -6 is_ipv6 https://api6.ipify.org https://icanhazip.com)"
@@ -187,7 +188,7 @@ ensure_docker() {
     install_compose_plugin
     "${docker_cmd[@]}" compose version || die "the docker compose plugin is missing: https://docs.docker.com/compose/install/linux/"
     # Non-root users: join the docker group for future shells (this run keeps using sudo docker).
-    if [ "$(id -u)" -ne 0 ] && [ "${docker_cmd[0]}" = sudo ] && getent group docker >/dev/null 2>&1 && ! id -nG | tr ' ' '\n' | grep -qx docker; then
+    if [ "$(id -u)" -ne 0 ] && [ "${docker_cmd[0]}" = sudo ] && getent group docker >/dev/null 2>&1 && [[ " $(id -nG) " != *" docker "* ]]; then
         as_root usermod -aG docker "${USER:-$(id -un)}" \
             && echo "Added ${USER:-$(id -un)} to the docker group (takes effect on next login)." || true
     fi
@@ -204,9 +205,11 @@ valid_port() {
     [ "$2" -ge 1 ] && [ "$2" -le 65535 ] || die "$1 must be between 1 and 65535, not $2"
 }
 
-# Lets the panel container manage this machine as the local "Host" over SSH (host.docker.internal -> host sshd).
-# Idempotent: reuses the key, never duplicates the authorized_keys entry, only appends missing .env values.
-# Skip with OPENOXIDE_LOCAL_HOST=0.
+# The file holding the panel's settings, and the address its SSH logins come from: a container on the docker
+# bridge by default. Binary mode overrides both.
+envfile=.env
+ssh_client=172.17.0.2
+
 install_ssh_server() {
     { command -v sshd >/dev/null 2>&1 || [ -x /usr/sbin/sshd ]; } && return 0
     echo "Installing the OpenSSH server..."
@@ -224,7 +227,7 @@ sshd_bin() { command -v sshd 2>/dev/null || { [ -x /usr/sbin/sshd ] && echo /usr
 # Values of one `sshd -T` setting, one per line.
 sshd_values() { printf '%s\n' "$1" | awk -v key="$2" '$1 == key { for (i = 2; i <= NF; i++) print $i }'; }
 
-# True when $1 matches one of the sshd patterns on stdin; `user@host` entries must also match the docker bridge.
+# True when $1 matches one of the sshd patterns on stdin; `user@host` entries must also match the panel's address.
 name_matches() {
     local pattern
     while read -r pattern; do
@@ -232,7 +235,7 @@ name_matches() {
         case "$pattern" in
             *@*)
                 # shellcheck disable=SC2053  # sshd patterns are globs
-                [[ 172.17.0.2 == ${pattern#*@} ]] || continue
+                [[ $ssh_client == ${pattern#*@} ]] || continue
                 pattern="${pattern%@*}" ;;
         esac
         # shellcheck disable=SC2053
@@ -241,11 +244,11 @@ name_matches() {
     return 1
 }
 
-# Whether sshd lets this user log in with a key from a container (PermitRootLogin, Allow/Deny Users/Groups).
+# Whether sshd lets this user log in with a key from the panel (PermitRootLogin, Allow/Deny Users/Groups).
 ssh_can_login() {
     local user="$1" sshd="$2" conf list group allowed=""
     getent passwd "$user" >/dev/null 2>&1 || return 1
-    conf="$(as_root "$sshd" -T -C "user=$user,host=localhost,addr=172.17.0.2" 2>/dev/null || true)"
+    conf="$(as_root "$sshd" -T -C "user=$user,host=localhost,addr=$ssh_client" 2>/dev/null || true)"
     [ -n "$conf" ] || return 1
     if [ "$user" = root ]; then
         case "$(sshd_values "$conf" permitrootlogin)" in no|forced-commands-only) return 1 ;; esac
@@ -264,7 +267,7 @@ ssh_can_login() {
 # The account the panel logs in as: the saved one while it still works, else root, else the sudo user.
 detect_ssh_user() {
     local user
-    for user in "${OPENOXIDE_CURRENT_HOST_USER:-$(env_get .env OPENOXIDE_CURRENT_HOST_USER)}" root "${SUDO_USER:-}" "$(id -un)"; do
+    for user in "${OPENOXIDE_CURRENT_HOST_USER:-$(env_get "$envfile" OPENOXIDE_CURRENT_HOST_USER)}" root "${SUDO_USER:-}" "$(id -un)"; do
         if [ -n "$user" ] && ssh_can_login "$user" "$1"; then printf '%s\n' "$user"; return 0; fi
         # An explicitly requested user is never swapped for another one.
         [ -z "${OPENOXIDE_CURRENT_HOST_USER:-}" ] || return 1
@@ -297,8 +300,12 @@ join_docker_group() {
     else as_root addgroup "$user" docker; fi
 }
 
+# Lets the panel manage this machine as the local "Host" over SSH: from its container via host.docker.internal, or
+# directly over loopback in binary mode. Idempotent: reuses the key, never duplicates the authorized_keys entry,
+# only fills in missing settings. Skip with OPENOXIDE_LOCAL_HOST=0.
 provision_local_host() {
-    local dir="$1" keydir="$1/local-ssh"
+    local keydir="$1" address=host.docker.internal key_path=/run/openoxide/local-ssh/id_ed25519
+    [ "$mode" != binary ] || { address=127.0.0.1; key_path="$keydir/id_ed25519"; }
     [ "${OPENOXIDE_LOCAL_HOST:-1}" != 0 ] || return 0
     [ "$(uname -s)" = Linux ] || { echo "Skipping local Host SSH setup (Linux only); add this machine under Servers."; return 0; }
     if in_container && [ "${OPENOXIDE_LOCAL_HOST:-}" != 1 ]; then
@@ -331,7 +338,7 @@ provision_local_host() {
         return 0
     }
 
-    # Keypair owned by root, mounted read-only into the container.
+    # Keypair owned by root; Docker mode mounts it read-only into the container.
     as_root mkdir -p "$keydir"
     as_root chmod 700 "$keydir"
     as_root test -s "$keydir/id_ed25519" || {
@@ -346,52 +353,71 @@ provision_local_host() {
     authorize_key "$user" "$pub" || { echo "warning: could not authorize the panel's SSH key for $user." >&2; return 0; }
     join_docker_group "$user" || echo "warning: could not add $user to the docker group." >&2
 
-    # Containers reach sshd through the docker bridge; ufw drops that unless allowed.
+    # Containers reach sshd through the docker bridge; ufw drops that unless allowed (loopback always passes).
     local ssh_port
     ssh_port="$(printf '%s\n' "$sshd_conf" | awk '$1 == "port" { print $2; exit }')"; ssh_port="${ssh_port:-22}"
-    if command -v ufw >/dev/null 2>&1 && as_root ufw status | grep '^Status: active' >/dev/null; then
+    if [ "$mode" = docker ] && command -v ufw >/dev/null 2>&1 && as_root ufw status | grep '^Status: active' >/dev/null; then
         as_root ufw allow from 172.16.0.0/12 to any port "$ssh_port" proto tcp comment openoxide-local || true
     fi
 
     # Values the operator set win; blank ones (copied from .env.example) are filled in.
-    set_env() { [ -n "$(env_get .env "$1")" ] || env_set .env "$1" "$2"; }
-    set_env OPENOXIDE_CURRENT_HOST host.docker.internal
+    set_env() { [ -n "$(env_get "$envfile" "$1")" ] || env_set "$envfile" "$1" "$2"; }
+    set_env OPENOXIDE_CURRENT_HOST "$address"
     set_env OPENOXIDE_CURRENT_HOST_PORT "$ssh_port"
     set_env OPENOXIDE_CURRENT_HOST_USER "$user"
     set_env OPENOXIDE_CURRENT_HOST_OWNER_ID 1
-    set_env OPENOXIDE_CURRENT_HOST_KEY /run/openoxide/local-ssh/id_ed25519
-    set_env OPENOXIDE_LOCAL_SSH_DIR "$keydir"
+    set_env OPENOXIDE_CURRENT_HOST_KEY "$key_path"
+    [ "$mode" = binary ] || set_env OPENOXIDE_LOCAL_SSH_DIR "$keydir"
     # sshd may have moved to another port, or stopped accepting the saved user, since the last run.
-    if [ "$(env_get .env OPENOXIDE_CURRENT_HOST)" = host.docker.internal ]; then
-        env_set .env OPENOXIDE_CURRENT_HOST_PORT "$ssh_port"
-        env_set .env OPENOXIDE_CURRENT_HOST_USER "$user"
+    if [ "$(env_get "$envfile" OPENOXIDE_CURRENT_HOST)" = "$address" ]; then
+        env_set "$envfile" OPENOXIDE_CURRENT_HOST_PORT "$ssh_port"
+        env_set "$envfile" OPENOXIDE_CURRENT_HOST_USER "$user"
     fi
     echo "Local Host SSH ready (key login as $user on port $ssh_port)."
 }
 
+local_host_configured() {
+    [ "${OPENOXIDE_LOCAL_HOST:-1}" != 0 ] && [ -n "$(env_get "$envfile" OPENOXIDE_CURRENT_HOST)" ]
+}
+
+# Runs the installed binary the way the service does: from its directory, with .env loaded.
+run_panel() {
+    # shellcheck disable=SC2016  # $1 and $@ expand in the inner shell
+    as_root bash -c 'cd "$1" && shift && set -a && . ./.env && set +a && exec ./openoxide-laravel "$@"' _ "$@"
+}
+
 verify_local_host() {
-    [ "${OPENOXIDE_LOCAL_HOST:-1}" != 0 ] && [ -n "$(env_get .env OPENOXIDE_CURRENT_HOST)" ] || return 0
-    local port user check=(true)
-    port="$(env_get .env OPENOXIDE_CURRENT_HOST_PORT)"
-    user="$(env_get .env OPENOXIDE_CURRENT_HOST_USER)"; user="${user:-root}"
+    local_host_configured || return 0
+    local address port user from="the panel" check=(true) ssh key
+    address="$(env_get "$envfile" OPENOXIDE_CURRENT_HOST)"
+    port="$(env_get "$envfile" OPENOXIDE_CURRENT_HOST_PORT)"
+    user="$(env_get "$envfile" OPENOXIDE_CURRENT_HOST_USER)"; user="${user:-root}"
     [ "$user" = root ] || check=(sudo -n true)
-    if "${docker_cmd[@]}" compose -f compose.yml exec -T panel ssh -i /run/openoxide/local-ssh/id_ed25519 \
-        -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 -o LogLevel=ERROR \
-        -p "${port:-22}" "$user@host.docker.internal" "${check[@]}" </dev/null; then
-        echo "Local Host reachable from the panel container as $user."
-    elif [ "$user" = root ]; then
-        echo "warning: the panel container could not SSH to the host (port ${port:-22}); check sshd and the firewall." >&2
+    if [ "$mode" = binary ]; then
+        ssh=(as_root ssh)
+        key="$(env_get "$envfile" OPENOXIDE_CURRENT_HOST_KEY)"
     else
-        echo "warning: the panel container could not SSH to the host and run sudo as $user (port ${port:-22})." >&2
+        ssh=("${docker_cmd[@]}" compose -f compose.yml exec -T panel ssh)
+        key=/run/openoxide/local-ssh/id_ed25519
+        from="the panel container"
+    fi
+    if "${ssh[@]}" -i "$key" -o IdentitiesOnly=yes \
+        -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 -o LogLevel=ERROR \
+        -p "${port:-22}" "$user@$address" "${check[@]}" </dev/null; then
+        echo "Local Host reachable from $from as $user."
+    elif [ "$user" = root ]; then
+        echo "warning: $from could not SSH to the host (port ${port:-22}); check sshd and the firewall." >&2
+    else
+        echo "warning: $from could not SSH to the host and run sudo as $user (port ${port:-22})." >&2
         echo "         The panel needs passwordless sudo: echo '$user ALL=(ALL) NOPASSWD:ALL' | sudo tee /etc/sudoers.d/openoxide" >&2
     fi
 }
 
 # Fresh installs have no account yet, and the panel sets the host up itself after registration. On re-runs this
-# (re)queues the setup for a local host agent that never connected.
+# (re)queues the setup for a local host agent that never connected. Takes the command that runs `host:local`.
 setup_local_agent() {
-    [ "${OPENOXIDE_LOCAL_HOST:-1}" != 0 ] && [ -n "$(env_get .env OPENOXIDE_CURRENT_HOST)" ] || return 0
-    "${docker_cmd[@]}" compose -f compose.yml run --rm --no-deps -T panel host:local </dev/null \
+    local_host_configured || return 0
+    "$@" host:local </dev/null \
         || echo "warning: could not queue the local host setup; open Servers and run Setup Server." >&2
 }
 
@@ -486,7 +512,7 @@ ENV
         echo "Recorded OPENOXIDE_PUBLIC_IP=$host in $dir/.env."
     fi
     # Optional extra: a failure here must never stop the panel from starting.
-    provision_local_host "$dir" || echo "warning: local Host SSH setup did not complete; add this machine manually under Servers." >&2
+    provision_local_host "$dir/local-ssh" || echo "warning: local Host SSH setup did not complete; add this machine manually under Servers." >&2
 
     local image
     image="${OPENOXIDE_IMAGE:-$(env_get .env OPENOXIDE_IMAGE)}"
@@ -506,7 +532,7 @@ ENV
         die "the panel did not start or become healthy (see the logs above), then re-run this installer"
     fi
     verify_local_host
-    setup_local_agent
+    setup_local_agent "${d[@]}" compose -f compose.yml run --rm --no-deps -T panel
 
     local url
     url="$(env_get .env APP_URL)"
@@ -557,11 +583,18 @@ install_binary() {
     local pkg="$tmp/$name"
     [ -x "$pkg/openoxide-laravel" ] || die "release tarball has no openoxide-laravel binary"
 
-    local port="${PORT:-$($sudo cat "$dir/.env" 2>/dev/null | sed -n 's/^PORT=//p' | tail -n1)}"
+    # .env is root's: read and edit a private copy, then write it back.
+    envfile="$tmp/env"
+    ssh_client=127.0.0.1
+    : > "$envfile"
+    ! $sudo test -f "$dir/.env" || $sudo cat "$dir/.env" > "$envfile"
+
+    local port="${PORT:-$(env_get "$envfile" PORT)}"
     port="${port:-8000}"
     local listen
-    listen="$($sudo cat "$dir/.env" 2>/dev/null | sed -n 's/^OPENOXIDE_TUNNEL_LISTEN=//p' | tail -n1 || true)"
-    $sudo test -f "$dir/.env" || listen=0.0.0.0:7443
+    listen="$(env_get "$envfile" OPENOXIDE_TUNNEL_LISTEN)"
+    local existing=1
+    $sudo test -f "$dir/.env" || { existing=0; listen=0.0.0.0:7443; }
 
     $sudo systemctl stop openoxide 2>/dev/null || true
     # With our service stopped, any listener left belongs to something else.
@@ -583,7 +616,7 @@ install_binary() {
     $sudo mkdir -p "$dir/storage/app"
     $sudo cp -r "$pkg/storage/app/agent" "$dir/storage/app/agent"
 
-    if ! $sudo test -f "$dir/.env"; then
+    if [ "$existing" = 0 ]; then
         local key
         key="$("$pkg/openoxide-laravel" key:generate --show)"
         $sudo install -m 600 /dev/null "$dir/.env"
@@ -613,13 +646,18 @@ REVERB_SERVER_PORT=8080
 OPENOXIDE_TUNNEL_LISTEN=0.0.0.0:7443
 ENV
         echo "Created $dir/.env (APP_URL=$(url_of "$host" "$port"))."
-    elif [ -n "${PORT:-}${OPENOXIDE_HOST:-}" ]; then
-        # The file is root's: edit a private copy and write it back.
-        $sudo cat "$dir/.env" > "$tmp/env"
-        apply_address "$tmp/env" "$port"
-        env_set "$tmp/env" SERVER_PORT "$port"
-        $sudo tee "$dir/.env" < "$tmp/env" >/dev/null
     fi
+    $sudo cat "$dir/.env" > "$envfile"
+    if [ "$existing" = 1 ] && [ -n "${PORT:-}${OPENOXIDE_HOST:-}" ]; then
+        apply_address "$envfile" "$port"
+        env_set "$envfile" SERVER_PORT "$port"
+    fi
+    if is_public_ipv4 "$host" && { [ -n "${OPENOXIDE_HOST:-}" ] || [ -z "$(env_get "$envfile" OPENOXIDE_PUBLIC_IP)" ]; }; then
+        env_set "$envfile" OPENOXIDE_PUBLIC_IP "$host"
+        echo "Recorded OPENOXIDE_PUBLIC_IP=$host in $dir/.env."
+    fi
+    provision_local_host "$dir/storage/app/local-ssh" || echo "warning: local Host SSH setup did not complete; add this machine manually under Servers." >&2
+    $sudo tee "$dir/.env" < "$envfile" >/dev/null
     $sudo touch "$dir/storage/database.sqlite"
 
     $sudo tee /etc/systemd/system/openoxide.service >/dev/null <<UNIT
@@ -643,15 +681,16 @@ LimitNOFILE=65536
 WantedBy=multi-user.target
 UNIT
     echo "Running migrations..."
-    # shellcheck disable=SC2016  # $1 expands in the inner shell
-    $sudo bash -c 'cd "$1" && set -a && . ./.env && set +a && ./openoxide-laravel migrate --force' _ "$dir" || die "migrate failed"
+    run_panel "$dir" migrate --force || die "migrate failed"
     $sudo systemctl daemon-reload
     $sudo systemctl enable --now openoxide
 
     local url
-    url="$($sudo sed -n 's/^APP_URL=//p' "$dir/.env" | tail -n1)"
+    url="$(env_get "$envfile" APP_URL)"
     echo "Waiting for the panel..."
     wait_http "http://127.0.0.1:${port}/up" || die "the panel did not become healthy; see: journalctl -u openoxide -n 50"
+    verify_local_host
+    setup_local_agent run_panel "$dir"
     cat <<MSG
 
 OpenOxide is running: ${url:-$(url_of "$host" "$port")}
