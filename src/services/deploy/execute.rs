@@ -1,5 +1,3 @@
-use std::sync::atomic::AtomicBool;
-
 use laravel::storage;
 use os::OsCli;
 use os::archive::tar::TarCompression;
@@ -12,7 +10,7 @@ use tokio_util::sync::CancellationToken;
 use super::archive::{self, ArchiveKind, MAX_ARCHIVE_BYTES};
 use super::plan::{ComposePlan, ComposeSource, ContainerPlan, DeployPlan, DropSource, Released};
 use super::registry::RegistryLogin;
-use super::rollout::{STARTUP_LOG_LINES, roll_out, sync_repository};
+use super::rollout::{STARTUP_LOG_LINES, Swap, roll_out, sync_repository};
 use super::source::RepositoryAuth;
 use super::stack::{self, is_stale_network_error};
 use crate::jobs::deploy_log::DeployLog;
@@ -307,7 +305,7 @@ pub(crate) async fn execute(
     plan: &DeployPlan,
     executor: &CommandExecutor,
     auth: Option<&RepositoryAuth>,
-    swapping: &AtomicBool,
+    swap: &Swap,
     uploader: &ServerExecutor,
     log: &mut DeployLog,
 ) -> Result<(), String> {
@@ -352,7 +350,7 @@ pub(crate) async fn execute(
 
             ensure_network(&docker).await?;
             write_mount_files(&cli, container).await?;
-            roll_out(&docker, container, swapping, log).await?;
+            roll_out(&docker, container, swap, log).await?;
             log.step(ready_summary(container)).await;
         }
         DeployPlan::Compose(compose) => {
@@ -412,7 +410,7 @@ pub(crate) async fn execute(
             // Pulled before the rollout so the old container keeps serving during the download.
             pull_image(&docker, &container.image, log).await;
             write_mount_files(&cli, container).await?;
-            roll_out(&docker, container, swapping, log).await?;
+            roll_out(&docker, container, swap, log).await?;
             log.step(ready_summary(container)).await;
         }
         DeployPlan::Release { container } => {
@@ -424,7 +422,7 @@ pub(crate) async fn execute(
                 .map_err(|e| format!("The image is no longer on this server: {e}"))?;
             ensure_network(&docker).await?;
             write_mount_files(&cli, container).await?;
-            roll_out(&docker, container, swapping, log).await?;
+            roll_out(&docker, container, swap, log).await?;
             log.step(ready_summary(container)).await;
         }
         DeployPlan::Database { data_dir, container } => {
@@ -433,7 +431,7 @@ pub(crate) async fn execute(
             // Pulled before the rollout so the old container keeps serving during the download.
             pull_image(&docker, &container.image, log).await;
             write_mount_files(&cli, container).await?;
-            roll_out(&docker, container, swapping, log).await?;
+            roll_out(&docker, container, swap, log).await?;
             log.step(ready_summary(container)).await;
         }
     }

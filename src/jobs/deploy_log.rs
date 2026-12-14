@@ -68,7 +68,9 @@ impl DeployLog {
     async fn save(&self) {
         let logs = self.contents();
         let saved = db::transaction_with_attempts(3, async |_| {
-            if let Some(mut deployment) = lock_in(self.deployment_id, &[DeploymentStatus::Running]).await? {
+            // Cancelled too, so the user sees how undoing the rollout went...
+            let writable = [DeploymentStatus::Running, DeploymentStatus::Cancelled];
+            if let Some(mut deployment) = lock_in(self.deployment_id, &writable).await? {
                 update!(deployment {
                     logs: Some(logs.clone())
                 })

@@ -1,3 +1,4 @@
+use app::config::timeouts::Timeouts;
 use app::jobs::setup_server::{agent_note, ensure_traefik};
 use app::models::{
     AgentCommand, AgentCommandStatus, AgentStatus, ProxyStatus, Server, ServerSetup, ServerSetupStatus, User,
@@ -6,6 +7,7 @@ use app::services::agent::types::{render_legacy_traefik_config, render_traefik_c
 use app::services::analytics::collector;
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
+use std::time::Duration;
 
 async fn live_server() -> laravel::Result<(Server, ServerSetup)> {
     let user = create!(User {
@@ -270,6 +272,23 @@ async fn a_running_traefik_that_reads_another_directory_is_replaced(_app: Applic
 
     assert!(running);
     assert!(started_container(&commands));
+
+    Ok(())
+}
+
+fn long_setup() -> Application {
+    app::testing::configure()
+        .with_envs([("SSH_SETUP_TIMEOUT_SECS", "900"), ("AGENT_INSTALL_TIMEOUT_SECS", "600")])
+        .create()
+}
+
+#[laravel::test(app = long_setup)]
+async fn the_setup_job_outlasts_its_configured_phases(_app: Application) -> laravel::Result<()> {
+    let timeouts = laravel::config().section::<Timeouts>().clone();
+
+    assert_eq!(timeouts.ssh_setup(), Duration::from_secs(900));
+    assert_eq!(timeouts.agent_install(), Duration::from_secs(600));
+    assert!(timeouts.setup_job() > timeouts.ssh_setup() + timeouts.agent_install());
 
     Ok(())
 }

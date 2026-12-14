@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::Duration;
 
 use os::OsCli;
@@ -10,6 +10,7 @@ use os::exec::ExecError;
 use os::git::types::GitAuth;
 
 use super::plan::ContainerPlan;
+use crate::config::timeouts::Timeouts;
 use crate::jobs::deploy_log::DeployLog;
 
 const READY_POLL: Duration = Duration::from_secs(2);
@@ -130,20 +131,42 @@ fn previous_name(name: &str) -> String {
     format!("{name}-previous")
 }
 
-/// Puts back the container an unfinished rollout set aside, if there is one.
-pub(crate) async fn restore_previous(docker: &DockerCli, name: &str) -> Result<(), String> {
-    let previous = previous_name(name);
-    if !container_exists(docker, &previous).await? {
-        return Ok(());
+/// What a rollout in progress has changed on the host, so an abandoned one can be undone.
+#[derive(Default)]
+pub(crate) struct Swap(AtomicU8);
+
+impl Swap {
+    const IDLE: u8 = 0;
+    const REPLACING: u8 = 1;
+    const FIRST: u8 = 2;
+
+    fn set(&self, stage: u8) {
+        self.0.store(stage, Ordering::SeqCst);
     }
-    // There may be no candidate to remove.
-    let _ = docker.container(name).remove().force().run().await;
-    docker
-        .containers()
-        .rename(&previous, name)
-        .run()
-        .await
-        .map_err(|e| format!("restoring the previous container failed: {e}"))?;
+}
+
+/// Puts back the container an unfinished rollout set aside; `false` when there is none.
+async fn restore_previous(docker: &DockerCli, name: &str) -> Result<bool, String> {
+    bounded(async {
+        let previous = previous_name(name);
+        if !container_exists(docker, &previous).await? {
+            return Ok(false);
+        }
+        // There may be no candidate to remove.
+        let _ = docker.container(name).remove().force().run().await;
+        docker
+            .containers()
+            .rename(&previous, name)
+            .run()
+            .await
+            .map_err(|e| format!("restoring the previous container failed: {e}"))?;
+        start_previous(docker, name).await?;
+        Ok(true)
+    })
+    .await
+}
+
+async fn start_previous(docker: &DockerCli, name: &str) -> Result<(), String> {
     docker
         .container(name)
         .start()
@@ -151,6 +174,47 @@ pub(crate) async fn restore_previous(docker: &DockerCli, name: &str) -> Result<(
         .await
         .map_err(|e| format!("restarting the previous container failed: {e}"))?;
     Ok(())
+}
+
+async fn bounded<T>(work: impl Future<Output = Result<T, String>>) -> Result<T, String> {
+    let limit = laravel::config().section::<Timeouts>().restore();
+    tokio::time::timeout(limit, work)
+        .await
+        .unwrap_or_else(|_| Err(format!("restoring timed out after {}s", limit.as_secs())))
+}
+
+/// Undoes a rollout that was cancelled or ran out of time, and says what it did.
+pub(crate) async fn abandon_rollout(
+    docker: &DockerCli,
+    name: &str,
+    swap: &Swap,
+) -> Result<Option<&'static str>, String> {
+    match swap.0.load(Ordering::SeqCst) {
+        Swap::REPLACING => {
+            if !restore_previous(docker, name).await? {
+                // Stopped or renamed back already, but maybe not started yet...
+                bounded(start_previous(docker, name)).await?;
+            }
+            Ok(Some("Restored the previous container"))
+        }
+        Swap::FIRST => {
+            bounded(async {
+                if !container_exists(docker, name).await? {
+                    return Ok(None);
+                }
+                docker
+                    .container(name)
+                    .remove()
+                    .force()
+                    .run()
+                    .await
+                    .map_err(|e| format!("removing the new container failed: {e}"))?;
+                Ok(Some("Removed the new container"))
+            })
+            .await
+        }
+        _ => Ok(None),
+    }
 }
 
 async fn wait_until_ready(docker: &DockerCli, name: &str, log: &mut DeployLog) -> Result<(), String> {
@@ -307,11 +371,11 @@ fn run_error(error: &str, port: u16) -> String {
 }
 
 /// Swaps the running container for the planned one, keeping the old one until the new one is ready.
-/// `swapping` is set while the old container is set aside, so a cancellation knows to restore it.
+/// `swap` records how far it got, for [`abandon_rollout`].
 pub(super) async fn roll_out(
     docker: &DockerCli,
     plan: &ContainerPlan,
-    swapping: &AtomicBool,
+    swap: &Swap,
     log: &mut DeployLog,
 ) -> Result<(), String> {
     let name = &plan.name;
@@ -319,7 +383,7 @@ pub(super) async fn roll_out(
     restore_previous(docker, name).await?;
     let replacing = container_exists(docker, name).await?;
 
-    swapping.store(true, Ordering::SeqCst);
+    swap.set(if replacing { Swap::REPLACING } else { Swap::FIRST });
     let result = async {
         if replacing {
             log.step(format!(
@@ -359,7 +423,7 @@ pub(super) async fn roll_out(
             let _ = docker.container(name).remove().force().run().await;
         }
     }
-    swapping.store(false, Ordering::SeqCst);
+    swap.set(Swap::IDLE);
 
     result
 }

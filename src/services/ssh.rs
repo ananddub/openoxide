@@ -9,6 +9,7 @@ use os::ssh::{capture_host_key, connect_russh, execute_russh_cmd, execute_russh_
 use sh_macros::sh;
 use tokio::sync::mpsc;
 
+use crate::config::timeouts::Timeouts;
 use crate::models::{Server, ServerTransport, SshKey};
 use crate::services::agent;
 use crate::services::ssh_agent::{self, emit_log};
@@ -303,12 +304,13 @@ pub async fn setup_server_stream(
     }
     let script = shell_command(&format!("set -e\n{steps}"), server.needs_sudo());
 
+    let limit = laravel::config().section::<Timeouts>().ssh_setup();
     let (exit_code, stdout, stderr) = tokio::time::timeout(
-        Duration::from_secs(240),
+        limit,
         execute_russh_cmd_stream(&session, &script, b"", stream_tx.as_ref()),
     )
     .await
-    .map_err(|_| "Server setup timed out after 240s.".to_string())?
+    .map_err(|_| format!("Server setup timed out after {}s.", limit.as_secs()))?
     .map_err(|e| format!("Setup command failed: {e}"))?;
 
     if exit_code != 0 {
@@ -347,7 +349,8 @@ async fn install_agent_or_log(
     server: &Server,
     stream_tx: Option<&mpsc::Sender<ExecStreamEvent>>,
 ) -> Option<String> {
-    match ssh_agent::install(session, server, stream_tx).await {
+    let deadline = tokio::time::Instant::now() + laravel::config().section::<Timeouts>().agent_install();
+    match ssh_agent::install_until(session, server, stream_tx, Some(deadline)).await {
         Ok(installed) => {
             emit_log(
                 stream_tx,

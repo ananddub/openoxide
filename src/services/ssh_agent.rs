@@ -10,9 +10,10 @@ use os::file::FileMode;
 use os::ssh::{RusshSession, capture_host_key, connect_russh, execute_russh_cmd_stream};
 use sh_macros::sh;
 use tokio::sync::mpsc;
+use tokio::time::Instant;
 
 use crate::config::agent::Agent;
-use crate::models::{Server, SshKey};
+use crate::models::{AgentRelease, Server, SshKey};
 use crate::services::agent::{self, mtls, releases};
 use crate::services::ssh::{build_auth, shell_command};
 
@@ -70,6 +71,99 @@ pub async fn install(
     server: &Server,
     stream: Option<&mpsc::Sender<ExecStreamEvent>>,
 ) -> Result<Installed, String> {
+    install_until(session, server, stream, None).await
+}
+
+/// Like [`install`], giving up at `deadline`. A build already activated by then is still rolled back.
+pub async fn install_until(
+    session: &RusshSession,
+    server: &Server,
+    stream: Option<&mpsc::Sender<ExecStreamEvent>>,
+    deadline: Option<Instant>,
+) -> Result<Installed, String> {
+    let Staged {
+        release,
+        arch,
+        before,
+        was_live,
+        replaced,
+    } = within(deadline, stage(session, server, stream)).await?;
+
+    let activated = within(deadline, async {
+        run_as_root(
+            session,
+            server,
+            &write_unit_script(),
+            UNIT.as_bytes(),
+            stream,
+            Duration::from_secs(60),
+        )
+        .await?;
+        run_as_root(
+            session,
+            server,
+            &cutover_script(),
+            b"",
+            stream,
+            Duration::from_secs(600),
+        )
+        .await?;
+
+        let wait = *laravel::config().section::<Agent>().recovery_wait;
+        if was_live && !agent::wait_for_release(server.id, before.agent_connected_at, &release, wait).await {
+            return Err(format!(
+                "openoxide-host {} did not reconnect within {}s",
+                release.version,
+                wait.as_secs()
+            ));
+        }
+        Ok(())
+    })
+    .await;
+
+    if let Err(reason) = activated {
+        if !replaced {
+            return Err(reason);
+        }
+        emit_log(stream, &format!("==> {reason}; restoring the previous host...\n")).await;
+        let restored = rollback(session, server, stream).await;
+        hold(server, Some(release.version)).await?;
+        return Err(match restored {
+            Ok(()) => format!("{reason}. Rolled back to the previous openoxide-host."),
+            Err(error) => format!("{reason}. Rollback failed: {error}"),
+        });
+    }
+
+    hold(server, None).await?;
+    Ok(Installed {
+        version: release.version,
+        arch,
+    })
+}
+
+struct Staged {
+    release: AgentRelease,
+    arch: String,
+    before: Server,
+    was_live: bool,
+    replaced: bool,
+}
+
+async fn within<T>(deadline: Option<Instant>, work: impl Future<Output = Result<T, String>>) -> Result<T, String> {
+    match deadline {
+        Some(deadline) => tokio::time::timeout_at(deadline, work)
+            .await
+            .unwrap_or_else(|_| Err("the install timed out".to_string())),
+        None => work.await,
+    }
+}
+
+/// Puts the configuration and the new binary on the host without restarting anything.
+async fn stage(
+    session: &RusshSession,
+    server: &Server,
+    stream: Option<&mpsc::Sender<ExecStreamEvent>>,
+) -> Result<Staged, String> {
     let token = agent::bearer_token(server).ok_or("Server has no agent token yet")?;
     let arch = remote_arch(session).await?;
     let root = std::env::current_dir().map_err(|e| e.to_string())?;
@@ -182,55 +276,12 @@ pub async fn install(
     .await?;
     let replaced = String::from_utf8_lossy(&uploaded).contains(REPLACED_MARKER);
 
-    let activated = async {
-        run_as_root(
-            session,
-            server,
-            &write_unit_script(),
-            UNIT.as_bytes(),
-            stream,
-            Duration::from_secs(60),
-        )
-        .await?;
-        run_as_root(
-            session,
-            server,
-            &cutover_script(),
-            b"",
-            stream,
-            Duration::from_secs(600),
-        )
-        .await?;
-
-        let wait = *laravel::config().section::<Agent>().recovery_wait;
-        if was_live && !agent::wait_for_release(server.id, before.agent_connected_at, &release, wait).await {
-            return Err(format!(
-                "openoxide-host {} did not reconnect within {}s",
-                release.version,
-                wait.as_secs()
-            ));
-        }
-        Ok(())
-    }
-    .await;
-
-    if let Err(reason) = activated {
-        if !replaced {
-            return Err(reason);
-        }
-        emit_log(stream, &format!("==> {reason}; restoring the previous host...\n")).await;
-        let restored = rollback(session, server, stream).await;
-        hold(server, Some(release.version)).await?;
-        return Err(match restored {
-            Ok(()) => format!("{reason}. Rolled back to the previous openoxide-host."),
-            Err(error) => format!("{reason}. Rollback failed: {error}"),
-        });
-    }
-
-    hold(server, None).await?;
-    Ok(Installed {
-        version: release.version,
+    Ok(Staged {
+        release,
         arch,
+        before,
+        was_live,
+        replaced,
     })
 }
 

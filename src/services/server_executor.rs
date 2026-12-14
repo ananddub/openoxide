@@ -25,6 +25,7 @@ use os::ssh::{RusshSession, RusshTerminal, execute_russh_cmd_stream};
 use tokio::sync::{Mutex, OnceCell, mpsc};
 use tokio_stream::wrappers::ReceiverStream;
 
+use crate::config::timeouts::Timeouts;
 use crate::models::{AgentCommand, AgentCommandStatus, Server, ServerTransport, SshKey};
 use crate::services::agent::commands::CommandKind;
 use crate::services::agent::{self, AgentRegistry, grpc::shell_join};
@@ -34,9 +35,12 @@ const POLL_EVERY: Duration = Duration::from_millis(500);
 /// How long a queued command may wait for an agent that is not connected before it is given up on,
 /// so a host that dies mid-deployment fails the deployment instead of holding it for the full timeout.
 const OFFLINE_GRACE: Duration = Duration::from_secs(30);
-const DEPLOY_COMMAND_TIMEOUT_SECONDS: u32 = 1800;
 const DOCKER_SOCKET: &str = "/var/run/docker.sock";
 const NO_KEY: &str = "Agent is offline and the server has no SSH key attached for fallback.";
+
+fn deploy_command_secs() -> u32 {
+    laravel::config().section::<Timeouts>().deploy_command_secs()
+}
 
 /// Which transport an operation uses for a server.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -289,7 +293,7 @@ impl ServerExecutor {
     /// An `os` command executor for deployments, backed by the same route.
     pub async fn command_executor(&self) -> Result<CommandExecutor, String> {
         match self.route {
-            Route::Grpc => Ok(self.transport_executor(DEPLOY_COMMAND_TIMEOUT_SECONDS)),
+            Route::Grpc => Ok(self.transport_executor(deploy_command_secs())),
             Route::Ssh => self.ssh_command_executor().await,
         }
     }
@@ -319,7 +323,7 @@ impl ServerExecutor {
             return Err("This operation runs over SSH. Change the server's transport from agent-only.".into());
         }
         let (server, key) = self.ssh_credentials().await?;
-        let timeout = Duration::from_secs(u64::from(DEPLOY_COMMAND_TIMEOUT_SECONDS));
+        let timeout = Duration::from_secs(u64::from(deploy_command_secs()));
         Ok(match ssh::remote_executor_for(&server, &key).await? {
             CommandExecutor::Remote(remote) => CommandExecutor::Remote(Box::new(remote.with_command_timeout(timeout))),
             other => other,

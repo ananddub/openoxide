@@ -31,6 +31,7 @@ use super::registry::{AgentRegistry, GrpcConn};
 use super::session::{Connection, Session};
 use super::types::{ContainerStat, Metrics, parse_size};
 use crate::config::agent::Agent;
+use crate::config::timeouts::Timeouts;
 use crate::models::{AgentCommand, AgentCommandStatus, AgentModule, AgentStatus, Server};
 use crate::services::containers;
 
@@ -528,7 +529,7 @@ async fn start_command(
             let request = ExecTaskRequest {
                 command: shell_join(&program, &args),
                 stdin: stdin.unwrap_or_default().into_bytes(),
-                timeout_seconds: 1800,
+                timeout_seconds: laravel::config().section::<Timeouts>().deploy_command_secs(),
                 // Unique across database resets, so the host can refuse a second delivery.
                 command_id: format!("{id}:{}", command.created_at),
                 ..Default::default()

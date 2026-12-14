@@ -6,20 +6,21 @@ use os::exec::ExecStreamEvent;
 use tokio::sync::mpsc;
 
 use crate::actions::server_leases;
+use crate::config::timeouts::Timeouts;
 use crate::events::AuditRecorded;
 use crate::models::{ProxyStatus, Server, ServerSetup, ServerSetupStatus, ServerStatus, SshKey, User};
 use crate::services::{agent, proxy, public_ip, ssh};
 
 const AGENT_CONNECT_WAIT: Duration = Duration::from_secs(25);
-/// Leaves room for the SSH setup before it within the job's timeout.
+/// Counted into `Timeouts::setup_job`.
 const TRAEFIK_WAIT: Duration = Duration::from_secs(150);
-/// Past the job's timeout an unfinished setup was lost with its job.
-const STALE_SETUP_SECONDS: u64 = 900;
+/// How long past the job's timeout an unfinished setup is taken to be lost with its job.
+const STALE_SETUP_GRACE: u64 = 420;
 
 pub async fn expire_stale_setups() -> laravel::Result<()> {
     update!(ServerSetup::query().filter(
         ServerSetup::status.is_in([ServerSetupStatus::Queued, ServerSetupStatus::Running])
-            & ServerSetup::updated_at.lt(agent::seconds_ago(STALE_SETUP_SECONDS))
+            & ServerSetup::updated_at.lt(agent::seconds_ago(job_seconds() + STALE_SETUP_GRACE))
     ) {
         status: ServerSetupStatus::Failed,
         message: Some("Setup did not finish in time."),
@@ -31,12 +32,16 @@ pub async fn expire_stale_setups() -> laravel::Result<()> {
     Ok(())
 }
 
+fn job_seconds() -> u64 {
+    laravel::config().section::<Timeouts>().setup_job().as_secs()
+}
+
 #[derive(Queueable)]
 pub struct SetupServer {
     pub setup_id: u64,
 }
 
-#[job(timeout = 8.minutes())]
+#[job(timeout = laravel::config().section::<Timeouts>().setup_job())]
 impl SetupServer {
     pub async fn handle(self) -> laravel::Result<()> {
         let claimed = update!(ServerSetup::query().filter(
@@ -52,7 +57,8 @@ impl SetupServer {
 
         let mut setup = ServerSetup::query().find_or_fail(self.setup_id).await?;
         let server_id = setup.server_id;
-        match server_leases::holding(server_id, 510, self.set_up(&mut setup)).await? {
+        let lease = job_seconds().cast_signed() + 30;
+        match server_leases::holding(server_id, lease, self.set_up(&mut setup)).await? {
             Some(result) => result,
             None => {
                 let message = "Another operation is running on this server. Retry when it finishes.";
