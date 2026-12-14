@@ -178,6 +178,55 @@ async fn user_can_manage_project_services(app: Application) -> laravel::Result<(
     assert_eq!(domain.host, "edge.example.com");
     assert!(domain.strip_path);
 
+    for (field, value) in [
+        ("path", serde_json::json!("v2")),
+        ("path", serde_json::json!("/")),
+        ("internal_path", serde_json::json!("inner")),
+        ("certificate_type", serde_json::json!("custom")),
+        ("custom_entrypoint", serde_json::json!("two words")),
+        ("middlewares", serde_json::json!(["a,b"])),
+    ] {
+        let mut body = serde_json::json!({
+            "host": "edge.example.com",
+            "path": "/v2",
+            "https": true,
+            "strip_path": true,
+        });
+        body[field] = value.clone();
+        // Some rules are reported on the input that completes them.
+        let reported = match field {
+            "path" if value == "/" => "strip_path",
+            "certificate_type" => "custom_cert_resolver",
+            field => field,
+        };
+        app.patch(format!("/service-domains/{}", domain.id))
+            .acting_as(&user)
+            .json(body)
+            .await
+            .assert_invalid(&[reported]);
+    }
+
+    app.patch(format!("/service-domains/{}", domain.id))
+        .acting_as(&user)
+        .json(serde_json::json!({
+            "host": "edge.example.com",
+            "path": "/v2",
+            "https": true,
+            "certificate_type": "custom",
+            "custom_cert_resolver": "myresolver",
+            "custom_entrypoint": "internal",
+            "internal_path": "/inner",
+            "middlewares": ["auth@file", "rate-limit@file"],
+        }))
+        .await
+        .assert_redirect_to(format!("/services/{}", service.id));
+
+    let domain = ServiceDomain::find_or_fail(domain.id).await?;
+    assert_eq!(domain.internal_path.as_deref(), Some("/inner"));
+    assert_eq!(domain.custom_cert_resolver.as_deref(), Some("myresolver"));
+    assert_eq!(domain.custom_entrypoint.as_deref(), Some("internal"));
+    assert_eq!(domain.middlewares.as_deref(), Some("auth@file,rate-limit@file"));
+
     app.delete(format!("/service-domains/{}", domain.id))
         .acting_as(&other)
         .await

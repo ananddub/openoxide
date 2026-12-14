@@ -51,8 +51,8 @@ pub struct SaveDnsRecord {
     #[validate(required, max_length(10))]
     pub record_type: String,
     /// A label, `@` for the zone itself, or the full name.
-    #[validate(max_length(253))]
-    pub name: Option<String>,
+    #[validate(required, max_length(253))]
+    pub name: String,
     #[validate(required, max_length(4000))]
     pub content: String,
     pub ttl: Option<u32>,

@@ -14,15 +14,7 @@ pub async fn prune(
     if keep_latest == 0 {
         return Ok(Vec::new());
     }
-    let listing = succeeded(
-        RcloneBuilder::new(RcloneCommand::Lsf)
-            .files_only()
-            .list_format(RcloneListFormat::PathSizeModified)
-            .separator(RcloneSeparator::Tab)
-            .source(destination.to_rclone_target(&format!("{directory}/")))
-            .execute(executor)
-            .await?,
-    )?;
+    let files = list(executor, destination, directory).await?;
 
     let suffix = current
         .rsplit('/')
@@ -30,14 +22,11 @@ pub async fn prune(
         .and_then(|name| name.split_once('.'))
         .map_or(".tar", |(_, ext)| ext);
     let suffix = format!(".{}", suffix.trim_start_matches('.'));
-    let mut older: Vec<(&str, String)> = listing
-        .stdout
-        .lines()
-        .filter_map(|line| {
-            let mut fields = line.split('\t');
-            let (name, modified) = (fields.next()?, fields.nth(1)?);
-            let key = format!("{directory}/{name}");
-            (name.ends_with(&suffix) && key != current).then_some((modified, key))
+    let mut older: Vec<(String, String)> = files
+        .into_iter()
+        .filter_map(|file| {
+            let key = format!("{directory}/{}", file.name);
+            (file.name.ends_with(&suffix) && key != current).then_some((file.modified, key))
         })
         .collect();
     older.sort_unstable_by(|a, b| b.cmp(a));
@@ -49,6 +38,43 @@ pub async fn prune(
     }
 
     Ok(deleted)
+}
+
+pub struct StoredFile {
+    pub name: String,
+    pub size: u64,
+    /// `YYYY-MM-DD HH:MM:SS`, which sorts chronologically.
+    pub modified: String,
+}
+
+/// The files directly under `directory`.
+pub async fn list(
+    executor: &CommandExecutor,
+    destination: &S3Destination,
+    directory: &str,
+) -> ExecResult<Vec<StoredFile>> {
+    let listing = succeeded(
+        RcloneBuilder::new(RcloneCommand::Lsf)
+            .files_only()
+            .list_format(RcloneListFormat::PathSizeModified)
+            .separator(RcloneSeparator::Tab)
+            .source(destination.to_rclone_target(&format!("{directory}/")))
+            .execute(executor)
+            .await?,
+    )?;
+
+    Ok(listing
+        .stdout
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split('\t');
+            Some(StoredFile {
+                name: fields.next()?.to_string(),
+                size: fields.next()?.parse().unwrap_or_default(),
+                modified: fields.next()?.to_string(),
+            })
+        })
+        .collect())
 }
 
 pub async fn delete(executor: &CommandExecutor, destination: &S3Destination, object_key: &str) -> ExecResult<()> {

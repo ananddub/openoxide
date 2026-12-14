@@ -27,8 +27,13 @@ pub fn valid_host(host: &str) -> bool {
             .all(|c| c.is_alphanumeric() || matches!(c, '.' | '-' | '_'))
 }
 
-fn valid_path(path: &str) -> bool {
+pub fn valid_path(path: &str) -> bool {
     path.starts_with('/') && !path.contains(['`', '"', '\'']) && !path.chars().any(char::is_whitespace)
+}
+
+/// An entrypoint, cert resolver or middleware reference such as `auth@file`.
+pub fn valid_reference(name: &str) -> bool {
+    !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || "-_.@".contains(c))
 }
 
 /// Redirect and basic auth middlewares, which apply to every domain of a service.
@@ -87,10 +92,11 @@ pub fn render(service_id: u64, routes: &[(&ServiceDomain, String)], access: &Acc
             chain.push(middleware.clone());
             middlewares.insert(middleware, definition);
         }
+        let entrypoint = domain.custom_entrypoint.as_deref().filter(|name| !name.is_empty());
         let mut router = json!({
             "rule": rule.to_string(),
             "service": name,
-            "entryPoints": [if domain.https { "websecure" } else { "web" }],
+            "entryPoints": [entrypoint.unwrap_or(if domain.https { "websecure" } else { "web" })],
         });
         if domain.strip_path && path != "/" {
             let strip = format!("{name}-strip");
@@ -105,14 +111,23 @@ pub fn render(service_id: u64, routes: &[(&ServiceDomain, String)], access: &Acc
             middlewares.insert(prefix.clone(), json!({ "addPrefix": { "prefix": internal } }));
             chain.push(prefix);
         }
+        let custom = domain.middlewares.as_deref().unwrap_or_default();
+        chain.extend(custom.split(',').filter(|name| !name.is_empty()).map(str::to_string));
         if !chain.is_empty() {
             router["middlewares"] = json!(chain);
         }
         if domain.https {
             router["tls"] = match domain.certificate_type.to_ascii_lowercase().as_str() {
                 "letsencrypt" => json!({ "certResolver": "letsencrypt" }),
+                "custom" => match domain.custom_cert_resolver.as_deref() {
+                    Some(resolver) if !resolver.is_empty() => json!({ "certResolver": resolver }),
+                    _ => json!({}),
+                },
                 _ => json!({}),
             };
+        }
+        // A custom entrypoint is the only one the domain listens on, so there is nothing to redirect.
+        if domain.https && entrypoint.is_none() {
             let redirect = format!("{name}-https");
             middlewares.insert(redirect.clone(), json!({ "redirectScheme": { "scheme": "https" } }));
             routers.insert(

@@ -133,6 +133,7 @@ async fn a_server_without_an_ssh_key_records_a_failed_run(_app: Application) -> 
         backup_id: backup.id,
         run_id: "run-1".into(),
         operation: BackupOperation::Backup,
+        restore_key: None,
     }
     .handle()
     .await?;
@@ -194,7 +195,7 @@ async fn recorded(operation: BackupOperation, volume: &str, fail: Option<&'stati
         ..Default::default()
     });
     let executor = CommandExecutor::Agent(AgentExecutor::new(recorder.clone()));
-    let result = transfer(&executor, operation, 1, volume, &destination(), "p/one.tar").await;
+    let result = transfer(&executor, operation, 1, volume, &destination(), "p/one.tar", false).await;
     let commands = recorder.commands.lock().unwrap().clone();
 
     (result.is_ok(), commands)
@@ -289,7 +290,16 @@ async fn backed_up(keep_latest: usize, fail: Option<&'static str>) -> (Result<Op
         commands: Mutex::default(),
     });
     let executor = CommandExecutor::Agent(AgentExecutor::new(bucket.clone()));
-    let result = back_up(&executor, 1, "web_data", &destination(), "p/new.tar", keep_latest).await;
+    let result = back_up(
+        &executor,
+        1,
+        "web_data",
+        &destination(),
+        "p/new.tar",
+        keep_latest,
+        false,
+    )
+    .await;
     let commands = bucket.commands.lock().unwrap().clone();
 
     (result, commands)
@@ -565,4 +575,96 @@ async fn a_database_restore_downloads_then_loads_the_dump_into_the_live_containe
             .unwrap()
             .starts_with("rm -f /opt/openoxide/db/1/data/.openoxide-dump-")
     );
+}
+
+#[laravel::test]
+async fn a_backup_rule_can_keep_every_backup_and_refuses_what_could_never_run(app: Application) -> laravel::Result<()> {
+    let (owner, backup) = fixture().await?;
+    let url = format!("/service-backups/{}", backup.id);
+    let rule = |volume: &str, cron: &str, keep_latest: i32| {
+        serde_json::json!({
+            "name": "nightly",
+            "volume_name": volume,
+            "cron_expression": cron,
+            "keep_latest": keep_latest,
+            "turn_off": true,
+        })
+    };
+
+    for (changes, field) in [
+        (rule("/etc", "0 2 * * *", 7), "volume_name"),
+        (rule("web_data", "99 * * * *", 7), "cron_expression"),
+        (rule("web_data", "daily", 7), "cron_expression"),
+        (rule("web_data", "0 2 * * *", -1), "keep_latest"),
+    ] {
+        app.patch(&url)
+            .acting_as(&owner)
+            .json(changes)
+            .await
+            .assert_invalid(&[field]);
+    }
+
+    app.patch(&url)
+        .acting_as(&owner)
+        .json(rule("web_data", "0 2 * * *", 0))
+        .await
+        .assert_redirect_to(format!("/services/{}", backup.service_id));
+    let saved = ServiceBackup::find_or_fail(backup.id).await?;
+    assert_eq!(saved.keep_latest, 0);
+    assert!(saved.turn_off);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_restore_reads_only_the_rules_own_objects(app: Application) -> laravel::Result<()> {
+    let queue = queue::fake();
+    let (user, backup) = fixture().await?;
+    let restore = format!("/service-backups/{}/restores", backup.id);
+    let own = format!("volume-backups/service-{}/backup-{}", backup.service_id, backup.id);
+
+    for key in [
+        format!("volume-backups/service-{}/backup-999/a.tar", backup.service_id),
+        format!("{own}/nested/a.tar"),
+        format!("{own}/notes.txt"),
+    ] {
+        app.post(&restore)
+            .acting_as(&user)
+            .json(serde_json::json!({ "object_key": key }))
+            .await
+            .assert_invalid(&["object_key"]);
+    }
+    queue.assert_nothing_pushed();
+
+    app.post(&restore)
+        .acting_as(&user)
+        .json(serde_json::json!({ "object_key": format!("{own}/a.tar") }))
+        .await
+        .assert_redirect_to(format!("/services/{}", backup.service_id));
+    queue.assert_pushed_times::<RunServiceBackup>(1);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_volume_backup_can_stop_its_containers_while_copying() {
+    let recorder = Arc::new(Recorder::default());
+    let executor = CommandExecutor::Agent(AgentExecutor::new(recorder.clone()));
+
+    let result = transfer(
+        &executor,
+        BackupOperation::Backup,
+        1,
+        "web_data",
+        &destination(),
+        "p/one.tar",
+        true,
+    )
+    .await;
+
+    let commands = recorder.commands.lock().unwrap().clone();
+    assert!(result.is_ok(), "{commands:?}");
+    let position = |needle: &str| commands.iter().position(|line| line.contains(needle)).unwrap();
+    assert!(position("stop") < position("tar cf /stage/"));
+    assert!(position("rclone copyto") < position("start"));
 }

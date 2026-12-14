@@ -136,6 +136,32 @@ async fn domains_render_as_https_routers_for_their_container(_app: Application) 
 }
 
 #[laravel::test]
+async fn custom_resolver_entrypoint_and_middlewares_reach_the_router(_app: Application) -> laravel::Result<()> {
+    let (_, service) = live_service(ServiceKind::App).await?;
+    let mut domain = domain(&service, None).await?;
+    domain.certificate_type = "custom".to_string();
+    domain.custom_cert_resolver = Some("myresolver".to_string());
+    domain.middlewares = Some("auth@file".to_string());
+    let route = |domain: &ServiceDomain| {
+        routing::render(service.id, &[(domain, "web".to_string())], &Default::default()).unwrap()
+    };
+
+    let config = route(&domain);
+    assert!(config.contains("certResolver: myresolver"), "{config}");
+    assert!(config.contains("auth@file"), "{config}");
+    assert!(config.contains("redirectScheme"), "{config}");
+
+    domain.custom_entrypoint = Some("internal".to_string());
+    let config = route(&domain);
+    assert!(config.contains("- internal"), "{config}");
+    assert!(
+        !config.contains("websecure") && !config.contains("redirectScheme"),
+        "{config}"
+    );
+    Ok(())
+}
+
+#[laravel::test]
 async fn an_internal_path_is_added_before_the_request_reaches_the_container(_app: Application) -> laravel::Result<()> {
     let (_, service) = live_service(ServiceKind::App).await?;
     let mut domain = domain(&service, None).await?;

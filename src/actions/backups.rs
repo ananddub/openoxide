@@ -43,12 +43,21 @@ pub async fn target(backup: &ServiceBackup) -> laravel::Result<Result<(Server, D
 
 /// Queues a backup or restore, answering 409 while one is queued or running.
 pub async fn queue(backup_id: u64, operation: BackupOperation) -> laravel::Result<()> {
+    dispatch(backup_id, operation, None).await
+}
+
+/// Queues a restore of `object_key`, or of the last backup.
+pub async fn queue_restore(backup_id: u64, object_key: Option<String>) -> laravel::Result<()> {
+    dispatch(backup_id, BackupOperation::Restore, object_key).await
+}
+
+async fn dispatch(backup_id: u64, operation: BackupOperation, restore_key: Option<String>) -> laravel::Result<()> {
     let backup = ServiceBackup::query().find_or_fail(backup_id).await?;
     let unprocessable = |code, message| ApiError::response(StatusCode::UNPROCESSABLE_ENTITY, code, message);
     if let Err(reason) = target(&backup).await? {
         return Err(unprocessable("backup_target_missing", reason));
     }
-    if operation == BackupOperation::Restore && backup.last_object_key.is_none() {
+    if operation == BackupOperation::Restore && backup.last_object_key.is_none() && restore_key.is_none() {
         return Err(unprocessable(
             "backup_missing",
             "There is no successful backup to restore.",
@@ -80,6 +89,7 @@ pub async fn queue(backup_id: u64, operation: BackupOperation) -> laravel::Resul
             backup_id,
             run_id,
             operation,
+            restore_key: restore_key.clone(),
         }
         .dispatch()
         .await?;

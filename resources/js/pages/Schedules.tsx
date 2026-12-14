@@ -60,7 +60,7 @@ export default function Schedules({ schedules, servers }: { schedules: ScriptSch
                 return false;
             if (state !== 'all' && (state === 'active') !== s.enabled) return false;
             if (run === 'never' ? s.last_status !== null : run !== 'all' && s.last_status !== run) return false;
-            return !query || s.name.toLowerCase().includes(query);
+            return !query || `${s.name} ${s.description ?? ''}`.toLowerCase().includes(query);
         });
     }, [schedules, target, state, run, search]);
 

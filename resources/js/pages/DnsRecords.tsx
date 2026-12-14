@@ -1,6 +1,6 @@
 import { RowMenu } from '../components/ListKit';
 import { Head, router, useForm } from '@inertiajs/react';
-import { Loader2, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { Cloud, Loader2, Lock, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { type FormEvent, useEffect, useState } from 'react';
 import {
     ConfirmDialog,
@@ -11,14 +11,16 @@ import {
     FilterMenu,
     ClearFilters,
     ToolbarButton,
-    ToolbarMenu,
 } from '../components/ListKit';
-import { CopyValue, type DnsProvider, type DnsZone, inputClass } from '../components/shared/dns';
+import { INPUT_CLS, TEXTAREA_CLS } from '../components/services/types';
+import { CopyValue, type DnsProvider, type DnsZone } from '../components/shared/dns';
 import {
+    CONTENT_HINTS,
     formatTtl,
     isEditable,
     isProxiable,
     joinParts,
+    normalizeContent,
     PARTS,
     PLACEHOLDERS,
     RECORD_TYPES,
@@ -33,8 +35,10 @@ import { Button } from '../components/ui/button';
 import { Checkbox } from '../components/ui/checkbox';
 import { SearchSelect } from '../components/ui/search-select';
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '../components/ui/sheet';
+import { Switch } from '../components/ui/switch';
 import { Chip, DataTable, PaginationFooter, TableEmpty, Td, Th, Tr, usePagination } from '../components/ui/table';
 import { setPageContext } from '../lib/pageContextNav';
+import { cn } from '../lib/utils';
 
 interface DnsRecord {
     id: number;
@@ -45,13 +49,24 @@ interface DnsRecord {
     proxied: boolean;
 }
 
-type Sort = 'name' | 'type' | 'ttl';
+const FIELD_CLS = cn(INPUT_CLS, 'font-mono aria-invalid:border-destructive');
 
-const SORTS: { value: Sort; label: string }[] = [
-    { value: 'name', label: 'Name' },
-    { value: 'type', label: 'Type' },
-    { value: 'ttl', label: 'TTL' },
-];
+/** Grid columns for values edited in parts; an SRV target takes its own row. */
+const PART_COLUMNS: Record<string, string> = {
+    MX: 'grid-cols-[6rem_1fr]',
+    SRV: 'grid-cols-3',
+    CAA: 'grid-cols-[4.5rem_8rem_1fr]',
+};
+
+type Sort = 'name' | 'type' | 'content' | 'proxied' | 'ttl';
+
+const COMPARE: Record<Sort, (a: DnsRecord, b: DnsRecord) => number> = {
+    name: (a, b) => a.name.localeCompare(b.name),
+    type: (a, b) => a.record_type.localeCompare(b.record_type),
+    content: (a, b) => a.content.localeCompare(b.content),
+    proxied: (a, b) => Number(a.proxied) - Number(b.proxied),
+    ttl: (a, b) => a.ttl - b.ttl,
+};
 
 export default function DnsRecords({
     provider,
@@ -64,7 +79,7 @@ export default function DnsRecords({
     records: DnsRecord[];
     sync_error: string | null;
 }) {
-    const [sort, setSort] = useState<Sort>('name');
+    const [sort, setSort] = useState<{ by: Sort; desc: boolean }>({ by: 'name', desc: false });
     const [selected, setSelected] = useState<number[]>([]);
     const [bulkDelete, setBulkDelete] = useState(false);
     const [actionErrors, setActionErrors] = useState<Record<string, string>>({});
@@ -83,7 +98,7 @@ export default function DnsRecords({
         proxied: false,
     });
 
-    const { content: _content, ttl: _ttl, ...otherErrors } = form.errors;
+    const { name: _name, content: _content, ttl: _ttl, ...otherErrors } = form.errors;
     const query = search.trim().toLowerCase();
     const filtered = records.filter(
         (r) =>
@@ -91,19 +106,35 @@ export default function DnsRecords({
             (proxyFilter === 'all' || r.proxied === (proxyFilter === 'proxied')) &&
             `${r.record_type} ${r.name} ${r.content}`.toLowerCase().includes(query),
     );
-    filtered.sort((a, b) => {
-        if (sort === 'ttl') return a.ttl - b.ttl;
-        if (sort === 'type') return a.record_type.localeCompare(b.record_type);
-        return a.name.localeCompare(b.name);
-    });
+    filtered.sort((a, b) => COMPARE[sort.by](a, b) * (sort.desc ? -1 : 1));
     const pagination = usePagination(filtered, 'dns-records');
+    const sortable = (by: Sort) => ({
+        sorted: sort.by === by ? (sort.desc ? ('desc' as const) : ('asc' as const)) : undefined,
+        onSort: () => {
+            setSort({ by, desc: sort.by === by && !sort.desc });
+            pagination.setPage(1);
+        },
+    });
     const cloudflare = provider.provider_type === 'CLOUDFLARE';
     const type = form.data.record_type;
     const proxiable = isProxiable(provider.provider_type, type);
     const autoTtl = proxiable && form.data.proxied;
     const ttlRule = TTL_RULES[provider.provider_type];
     const parts = splitParts(type, form.data.content);
-    const rootCname = type === 'CNAME' && !cloudflare && ['', '@', zone.name].includes(form.data.name.trim());
+    const typedName = form.data.name.trim().replace(/\.$/, '').toLowerCase();
+    const apex = zone.name.toLowerCase();
+    const atApex = typedName === '@' || typedName === apex;
+    // Mirrors how the handler expands a typed name.
+    const fullName = atApex
+        ? zone.name
+        : typedName.endsWith(`.${apex}`)
+          ? typedName
+          : typedName && `${typedName}.${apex}`;
+    const typeDetail = RECORD_TYPES.find((option) => option.value === type)?.detail;
+    const rootCname = type === 'CNAME' && !cloudflare && atApex;
+    const multiline = ['TXT', 'NS'].includes(type) || form.data.content.includes('\n');
+    // Route 53 sets take one value per line.
+    const useTextarea = multiline || provider.provider_type === 'ROUTE53';
     const selectable = pagination.paged.filter((r) => isEditable(r.record_type)).map((r) => r.id);
     const allSelected = selectable.length > 0 && selectable.every((id) => selected.includes(id));
     // Ids that a sync removed are not counted.
@@ -156,7 +187,8 @@ export default function DnsRecords({
             record_type: record?.record_type ?? 'A',
             name: record?.name ?? '',
             content: record?.content ?? '',
-            ttl: record && record.ttl > 1 ? String(record.ttl) : '',
+            // Cloudflare's 1 means Auto; elsewhere it is a real TTL.
+            ttl: record && record.ttl > (cloudflare ? 1 : 0) ? String(record.ttl) : '',
             proxied: record?.proxied ?? false,
         });
         setSheetOpen(true);
@@ -172,6 +204,7 @@ export default function DnsRecords({
         form.clearErrors();
         form.transform((data) => ({
             ...data,
+            content: normalizeContent(data.record_type, data.content),
             ttl: data.ttl && !autoTtl ? Number(data.ttl) : null,
             proxied: proxiable && data.proxied,
         }));
@@ -241,11 +274,13 @@ export default function DnsRecords({
                         ]}
                     />
                 )}
-                <ToolbarMenu title="Sort by" value={sort} onChange={setSort} options={SORTS} />
                 {chosen.length > 0 && (
                     <ToolbarButton
                         icon={Trash2}
-                        label={`Delete ${chosen.length} selected`}
+                        label={chosen.length}
+                        tone="destructive"
+                        title={`Delete ${chosen.length} selected`}
+                        aria-label={`Delete ${chosen.length} selected`}
                         onClick={() => setBulkDelete(true)}
                     />
                 )}
@@ -278,14 +313,18 @@ export default function DnsRecords({
                                         onCheckedChange={(checked) => setSelected(checked ? selectable : [])}
                                     />
                                 </Th>
-                                <Th width={100}>Type</Th>
-                                <Th width={260}>Name</Th>
-                                <Th>Content</Th>
-                                <Th width={90} className="max-md:hidden">
+                                <Th width={100} {...sortable('type')}>
+                                    Type
+                                </Th>
+                                <Th width={260} {...sortable('name')}>
+                                    Name
+                                </Th>
+                                <Th {...sortable('content')}>Content</Th>
+                                <Th width={90} className="max-md:hidden" {...sortable('ttl')}>
                                     TTL
                                 </Th>
                                 {cloudflare && (
-                                    <Th width={120} className="max-md:hidden">
+                                    <Th width={120} className="max-md:hidden" {...sortable('proxied')}>
                                         Proxy
                                     </Th>
                                 )}
@@ -369,20 +408,16 @@ export default function DnsRecords({
             <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
                 <SheetContent side="right">
                     <SheetHeader>
-                        <SheetTitle>{editing ? 'Edit Record' : 'New Record'}</SheetTitle>
-                        <SheetDescription>{zone.name}</SheetDescription>
+                        <SheetTitle>{editing ? `Edit ${type} Record` : 'New Record'}</SheetTitle>
+                        <SheetDescription>
+                            {editing && typeDetail ? `${typeDetail} · ${zone.name}` : zone.name}
+                        </SheetDescription>
                     </SheetHeader>
 
                     <form noValidate onSubmit={submit} autoComplete="off" className="flex min-h-0 flex-1 flex-col">
                         <div className="flex flex-1 flex-col gap-5 overflow-y-auto px-6 py-6">
-                            <WizardField
-                                label="Type"
-                                required
-                                hint={editing ? 'The type cannot be changed after creation.' : undefined}
-                            >
-                                {editing ? (
-                                    <p className="text-sm text-muted-foreground">{type}</p>
-                                ) : (
+                            {!editing && (
+                                <WizardField label="Type" required hint={typeDetail}>
                                     <SearchSelect
                                         aria-label="Record type"
                                         options={recordTypesFor(provider.provider_type)}
@@ -396,16 +431,25 @@ export default function DnsRecords({
                                             })
                                         }
                                     />
-                                )}
-                            </WizardField>
+                                </WizardField>
+                            )}
 
                             <WizardField
                                 label="Name"
                                 htmlFor="record-name"
+                                required
+                                error={form.errors.name}
                                 hint={
-                                    rootCname
-                                        ? 'Most providers reject a CNAME at the zone root. Use A/AAAA or a subdomain.'
-                                        : 'Use @ for the zone itself.'
+                                    rootCname ? (
+                                        'Most providers reject a CNAME at the zone root. Use A/AAAA or a subdomain.'
+                                    ) : fullName ? (
+                                        <>
+                                            Resolves to{' '}
+                                            <span className="font-mono break-all text-foreground">{fullName}</span>
+                                        </>
+                                    ) : (
+                                        `Use @ for ${zone.name} itself.`
+                                    )
                                 }
                             >
                                 <input
@@ -413,37 +457,45 @@ export default function DnsRecords({
                                     value={form.data.name}
                                     onChange={(e) => form.setData('name', e.target.value)}
                                     placeholder="www"
-                                    className={inputClass}
+                                    aria-invalid={!!form.errors.name}
+                                    className={FIELD_CLS}
                                 />
                             </WizardField>
 
                             {parts ? (
                                 <WizardField label="Value" required error={form.errors.content}>
-                                    <div className="flex flex-wrap gap-2.5">
+                                    <div className={cn('grid gap-2.5', PART_COLUMNS[type])}>
                                         {PARTS[type].map((part, index) => (
                                             <label
                                                 key={part.label}
-                                                className={`flex flex-col gap-1 text-xs text-muted-foreground ${part.numeric ? 'w-24' : 'min-w-44 flex-1'}`}
+                                                className={cn(
+                                                    'flex min-w-0 flex-col gap-1 text-[11px] font-medium text-muted-foreground',
+                                                    part.label === 'Target' && 'col-span-full',
+                                                )}
                                             >
+                                                {part.label}
                                                 <input
                                                     type={part.numeric ? 'number' : 'text'}
                                                     min={part.numeric ? 0 : undefined}
                                                     value={parts[index]}
-                                                    onChange={(e) =>
+                                                    onChange={(e) => {
+                                                        // Spaces separate the parts; only a CAA value may hold them.
+                                                        const typed =
+                                                            part.label === 'Value'
+                                                                ? e.target.value
+                                                                : e.target.value.replace(/\s/g, '');
                                                         form.setData(
                                                             'content',
                                                             joinParts(
                                                                 type,
-                                                                parts.map((old, i) =>
-                                                                    i === index ? e.target.value.trim() : old,
-                                                                ),
+                                                                parts.map((old, i) => (i === index ? typed : old)),
                                                             ),
-                                                        )
-                                                    }
+                                                        );
+                                                    }}
                                                     placeholder={part.placeholder}
-                                                    className={inputClass}
+                                                    aria-invalid={!!form.errors.content && !parts[index].trim()}
+                                                    className={FIELD_CLS}
                                                 />
-                                                {part.label}
                                             </label>
                                         ))}
                                     </div>
@@ -454,46 +506,92 @@ export default function DnsRecords({
                                     htmlFor="record-content"
                                     required
                                     error={form.errors.content}
-                                    hint={provider.provider_type === 'ROUTE53' ? 'One value per line.' : undefined}
+                                    hint={
+                                        PARTS[type]
+                                            ? `Not in the usual ${type} format, so it is edited as raw text.`
+                                            : provider.provider_type === 'ROUTE53'
+                                              ? 'One value per line.'
+                                              : CONTENT_HINTS[type]
+                                    }
                                 >
-                                    <textarea
-                                        id="record-content"
-                                        value={form.data.content}
-                                        onChange={(e) => form.setData('content', e.target.value)}
-                                        placeholder={PLACEHOLDERS[type]}
-                                        rows={3}
-                                        className={`${inputClass} h-auto py-2`}
-                                    />
+                                    {useTextarea ? (
+                                        <textarea
+                                            id="record-content"
+                                            value={form.data.content}
+                                            onChange={(e) => form.setData('content', e.target.value)}
+                                            placeholder={PLACEHOLDERS[type]}
+                                            rows={4}
+                                            aria-invalid={!!form.errors.content}
+                                            className={cn(
+                                                TEXTAREA_CLS,
+                                                'resize-y font-mono leading-relaxed break-all aria-invalid:border-destructive',
+                                            )}
+                                        />
+                                    ) : (
+                                        <input
+                                            id="record-content"
+                                            value={form.data.content}
+                                            onChange={(e) => form.setData('content', e.target.value)}
+                                            placeholder={PLACEHOLDERS[type]}
+                                            aria-invalid={!!form.errors.content}
+                                            className={FIELD_CLS}
+                                        />
+                                    )}
                                 </WizardField>
                             )}
 
+                            {proxiable && (
+                                <label className="flex cursor-pointer items-center gap-3 rounded-lg border px-3 py-2.5 transition-colors hover:bg-foreground/[0.02]">
+                                    <Cloud
+                                        className={cn(
+                                            'size-5 shrink-0',
+                                            form.data.proxied
+                                                ? 'fill-orange-500/20 text-orange-500'
+                                                : 'text-muted-foreground',
+                                        )}
+                                        aria-hidden
+                                    />
+                                    <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                                        <span className="text-xs font-medium text-foreground">
+                                            Proxy through Cloudflare
+                                        </span>
+                                        <span className="text-[11px] leading-snug text-muted-foreground">
+                                            {form.data.proxied
+                                                ? 'Proxied: traffic passes through Cloudflare, hiding the target IP.'
+                                                : 'DNS only: clients connect straight to the target.'}
+                                        </span>
+                                    </span>
+                                    <Switch
+                                        aria-label="Proxy through Cloudflare"
+                                        checked={form.data.proxied}
+                                        onCheckedChange={(proxied) => form.setData('proxied', proxied)}
+                                    />
+                                </label>
+                            )}
+
                             <WizardField
-                                label="TTL (seconds)"
+                                label="TTL"
                                 htmlFor="record-ttl"
                                 optional
                                 error={autoTtl ? undefined : form.errors.ttl}
                                 hint={autoTtl ? 'Proxied records always use Auto.' : ttlRule.hint}
                             >
-                                <input
-                                    id="record-ttl"
-                                    type="number"
-                                    disabled={autoTtl}
-                                    value={autoTtl ? '' : form.data.ttl}
-                                    onChange={(e) => form.setData('ttl', e.target.value)}
-                                    placeholder={autoTtl ? 'Auto' : 'Provider default'}
-                                    className={inputClass}
-                                />
-                            </WizardField>
-
-                            {proxiable && (
-                                <label className="flex items-center gap-2 text-sm text-foreground">
-                                    <Checkbox
-                                        checked={form.data.proxied}
-                                        onCheckedChange={(proxied) => form.setData('proxied', proxied)}
+                                <div className="relative">
+                                    <input
+                                        id="record-ttl"
+                                        type="number"
+                                        disabled={autoTtl}
+                                        value={autoTtl ? '' : form.data.ttl}
+                                        onChange={(e) => form.setData('ttl', e.target.value)}
+                                        placeholder={autoTtl ? 'Auto' : 'Provider default'}
+                                        aria-invalid={!autoTtl && !!form.errors.ttl}
+                                        className={cn(FIELD_CLS, 'pr-20 disabled:border-dashed disabled:bg-muted')}
                                     />
-                                    Proxy through Cloudflare
-                                </label>
-                            )}
+                                    <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center gap-1.5 text-xs text-muted-foreground">
+                                        {autoTtl ? <Lock className="size-3.5" aria-hidden /> : 'seconds'}
+                                    </span>
+                                </div>
+                            </WizardField>
                         </div>
                         <FormErrors errors={otherErrors} />
 

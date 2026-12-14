@@ -115,6 +115,10 @@ pub fn routes(route: &mut Router) {
             projects::service_resources::run_backup,
         )
         .middleware(backup_limit());
+    route.get(
+        "/service-backups/{service_backup}/restores",
+        projects::backup_restores::index,
+    );
     route
         .post(
             "/service-backups/{service_backup}/restores",

@@ -57,6 +57,7 @@ export function ToolbarButton({
     label,
     menu = false,
     active = false,
+    tone = 'default',
     className,
     ...props
 }: ComponentProps<'button'> & {
@@ -64,21 +65,36 @@ export function ToolbarButton({
     label?: ReactNode;
     menu?: boolean;
     active?: boolean;
+    tone?: 'default' | 'destructive';
 }) {
+    const isDestructive = tone === 'destructive';
+
     return (
         <button
             type="button"
             {...props}
             className={cn(
                 toolbarControl,
-                active ? 'text-foreground' : 'text-muted-foreground',
-                'data-popup-open:text-foreground',
+                isDestructive
+                    ? 'border-destructive/30 bg-destructive/10 text-destructive hover:bg-destructive/15 hover:text-destructive'
+                    : active
+                      ? 'text-foreground'
+                      : 'text-muted-foreground',
+                !isDestructive && 'data-popup-open:text-foreground',
                 className,
             )}
         >
-            {Icon && <Icon className="size-3.5 shrink-0 text-muted-foreground" />}
+            {Icon && (
+                <Icon
+                    className={cn('size-3.5 shrink-0', isDestructive ? 'text-destructive' : 'text-muted-foreground')}
+                />
+            )}
             {label}
-            {menu && <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />}
+            {menu && (
+                <ChevronDown
+                    className={cn('size-3.5 shrink-0', isDestructive ? 'text-destructive' : 'text-muted-foreground')}
+                />
+            )}
         </button>
     );
 }

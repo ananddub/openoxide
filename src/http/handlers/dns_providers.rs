@@ -38,7 +38,7 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
 
 pub async fn show(
     Authenticated(user): Authenticated<User>,
-    dns_provider: DnsProvider,
+    mut dns_provider: DnsProvider,
     gateway: Inject<Dns>,
 ) -> laravel::Result<Page> {
     user.authorize(DnsProviderPolicy::view, &dns_provider).await?;
@@ -51,7 +51,9 @@ pub async fn show(
     let mut sync_error = None;
     if cached.is_none() {
         sync_error = match gateway.client(&dns_provider) {
-            Ok(client) => actions::dns::sync_zones(&dns_provider, client.as_ref()).await?.err(),
+            Ok(client) => actions::dns::sync_zones(&mut dns_provider, client.as_ref())
+                .await?
+                .err(),
             Err(error) => Some(error.to_string()),
         };
     }

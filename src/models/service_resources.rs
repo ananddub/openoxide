@@ -20,6 +20,10 @@ pub struct ServiceDomain {
     #[default]
     pub strip_path: bool,
     pub internal_path: Option<String>,
+    pub custom_cert_resolver: Option<String>,
+    pub custom_entrypoint: Option<String>,
+    /// Comma-separated Traefik middleware references.
+    pub middlewares: Option<String>,
     pub service_name: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
@@ -171,8 +175,13 @@ pub struct ServiceBackup {
     pub prefix: Option<String>,
     #[default]
     pub cron_expression: String,
+    /// Zero keeps every backup.
     #[default]
     pub keep_latest: i32,
+    /// Stops the containers using a named volume while it is copied. A database directory is
+    /// always copied stopped.
+    #[default]
+    pub turn_off: bool,
     #[default]
     pub enabled: bool,
     pub last_status: Option<ScheduleStatus>,

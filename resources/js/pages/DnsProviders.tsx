@@ -1,5 +1,5 @@
 import { RowMenu } from '../components/ListKit';
-import { Head, router, useForm, useHttp } from '@inertiajs/react';
+import { Head, Link, router, useForm, useHttp } from '@inertiajs/react';
 import { Globe, Loader2, Plus } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
 import {
@@ -218,7 +218,15 @@ export default function DnsProviders({
                                                 <ProviderLogo type={p.provider_type} />
                                             </div>
                                         }
-                                        title={p.name}
+                                        title={
+                                            // Stretched over the whole card; the menu sits above it.
+                                            <Link
+                                                href={`/dns-providers/${p.id}`}
+                                                className="after:absolute after:inset-0"
+                                            >
+                                                {p.name}
+                                            </Link>
+                                        }
                                         subtitle={providerLabel(p.provider_type)}
                                     >
                                         <CardMenu
@@ -237,13 +245,7 @@ export default function DnsProviders({
                                         </CardMenu>
                                     </CardHeader>
                                     <CardBody>
-                                        <button
-                                            type="button"
-                                            onClick={() => router.visit(`/dns-providers/${p.id}`)}
-                                            className="cursor-pointer hover:text-foreground hover:underline"
-                                        >
-                                            {p.zones_count ?? 0} {(p.zones_count ?? 0) === 1 ? 'zone' : 'zones'}
-                                        </button>
+                                        {p.zones_count ?? 0} {(p.zones_count ?? 0) === 1 ? 'zone' : 'zones'}
                                     </CardBody>
                                     <CardFooter at={p.updated_at ?? p.created_at}>
                                         <TestStatusLabel status={status} />

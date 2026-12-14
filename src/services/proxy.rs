@@ -463,12 +463,13 @@ pub async fn status(server: &Server) -> Result<ProxyStatusReport, String> {
     })
 }
 
-/// Gets Traefik running without touching a proxy that already exists: a running one is left alone and
-/// a stopped one is started with its current config. Resolves to whether anything was started.
+/// Gets Traefik running: a running proxy is left alone unless it cannot serve the panel's files or still
+/// has an outdated generated config, and a stopped one is started as is. Resolves to whether anything
+/// was started.
 pub async fn ensure(server: &Server) -> Result<bool, String> {
     ensure_network(&ServerExecutor::new(server)?.docker(Duration::from_secs(30))).await?;
     match status(server).await?.status.as_str() {
-        "running" if !has_legacy_config(server).await? => return Ok(false),
+        "running" if mounts_panel_dir(server).await? && !has_outdated_config(server).await? => return Ok(false),
         "stopped" => {
             lifecycle(server, ProxyLifecycle::Start).await?;
         }
@@ -486,8 +487,27 @@ pub async fn ensure(server: &Server) -> Result<bool, String> {
     Ok(true)
 }
 
+/// A container left by another install reads its own directory, so every domain written here would 404.
+async fn mounts_panel_dir(server: &Server) -> Result<bool, String> {
+    let mounts = ServerExecutor::new(server)?
+        .docker(Duration::from_secs(20))
+        .containers()
+        .inspect_cmd(TRAEFIK_CONTAINER)
+        .format("{{range .Mounts}}{{println .Source .Destination}}{{end}}")
+        .run()
+        .await
+        .map_err(|error| error.to_string())?
+        .stdout;
+    Ok(mounts.trim().is_empty()
+        || mounts.lines().any(|line| {
+            line.split_once(' ').is_some_and(|(source, destination)| {
+                source.ends_with(TRAEFIK_HOST_DIR) && destination == TRAEFIK_CONTAINER_DIR
+            })
+        }))
+}
+
 /// Only an untouched generated file counts, so hand edits are never replaced.
-async fn has_legacy_config(server: &Server) -> Result<bool, String> {
+async fn has_outdated_config(server: &Server) -> Result<bool, String> {
     if server
         .proxy_config_yml
         .as_deref()
@@ -500,12 +520,15 @@ async fn has_legacy_config(server: &Server) -> Result<bool, String> {
     if !exists(&executor, &path).await? {
         return Ok(false);
     }
-    let legacy = render_legacy_traefik_config(
-        server.proxy_acme_email.as_deref(),
-        server.proxy_https_enabled,
-        server.proxy_http_redirect,
-    );
-    Ok(host_tool(&executor, "cat", &[&path]).await? == legacy)
+    let content = host_tool(&executor, "cat", &[&path]).await?;
+    let (email, https) = (server.proxy_acme_email.as_deref(), server.proxy_https_enabled);
+    Ok(
+        content != render_traefik_config(email, https, server.proxy_http_redirect)
+            && [true, false].into_iter().any(|redirect| {
+                content == render_traefik_config(email, https, redirect)
+                    || content == render_legacy_traefik_config(email, https, redirect)
+            }),
+    )
 }
 
 pub(crate) async fn ensure_network(docker: &DockerCli) -> Result<(), String> {

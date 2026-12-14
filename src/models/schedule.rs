@@ -39,7 +39,10 @@ pub struct Schedule {
     pub scope: ScheduleScope,
     pub server_id: Option<u64>,
     pub name: String,
+    pub description: Option<String>,
     pub cron_expression: String,
+    /// IANA zone the cron expression is read in. `None` is UTC.
+    pub timezone: Option<String>,
     pub command: String,
     /// The shell script a panel or server schedule runs; service schedules run `command`.
     pub script: Option<String>,

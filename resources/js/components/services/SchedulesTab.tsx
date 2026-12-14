@@ -40,6 +40,15 @@ function StatusChip({ enabled }: { enabled: boolean }) {
     );
 }
 
+const cronTitle = (job: ScheduleItem) => `Cron: ${job.cron_expression} (${job.timezone ?? 'UTC'})`;
+const cronText = (job: ScheduleItem) => describeCron(job.cron_expression, job.timezone ?? 'UTC');
+
+function LastRun({ status }: { status: string | null }) {
+    if (!status) return null;
+    const tone = status === 'succeeded' ? 'success' : status === 'failed' ? 'danger' : 'neutral';
+    return <StatusBadge tone={tone}>{status === 'succeeded' ? 'Last run ok' : `Last run ${status}`}</StatusBadge>;
+}
+
 function JobTile() {
     return (
         <RowTile>
@@ -66,7 +75,7 @@ export function SchedulesTab({ service, schedules }: { service: ServiceDetail; s
             schedules.filter(
                 (s) =>
                     (stateFilter === 'all' || s.enabled === (stateFilter === 'active')) &&
-                    [s.name, s.command, s.cron_expression, s.service_name]
+                    [s.name, s.description, s.command, s.cron_expression, s.timezone, s.service_name]
                         .filter(Boolean)
                         .join(' ')
                         .toLowerCase()
@@ -177,11 +186,7 @@ export function SchedulesTab({ service, schedules }: { service: ServiceDetail; s
                             <CardHeader
                                 icon={<JobTile />}
                                 title={job.name}
-                                subtitle={
-                                    <span title={`Cron: ${job.cron_expression} (UTC)`}>
-                                        {describeCron(job.cron_expression) ?? job.cron_expression}
-                                    </span>
-                                }
+                                subtitle={<span title={cronTitle(job)}>{cronText(job) ?? job.cron_expression}</span>}
                             >
                                 <CardMenu
                                     label={job.name}
@@ -192,6 +197,7 @@ export function SchedulesTab({ service, schedules }: { service: ServiceDetail; s
                                 </CardMenu>
                             </CardHeader>
                             <CardBody className="overflow-visible">
+                                {job.description && <p className="mb-1 truncate text-xs">{job.description}</p>}
                                 <span title={job.command} className="block truncate font-mono text-[11px]">
                                     <span className="select-none text-muted-foreground/50">$ </span>
                                     <span className="text-foreground/80">{job.command}</span>
@@ -199,6 +205,7 @@ export function SchedulesTab({ service, schedules }: { service: ServiceDetail; s
                             </CardBody>
                             <CardFooter at={job.updated_at ?? job.created_at}>
                                 <StatusChip enabled={job.enabled} />
+                                <LastRun status={job.last_status} />
                                 <span title="Runs in" className="min-w-0 truncate">
                                     {job.service_name ?? 'server host'}
                                 </span>
@@ -237,15 +244,14 @@ export function SchedulesTab({ service, schedules }: { service: ServiceDetail; s
                                     mono
                                 />
                             </Td>
-                            <Td mono={!describeCron(job.cron_expression)} muted className="max-md:hidden">
-                                <span title={`Cron: ${job.cron_expression} (UTC)`}>
-                                    {describeCron(job.cron_expression) ?? job.cron_expression}
-                                </span>
+                            <Td mono={!cronText(job)} muted className="max-md:hidden">
+                                <span title={cronTitle(job)}>{cronText(job) ?? job.cron_expression}</span>
                             </Td>
                             <Td>
                                 <StatusBadge tone={job.enabled ? 'success' : 'neutral'}>
                                     {job.enabled ? 'Active' : 'Paused'}
                                 </StatusBadge>
+                                <LastRun status={job.last_status} />
                             </Td>
                             <Td align="right">
                                 <RowMenu

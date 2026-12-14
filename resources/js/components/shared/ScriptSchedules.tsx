@@ -13,6 +13,7 @@ import { SearchSelect } from '../ui/search-select';
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '../ui/sheet';
 import { Chip, DataTable, PaginationFooter, StatusBadge, TableEmpty, Td, Th, Tr, usePagination } from '../ui/table';
 import { CronScheduleInput } from './CronScheduleInput';
+import { TimezoneSelect } from './TimezoneSelect';
 import { FormErrors } from './FormErrors';
 import { cancelSchedule, isScheduleActive, ScheduleHistorySheet } from './ScheduleHistorySheet';
 import { WizardField } from './StepTimeline';
@@ -20,7 +21,9 @@ import { WizardField } from './StepTimeline';
 export interface ScriptSchedule {
     id: number;
     name: string;
+    description: string | null;
     cron_expression: string;
+    timezone: string | null;
     script: string | null;
     enabled: boolean;
     last_status: string | null;
@@ -82,7 +85,9 @@ export function ScriptSchedules({
     const pagination = usePagination(schedules, 'schedules');
     const { data, setData, transform, processing, errors, reset, clearErrors, post, patch } = useForm({
         name: '',
+        description: '',
         cron_expression: '0 0 * * *',
+        timezone: 'UTC',
         script: '',
         enabled: true,
         target: targetOf(defaultServerId),
@@ -111,7 +116,9 @@ export function ScriptSchedules({
         clearErrors();
         setData({
             name: item.name,
+            description: item.description ?? '',
             cron_expression: item.cron_expression,
+            timezone: item.timezone ?? 'UTC',
             script: item.script ?? '',
             enabled: item.enabled,
             target: item.scope === 'server' ? targetOf(item.server_id) : hostValue,
@@ -130,7 +137,14 @@ export function ScriptSchedules({
             },
         };
         const serverId = data.target.startsWith('server:') ? Number(data.target.slice('server:'.length)) : null;
-        transform(({ target: _target, ...form }) => (servers ? { ...form, server_id: serverId } : form));
+        transform(({ target: _target, ...form }) => {
+            const body = {
+                ...form,
+                description: form.description.trim() || null,
+                timezone: form.timezone === 'UTC' ? null : form.timezone,
+            };
+            return servers ? { ...body, server_id: serverId } : body;
+        });
         if (editing) patch(`/schedules/${editing.id}`, options);
         else post(createUrl, options);
     };
@@ -194,7 +208,10 @@ export function ScriptSchedules({
                                         </span>
                                     }
                                     title={item.name}
-                                    subtitle={describeCron(item.cron_expression) ?? item.cron_expression}
+                                    subtitle={
+                                        describeCron(item.cron_expression, item.timezone ?? 'UTC') ??
+                                        item.cron_expression
+                                    }
                                 >
                                     <CardMenu
                                         label="Schedule"
@@ -257,7 +274,8 @@ export function ScriptSchedules({
                                         title={item.cron_expression}
                                         className="truncate text-xs text-muted-foreground"
                                     >
-                                        {describeCron(item.cron_expression) ?? item.cron_expression}
+                                        {describeCron(item.cron_expression, item.timezone ?? 'UTC') ??
+                                            item.cron_expression}
                                     </span>
                                 </Td>
                                 <Td className="max-md:hidden">
@@ -323,7 +341,7 @@ export function ScriptSchedules({
                     ) : (
                         <ul className="divide-y border-t">
                             {schedules.map((item) => {
-                                const cron = describeCron(item.cron_expression);
+                                const cron = describeCron(item.cron_expression, item.timezone ?? 'UTC');
                                 const tone = LAST_RUN_TONE[item.last_status as keyof typeof LAST_RUN_TONE] ?? 'warning';
                                 return (
                                     <li key={item.id} className="flex items-center justify-between gap-3 px-4 py-3">
@@ -420,6 +438,21 @@ export function ScriptSchedules({
                             <CronScheduleInput
                                 value={data.cron_expression}
                                 onChange={(v) => setData('cron_expression', v)}
+                                timezone={data.timezone}
+                            />
+                        </WizardField>
+
+                        <WizardField label="Time Zone">
+                            <TimezoneSelect value={data.timezone} onChange={(v) => setData('timezone', v)} />
+                        </WizardField>
+
+                        <WizardField label="Description">
+                            <input
+                                placeholder="Prunes unused Docker data"
+                                maxLength={500}
+                                value={data.description}
+                                onChange={(e) => setData('description', e.target.value)}
+                                className={INPUT_CLS}
                             />
                         </WizardField>
 

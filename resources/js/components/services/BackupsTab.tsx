@@ -1,7 +1,7 @@
 import { RowMenu } from '../ListKit';
 import { router } from '@inertiajs/react';
-import { ArrowRight, HardDrive, Pause, Play, Plus, Power, RefreshCw, RotateCcw, Search } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { ArrowRight, FileText, HardDrive, Pause, Play, Plus, Power, RefreshCw, RotateCcw, Search } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import { describeCron } from '../../lib/cron';
 import { cn } from '../../lib/utils';
 import {
@@ -19,6 +19,7 @@ import {
     useViewMode,
 } from '../ListKit';
 import { DropdownMenuItem } from '../ui/dropdown';
+import { BackupLogSheet, RestoreSheet } from './BackupRunSheets';
 import { BackupSheet, deleteBackup, runBackup } from './BackupSheet';
 import { ListEmpty } from './SettingsSheet';
 import { Button } from '../ui/button';
@@ -84,6 +85,14 @@ export function BackupsTab({
     const [view, setView] = useViewMode('backupstab', 'grid');
     const [sheetOpen, setSheetOpen] = useState(false);
     const [editing, setEditing] = useState<ServiceBackupItem | null>(null);
+    const [restoreId, setRestoreId] = useState<number | null>(null);
+    const [logId, setLogId] = useState<number | null>(null);
+    const running = backups.some((b) => b.last_status === 'queued' || b.last_status === 'running');
+    useEffect(() => {
+        if (!running) return;
+        const timer = window.setInterval(() => router.reload({ only: ['backups'] }), 3000);
+        return () => window.clearInterval(timer);
+    }, [running]);
     const openEdit = (b: ServiceBackupItem) => {
         setEditing(b);
         setSheetOpen(true);
@@ -111,16 +120,11 @@ export function BackupsTab({
             <DropdownMenuItem onClick={() => runBackup(b.id)} className="gap-2 text-xs">
                 <Play className="size-3.5" /> Run now
             </DropdownMenuItem>
-            <DropdownMenuItem
-                disabled={!b.last_object_key}
-                onClick={() => {
-                    if (confirm(`Overwrite "${b.volume_name}" with the last backup?`)) {
-                        router.post(`/service-backups/${b.id}/restores`, {}, { preserveScroll: true });
-                    }
-                }}
-                className="gap-2 text-xs"
-            >
-                <RotateCcw className="size-3.5" /> Restore last backup
+            <DropdownMenuItem onClick={() => setRestoreId(b.id)} className="gap-2 text-xs">
+                <RotateCcw className="size-3.5" /> Restore…
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => setLogId(b.id)} className="gap-2 text-xs">
+                <FileText className="size-3.5" /> Last run log
             </DropdownMenuItem>
             <DropdownMenuItem
                 onClick={() =>
@@ -272,6 +276,8 @@ export function BackupsTab({
                 </DataTable>
             )}
 
+            <RestoreSheet backup={backups.find((b) => b.id === restoreId) ?? null} onClose={() => setRestoreId(null)} />
+            <BackupLogSheet backup={backups.find((b) => b.id === logId) ?? null} onClose={() => setLogId(null)} />
             <BackupSheet
                 service={service}
                 mounts={mounts}

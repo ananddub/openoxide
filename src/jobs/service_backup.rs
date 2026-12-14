@@ -19,7 +19,7 @@ use crate::models::{
     Deployment, DeploymentStatus, Destination, InAppNotification, NotificationLevel, Project, ScheduleStatus, Service,
     ServiceBackup, ServiceKind,
 };
-use crate::services::deploy::{DatabaseDump, data_dir};
+use crate::services::deploy::{DatabaseDump, data_dir, is_volume_name};
 use crate::services::notifications::{self, NotificationEvent};
 use crate::services::server_executor::ServerExecutor;
 
@@ -41,6 +41,8 @@ pub struct RunServiceBackup {
     pub backup_id: u64,
     pub run_id: String,
     pub operation: BackupOperation,
+    /// The restore point to read; the last backup when `None`.
+    pub restore_key: Option<String>,
 }
 
 #[job(timeout = 30.minutes())]
@@ -67,14 +69,12 @@ impl RunServiceBackup {
         let service = Service::query().find_or_fail(backup.service_id).await?;
         let dump = (service.kind == ServiceKind::Database && backup.volume_name == data_dir(service.id))
             .then(|| DatabaseDump::of(&service));
-        let restoring_dump = backup
-            .last_object_key
-            .as_deref()
-            .is_some_and(|key| !key.ends_with(".tar"));
+        let restore_key = self.restore_key.clone().or_else(|| backup.last_object_key.clone());
+        let restoring_dump = restore_key.as_deref().is_some_and(|key| !key.ends_with(".tar"));
         let object_key = match (self.operation, &dump) {
             (BackupOperation::Backup, Some(Ok(dump))) => dump_key(&backup, dump),
             (BackupOperation::Backup, _) => object_key(&backup),
-            (BackupOperation::Restore, _) => backup.last_object_key.clone().unwrap_or_default(),
+            (BackupOperation::Restore, _) => restore_key.unwrap_or_default(),
         };
         let transferred = async {
             let executor = ServerExecutor::new(&server)?.command_executor().await?;
@@ -98,6 +98,7 @@ impl RunServiceBackup {
                         &s3,
                         &object_key,
                         keep_latest,
+                        backup.turn_off,
                     )
                     .await
                 }
@@ -108,6 +109,7 @@ impl RunServiceBackup {
                     &backup.volume_name,
                     &s3,
                     &object_key,
+                    backup.turn_off,
                 )
                 .await
                 .map(|()| None),
@@ -115,9 +117,14 @@ impl RunServiceBackup {
         };
         let logical =
             dump.as_ref().is_some_and(Result::is_ok) && (self.operation == BackupOperation::Backup || restoring_dump);
-        let result = match volume_source(backup.service_id, &backup.volume_name) {
-            Ok(VolumeSource::Directory(_)) if !logical => without_deployments(backup.service_id, transferred).await?,
-            _ => transferred.await,
+        let stops_containers = match volume_source(backup.service_id, &backup.volume_name) {
+            Ok(VolumeSource::Directory(_)) => !logical,
+            Ok(VolumeSource::Volume(_)) => self.operation == BackupOperation::Backup && backup.turn_off,
+            Err(_) => false,
+        };
+        let result = match stops_containers {
+            true => without_deployments(backup.service_id, transferred).await?,
+            false => transferred.await,
         }
         .map(|warning| (object_key, warning.map(|warning| redact(warning, &destination))))
         .map_err(|error| redact(error, &destination));
@@ -215,9 +222,19 @@ pub async fn back_up(
     destination: &S3Destination,
     object_key: &str,
     keep_latest: usize,
+    turn_off: bool,
 ) -> Result<Option<String>, String> {
     let operation = BackupOperation::Backup;
-    if let Err(error) = transfer(executor, operation, service_id, volume, destination, object_key).await {
+    let copied = transfer(
+        executor,
+        operation,
+        service_id,
+        volume,
+        destination,
+        object_key,
+        turn_off,
+    );
+    if let Err(error) = copied.await {
         // A broken stream can still upload a truncated object, which retention would count as a backup...
         let _ = retention::delete(executor, destination, object_key).await;
         return Err(error);
@@ -286,30 +303,46 @@ pub async fn restore_database(
     }
 }
 
-fn dump_key(backup: &ServiceBackup, dump: &DatabaseDump) -> String {
+const DUMP_PREFIX: &str = "database-backups";
+const VOLUME_PREFIX: &str = "volume-backups";
+
+/// The folder holding one rule's objects.
+fn directory(backup: &ServiceBackup, default_prefix: &str) -> String {
     let prefix = backup.prefix.as_deref().unwrap_or_default().trim_matches('/');
-    let prefix = if prefix.is_empty() { "database-backups" } else { prefix };
-    format!(
-        "{prefix}/service-{}/backup-{}/{}.{}",
-        backup.service_id,
-        backup.id,
-        laravel::str::random(24),
-        dump.dumper.file_extension()
-    )
+    let prefix = if prefix.is_empty() { default_prefix } else { prefix };
+    format!("{prefix}/service-{}/backup-{}", backup.service_id, backup.id)
+}
+
+/// Every folder a restore may read from: the rule's current ones and the last backup's, which
+/// differs after the prefix was changed.
+pub fn restore_directories(backup: &ServiceBackup) -> Vec<String> {
+    let mut directories = vec![directory(backup, VOLUME_PREFIX)];
+    if backup.volume_name == data_dir(backup.service_id) {
+        directories.push(directory(backup, DUMP_PREFIX));
+    }
+    if let Some((last, _)) = backup.last_object_key.as_deref().and_then(|key| key.rsplit_once('/')) {
+        directories.push(last.to_string());
+    }
+    directories.sort_unstable();
+    directories.dedup();
+    directories
+}
+
+fn file_name(extension: &str) -> String {
+    let taken_at = laravel::now().to_string().replace([':', '.'], "-");
+    format!("{taken_at}-{}.{extension}", laravel::str::random(6))
+}
+
+fn dump_key(backup: &ServiceBackup, dump: &DatabaseDump) -> String {
+    let name = file_name(dump.dumper.file_extension());
+    format!("{}/{name}", directory(backup, DUMP_PREFIX))
 }
 
 fn object_key(backup: &ServiceBackup) -> String {
-    let prefix = backup.prefix.as_deref().unwrap_or_default().trim_matches('/');
-    let prefix = if prefix.is_empty() { "volume-backups" } else { prefix };
-    format!(
-        "{prefix}/service-{}/backup-{}/{}.tar",
-        backup.service_id,
-        backup.id,
-        laravel::str::random(24)
-    )
+    format!("{}/{}", directory(backup, VOLUME_PREFIX), file_name("tar"))
 }
 
-fn s3_destination(destination: &Destination) -> S3Destination {
+pub fn s3_destination(destination: &Destination) -> S3Destination {
     S3Destination {
         access_key: destination.access_key.clone(),
         secret_key: destination.secret_access_key.to_string(),
@@ -320,7 +353,7 @@ fn s3_destination(destination: &Destination) -> S3Destination {
     }
 }
 
-fn redact(error: String, destination: &Destination) -> String {
+pub fn redact(error: String, destination: &Destination) -> String {
     [destination.secret_access_key.as_str(), destination.access_key.as_str()]
         .into_iter()
         .filter(|secret| !secret.is_empty())
@@ -347,14 +380,11 @@ async fn without_deployments<T>(
 }
 
 /// A Docker volume name, or the service's own database directory. Any other host path is refused.
-fn volume_source(service_id: u64, name: &str) -> Result<VolumeSource, String> {
+pub fn volume_source(service_id: u64, name: &str) -> Result<VolumeSource, String> {
     if name == data_dir(service_id) {
         return Ok(VolumeSource::Directory(name.to_string()));
     }
-    // Docker's volume name rules. Anything else could be read as a host path or a mount option.
-    let is_volume_name = name.starts_with(|c: char| c.is_ascii_alphanumeric())
-        && name.chars().all(|c| c.is_ascii_alphanumeric() || "_.-".contains(c));
-    if !is_volume_name {
+    if !is_volume_name(name) {
         return Err(format!("Invalid Docker volume name: {name}"));
     }
     Ok(VolumeSource::Volume(name.to_string()))
@@ -362,7 +392,7 @@ fn volume_source(service_id: u64, name: &str) -> Result<VolumeSource, String> {
 
 /// Streams a named volume or database directory to or from S3 on the server behind `executor`.
 /// A database directory is only consistent while its container is stopped, so it is stopped for
-/// backups too; a named volume's containers are stopped only to restore.
+/// backups too; a named volume's containers are stopped to restore, and to back up with `turn_off`.
 pub async fn transfer(
     executor: &CommandExecutor,
     operation: BackupOperation,
@@ -370,6 +400,7 @@ pub async fn transfer(
     volume: &str,
     destination: &S3Destination,
     object_key: &str,
+    turn_off: bool,
 ) -> Result<(), String> {
     let source = volume_source(service_id, volume)?;
     let cli = OsCli::new(executor);
@@ -403,7 +434,7 @@ pub async fn transfer(
     }
 
     let users = match &source {
-        VolumeSource::Volume(_) if operation == BackupOperation::Backup => None,
+        VolumeSource::Volume(_) if operation == BackupOperation::Backup && !turn_off => None,
         VolumeSource::Volume(name) => Some(ContainerFilter::volume(name.as_str())),
         // Docker's volume filter does not match bind sources.
         VolumeSource::Directory(_) => Some(ContainerFilter::Label(

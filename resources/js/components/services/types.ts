@@ -190,6 +190,11 @@ export interface ServiceDomainItem {
     https: boolean;
     certificate_type: string;
     strip_path: boolean;
+    internal_path: string | null;
+    custom_cert_resolver: string | null;
+    custom_entrypoint: string | null;
+    /** Comma-separated Traefik middleware references. */
+    middlewares: string | null;
     service_name: string | null;
     created_at?: string;
     updated_at?: string;
@@ -237,6 +242,7 @@ export interface ServiceBackupItem {
     prefix: string | null;
     cron_expression: string;
     keep_latest: number;
+    turn_off: boolean;
     enabled: boolean;
     last_status: 'queued' | 'running' | 'succeeded' | 'failed' | null;
     last_run_at: string | null;
@@ -263,7 +269,9 @@ export interface ScheduleItem {
     id: number;
     service_id: number | null;
     name: string;
+    description: string | null;
     cron_expression: string;
+    timezone: string | null;
     command: string;
     service_name: string | null;
     enabled: boolean;

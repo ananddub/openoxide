@@ -298,7 +298,7 @@ async fn a_provider_refuses_unknown_regions_and_unsupported_record_types(app: Ap
 
     app.post(format!("/dns-zones/{}/records", zone.id))
         .acting_as(&user)
-        .json(json!({ "record_type": "CAA", "content": "0 issue \"ca.test\"" }))
+        .json(json!({ "record_type": "CAA", "name": "@", "content": "0 issue \"ca.test\"" }))
         .await;
 
     assert!(server.received_requests().await.unwrap().is_empty());
@@ -330,5 +330,234 @@ async fn a_ttl_below_the_providers_minimum_is_refused(app: Application) -> larav
         .await;
 
     assert!(server.received_requests().await.unwrap().is_empty());
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_zone_sync_records_whether_the_provider_answered(app: Application) -> laravel::Result<()> {
+    let server = MockServer::start().await;
+    app.swap(Dns::at(server.uri()));
+    let user = user("health@example.com").await?;
+    let provider = provider(&user).await?;
+    Mock::given(method("GET"))
+        .and(path("/zones"))
+        .respond_with(ResponseTemplate::new(403).set_body_json(json!({ "success": false, "errors": [] })))
+        .mount(&server)
+        .await;
+
+    app.get(format!("/dns-providers/{}", provider.id))
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("provider.last_test_status", "failed");
+    let failed = DnsProvider::find_or_fail(provider.id).await?;
+    assert_eq!(failed.last_test_status.as_deref(), Some("failed"));
+    assert!(failed.last_tested_at.is_some());
+
+    server.reset().await;
+    cloudflare(&server, "GET", "/zones", json!([])).await;
+    app.post(format!("/dns-providers/{}/sync", provider.id))
+        .acting_as(&user)
+        .await;
+
+    let recovered = DnsProvider::find_or_fail(provider.id).await?;
+    assert_eq!(recovered.last_test_status.as_deref(), Some("succeeded"));
+    Ok(())
+}
+
+async fn cached_record(
+    zone: &DnsZone,
+    provider_record_id: &str,
+    record_type: &str,
+    content: &str,
+) -> laravel::Result<DnsRecord> {
+    create!(DnsRecord {
+        dns_zone_id: zone.id,
+        provider_record_id: provider_record_id,
+        name: "www.example.com",
+        record_type: record_type,
+        content: content,
+        ttl: 1,
+    })
+    .await
+}
+
+async fn zone(provider: &DnsProvider, zone_id: &str) -> laravel::Result<DnsZone> {
+    create!(DnsZone {
+        dns_provider_id: provider.id,
+        zone_id: zone_id,
+        name: "example.com",
+    })
+    .await
+}
+
+async fn sent_updates(server: &MockServer) -> Vec<serde_json::Value> {
+    server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|request| request.method.as_str() == "PUT")
+        .map(|request| request.body_json().unwrap())
+        .collect()
+}
+
+#[laravel::test]
+async fn every_record_type_can_be_edited(app: Application) -> laravel::Result<()> {
+    let server = MockServer::start().await;
+    app.swap(Dns::at(server.uri()));
+    cloudflare(&server, "GET", "/zones/z1/dns_records", json!([])).await;
+    cloudflare(&server, "PUT", "/zones/z1/dns_records/r1", json!({ "id": "r1" })).await;
+    let user = user("edit@example.com").await?;
+    let zone = zone(&provider(&user).await?, "z1").await?;
+
+    let cases = [
+        (
+            "A",
+            "203.0.113.10",
+            json!({ "content": "203.0.113.10", "proxied": false }),
+        ),
+        (
+            "AAAA",
+            "2001:db8::1",
+            json!({ "content": "2001:db8::1", "proxied": false }),
+        ),
+        (
+            "CNAME",
+            "target.test",
+            json!({ "content": "target.test", "proxied": false }),
+        ),
+        ("TXT", "v=spf1 -all", json!({ "content": "v=spf1 -all" })),
+        ("MX", "20 mail.test", json!({ "content": "mail.test", "priority": 20 })),
+        ("NS", "ns1.test", json!({ "content": "ns1.test" })),
+        ("PTR", "host.test", json!({ "content": "host.test" })),
+        (
+            "SRV",
+            "10 60 5060 sip.test",
+            json!({ "data": { "priority": 10, "weight": 60, "port": 5060, "target": "sip.test" } }),
+        ),
+        (
+            "CAA",
+            "0  issue  \"ca.test; validationmethods=dns-01\"",
+            json!({ "data": { "flags": 0, "tag": "issue", "value": "ca.test; validationmethods=dns-01" } }),
+        ),
+    ];
+    for (record_type, content, expected) in cases {
+        // The cache is emptied by each refresh, so every edit starts from its own row.
+        let record = cached_record(&zone, "r1", record_type, content).await?;
+        app.patch(format!("/dns-records/{}", record.id))
+            .acting_as(&user)
+            .json(json!({ "record_type": record_type, "name": "www.example.com", "content": format!(" {content} ") }))
+            .await;
+
+        let mut body = json!({ "type": record_type, "name": "www.example.com", "ttl": 1 });
+        body.as_object_mut()
+            .unwrap()
+            .extend(expected.as_object().unwrap().clone());
+        assert_eq!(sent_updates(&server).await.last(), Some(&body), "{record_type}");
+    }
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_proxy_can_be_switched_off_while_the_ttl_is_auto(app: Application) -> laravel::Result<()> {
+    let server = MockServer::start().await;
+    app.swap(Dns::at(server.uri()));
+    cloudflare(&server, "GET", "/zones/z1/dns_records", json!([])).await;
+    cloudflare(&server, "PUT", "/zones/z1/dns_records/r1", json!({ "id": "r1" })).await;
+    let user = user("toggle@example.com").await?;
+    let zone = zone(&provider(&user).await?, "z1").await?;
+
+    for (proxied, ttl) in [(false, 1), (true, 3600)] {
+        let record = cached_record(&zone, "r1", "A", "203.0.113.10").await?;
+        app.patch(format!("/dns-records/{}", record.id))
+            .acting_as(&user)
+            .json(
+                json!({ "record_type": "A", "name": "www", "content": "203.0.113.10", "ttl": ttl, "proxied": proxied }),
+            )
+            .await;
+
+        let sent = sent_updates(&server).await;
+        let body = sent.last().expect("the edit should reach the provider");
+        assert_eq!((&body["proxied"], &body["ttl"]), (&json!(proxied), &json!(1)));
+    }
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_edited_name_is_completed_with_the_zone_and_is_required(app: Application) -> laravel::Result<()> {
+    let server = MockServer::start().await;
+    app.swap(Dns::at(server.uri()));
+    cloudflare(&server, "GET", "/zones/z1/dns_records", json!([])).await;
+    cloudflare(&server, "PUT", "/zones/z1/dns_records/r1", json!({ "id": "r1" })).await;
+    let user = user("names@example.com").await?;
+    let zone = zone(&provider(&user).await?, "z1").await?;
+
+    for (typed, expected) in [
+        ("@", "example.com"),
+        ("Example.COM.", "example.com"),
+        ("api", "api.example.com"),
+        ("API.Example.com", "API.Example.com"),
+    ] {
+        let record = cached_record(&zone, "r1", "A", "203.0.113.10").await?;
+        app.patch(format!("/dns-records/{}", record.id))
+            .acting_as(&user)
+            .json(json!({ "record_type": "A", "name": typed, "content": "203.0.113.10" }))
+            .await;
+        assert_eq!(sent_updates(&server).await.last().unwrap()["name"], expected);
+    }
+
+    let record = cached_record(&zone, "r1", "A", "203.0.113.10").await?;
+    app.patch(format!("/dns-records/{}", record.id))
+        .acting_as(&user)
+        .json(json!({ "record_type": "A", "name": "", "content": "203.0.113.10" }))
+        .await;
+    assert_eq!(sent_updates(&server).await.len(), 4);
+    Ok(())
+}
+
+#[laravel::test]
+async fn editing_a_long_txt_record_keeps_its_separate_strings(app: Application) -> laravel::Result<()> {
+    let server = MockServer::start().await;
+    app.swap(Dns::at(server.uri()));
+    let user = user("dkim@example.com").await?;
+    let infomaniak = create!(DnsProvider {
+        user_id: user.id,
+        name: "info",
+        provider_type: "INFOMANIAK",
+        config: r#"{"apiToken":"secret"}"#,
+    })
+    .await?;
+    let zone = zone(&infomaniak, "example.com").await?;
+    let target = r#""v=DKIM1; p=abc" "def""#;
+    let listed = json!({ "result": "success", "pages": 1, "data": [
+        { "id": "7", "type": "TXT", "source": "www", "target": target, "ttl": 300 }
+    ]});
+    for (verb, at, body) in [
+        ("GET", "/2/zones/example.com/records", listed),
+        (
+            "GET",
+            "/2/zones/example.com/records/7",
+            json!({ "result": "success", "data": { "type": "TXT", "source": "www" } }),
+        ),
+        ("PUT", "/2/zones/example.com/records/7", json!({ "result": "success" })),
+    ] {
+        Mock::given(method(verb))
+            .and(path(at))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .mount(&server)
+            .await;
+    }
+    app.get(format!("/dns-zones/{}", zone.id)).acting_as(&user).await;
+    let record = DnsRecord::query().first().await?.expect("record should be cached");
+    assert_eq!(record.content, target);
+
+    app.patch(format!("/dns-records/{}", record.id))
+        .acting_as(&user)
+        .json(json!({ "record_type": "TXT", "name": record.name, "content": record.content, "ttl": 600 }))
+        .await;
+
+    assert_eq!(sent_updates(&server).await, [json!({ "target": target, "ttl": 600 })]);
     Ok(())
 }

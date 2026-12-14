@@ -16,8 +16,8 @@ mod stack;
 
 pub use dump::DatabaseDump;
 pub use options::{
-    Healthcheck, LOG_DRIVERS, RESTART_POLICIES, RuntimeOptions, apply_options, is_file_name, parse_labels,
-    parse_networks,
+    Healthcheck, LOG_DRIVERS, RESTART_POLICIES, RuntimeOptions, apply_options, is_file_name, is_volume_name,
+    parse_labels, parse_networks,
 };
 pub use plan::{
     ComposePlan, ComposeSource, ContainerPlan, DeployPlan, DropSource, Publish, Released, compose_error, compose_plan,

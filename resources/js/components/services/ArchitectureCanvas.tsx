@@ -36,6 +36,7 @@ import {
     SlidersHorizontal,
     SquareTerminal,
     Timer,
+    Trash2,
     X,
 } from 'lucide-react';
 import { type CSSProperties, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -490,6 +491,7 @@ interface MenuEntry {
     label: string;
     action?: () => void;
     dividerBefore?: boolean;
+    destructive?: boolean;
 }
 
 function ContextMenu({
@@ -548,7 +550,12 @@ function ContextMenu({
                                     entry.action?.();
                                     onClose();
                                 }}
-                                className="flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-xs font-medium text-foreground transition-colors hover:bg-muted"
+                                className={cn(
+                                    'flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-xs font-medium transition-colors',
+                                    entry.destructive
+                                        ? 'text-destructive hover:bg-destructive/10'
+                                        : 'text-foreground hover:bg-muted',
+                                )}
                             >
                                 <entry.icon className="size-3.5 shrink-0" />
                                 <span>{entry.label}</span>
@@ -572,6 +579,7 @@ interface ArchitectureCanvasProps {
     readOnly?: boolean;
     wrapperClassName?: string;
     onSelectNode?: (node: CanvasNode) => void;
+    onDeleteNode?: (node: Extract<CanvasNode, { type: 'domain' | 'cron' | 'backup' }>) => void;
     onAddDomain?: (composeService?: string) => void;
     onAddSchedule?: (composeService?: string) => void;
     onAddBackup?: () => void;
@@ -604,6 +612,7 @@ function CanvasInner({
     backups = [],
     readOnly = false,
     onSelectNode,
+    onDeleteNode,
     onAddDomain,
     onAddSchedule,
     onAddBackup,
@@ -702,7 +711,17 @@ function CanvasInner({
         const open = () => onSelectNode?.(target);
         if (target.type !== 'service') {
             const label = { domain: 'Edit Domain', cron: 'Edit Schedule', backup: 'Edit Backup' }[target.type];
-            return [{ icon: Pencil, label, action: open }];
+            const items: MenuEntry[] = [{ icon: Pencil, label, action: open }];
+            if (onDeleteNode) {
+                items.push({
+                    icon: Trash2,
+                    label: 'Delete',
+                    action: () => onDeleteNode(target),
+                    dividerBefore: true,
+                    destructive: true,
+                });
+            }
+            return items;
         }
         const composeService = target.composeService ?? undefined;
         const items: MenuEntry[] = [{ icon: Box, label: 'Details', action: open }];

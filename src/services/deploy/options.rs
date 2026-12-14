@@ -68,6 +68,12 @@ pub fn is_file_name(name: &str) -> bool {
     !matches!(name, "" | "." | "..") && name.chars().all(|c| c.is_ascii_alphanumeric() || "_.-".contains(c))
 }
 
+/// Docker's volume name rules. Anything else could be read as a host path or a mount option.
+pub fn is_volume_name(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || "_.-".contains(c))
+}
+
 fn positive(value: i32, fallback: u32) -> u32 {
     u32::try_from(value).ok().filter(|v| *v > 0).unwrap_or(fallback)
 }

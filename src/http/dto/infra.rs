@@ -40,7 +40,7 @@ pub struct ApplyProxyInput {
     pub acme_email: Option<String>,
     #[serde(default = "default_true")]
     pub https_enabled: bool,
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub http_redirect: bool,
     /// Left out, the stored `traefik.yml` is kept; sent empty, it is reset to the template.
     #[validate(max_length(65536))]

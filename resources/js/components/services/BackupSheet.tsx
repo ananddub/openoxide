@@ -107,7 +107,9 @@ function BackupForm({ service, mounts, destinations, backup, onClose }: BackupFo
     const volumeName = volumeChoice === CUSTOM_VOLUME ? customVolume : volumeChoice;
     const [prefix, setPrefix] = useState(backup?.prefix ?? '');
     const [cronExpression, setCronExpression] = useState(backup?.cron_expression ?? '0 2 * * *');
-    const [keepLatest, setKeepLatest] = useState(String(backup?.keep_latest ?? 7));
+    const [keepLatest, setKeepLatest] = useState(backup ? String(backup.keep_latest || '') : '7');
+    const [turnOff, setTurnOff] = useState(backup?.turn_off ?? false);
+    const isDataDirectory = volumeName === `/opt/openoxide/db/${service.id}/data`;
     const [destinationId, setDestinationId] = useState(() => {
         const id = backup ? backup.destination_id : destinations[0]?.id;
         return id ? String(id) : 'none';
@@ -138,7 +140,8 @@ function BackupForm({ service, mounts, destinations, backup, onClose }: BackupFo
                 volume_name: volumeName.trim(),
                 prefix: prefix.trim() || null,
                 cron_expression: cronExpression.trim(),
-                keep_latest: Number(keepLatest) || 7,
+                keep_latest: Number(keepLatest) || 0,
+                turn_off: turnOff && !isDataDirectory,
                 enabled,
             },
             {
@@ -211,23 +214,18 @@ function BackupForm({ service, mounts, destinations, backup, onClose }: BackupFo
                     <span className="text-xs font-medium text-foreground">Schedule</span>
                     <CronScheduleInput value={cronExpression} onChange={setCronExpression} />
                 </div>
-                <div className="grid grid-cols-2 items-end gap-3">
-                    <label className="flex flex-col gap-1.5">
-                        <span className="text-xs font-medium text-foreground">Keep Latest</span>
-                        <input
-                            type="number"
-                            value={keepLatest}
-                            onChange={(e) => setKeepLatest(e.target.value)}
-                            className={cn(INPUT_CLS, 'font-mono')}
-                        />
-                    </label>
-                    {backup && (
-                        <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-foreground">
-                            <Checkbox checked={enabled} onCheckedChange={(c) => setEnabled(Boolean(c))} />
-                            Enabled
-                        </label>
-                    )}
-                </div>
+                <label className="flex flex-col gap-1.5">
+                    <span className="text-xs font-medium text-foreground">Keep Latest</span>
+                    <input
+                        type="number"
+                        min={0}
+                        max={1000}
+                        value={keepLatest}
+                        onChange={(e) => setKeepLatest(e.target.value)}
+                        placeholder="Keeps every backup when empty"
+                        className={cn(INPUT_CLS, 'font-mono')}
+                    />
+                </label>
                 <label className="flex flex-col gap-1.5">
                     <span className="text-xs font-medium text-foreground">S3 Key Prefix (optional)</span>
                     <input
@@ -236,6 +234,21 @@ function BackupForm({ service, mounts, destinations, backup, onClose }: BackupFo
                         placeholder="backups/service"
                         className={cn(INPUT_CLS, 'font-mono')}
                     />
+                </label>
+                {!isDataDirectory && (
+                    <label className="flex cursor-pointer items-start gap-2 text-xs font-medium text-foreground">
+                        <Checkbox checked={turnOff} onCheckedChange={(c) => setTurnOff(Boolean(c))} />
+                        <span className="flex flex-col gap-0.5">
+                            Stop containers while backing up
+                            <span className="font-normal text-muted-foreground">
+                                Causes downtime, but files cannot change during the copy.
+                            </span>
+                        </span>
+                    </label>
+                )}
+                <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-foreground">
+                    <Checkbox checked={enabled} onCheckedChange={(c) => setEnabled(Boolean(c))} />
+                    Enabled
                 </label>
             </div>
             <SheetFooter className="justify-between">

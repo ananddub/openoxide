@@ -12,12 +12,14 @@ use crate::http::dto::services::{
     SaveServiceSecurity, UpdateServiceSecurity,
 };
 use crate::http::handlers::projects::services as service_handlers;
+use crate::jobs::service_backup::volume_source;
 use crate::jobs::{BackupOperation, SyncRoutes};
 use crate::models::{
     Destination, DestinationPolicy, ProxyStatus, Schedule, SchedulePolicy, Server, Service, ServiceBackup,
     ServiceDomain, ServiceKind, ServiceMount, ServicePolicy, ServicePort, ServiceRedirect, ServiceSecurity, User,
 };
-use crate::services::deploy::is_file_name;
+use crate::services::deploy::{is_file_name, is_volume_name};
+use crate::services::routing::{valid_path, valid_reference};
 
 /// Applies a domain change to the proxy without waiting for the next deployment.
 async fn sync_routes(service: &Service) -> laravel::Result<()> {
@@ -45,6 +47,79 @@ fn ensure_belongs_to(schedule: &Schedule, service: &Service) -> laravel::Result<
     Ok(())
 }
 
+struct DomainRouting {
+    path: String,
+    internal_path: Option<String>,
+    strip_path: bool,
+    certificate_type: String,
+    custom_cert_resolver: Option<String>,
+    custom_entrypoint: Option<String>,
+    middlewares: Option<String>,
+}
+
+fn domain_routing(form: &SaveServiceDomain) -> laravel::Result<DomainRouting> {
+    let filled = |value: &Option<String>| {
+        value
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+    };
+
+    let path = match form.path.trim() {
+        "" => "/",
+        path => path,
+    };
+    if !valid_path(path) {
+        invalid!(path => "Start the path with / and leave out spaces, quotes and backticks.");
+    }
+    let internal_path = filled(&form.internal_path).filter(|path| path != "/");
+    if internal_path.as_deref().is_some_and(|path| !valid_path(path)) {
+        invalid!(internal_path => "Start the internal path with / and leave out spaces, quotes and backticks.");
+    }
+    if form.strip_path && path == "/" {
+        invalid!(strip_path => "Set a path other than / to strip it.");
+    }
+
+    let certificate_type = form.certificate_type.to_ascii_lowercase();
+    if !matches!(certificate_type.as_str(), "none" | "letsencrypt" | "custom") {
+        invalid!(certificate_type => "Unknown certificate type.");
+    }
+    let custom_cert_resolver = filled(&form.custom_cert_resolver).filter(|_| certificate_type == "custom");
+    if form.https && certificate_type == "custom" && custom_cert_resolver.is_none() {
+        invalid!(custom_cert_resolver => "Name the resolver from your Traefik configuration.");
+    }
+    if custom_cert_resolver
+        .as_deref()
+        .is_some_and(|name| !valid_reference(name))
+    {
+        invalid!(custom_cert_resolver => "Use letters, numbers, dots, dashes and underscores.");
+    }
+    let custom_entrypoint = filled(&form.custom_entrypoint);
+    if custom_entrypoint.as_deref().is_some_and(|name| !valid_reference(name)) {
+        invalid!(custom_entrypoint => "Use letters, numbers, dots, dashes and underscores.");
+    }
+    let middlewares: Vec<&str> = form
+        .middlewares
+        .iter()
+        .map(|name| name.trim())
+        .filter(|name| !name.is_empty())
+        .collect();
+    if !middlewares.iter().all(|name| valid_reference(name)) {
+        invalid!(middlewares => "Use middleware references such as auth@file.");
+    }
+
+    Ok(DomainRouting {
+        path: path.to_string(),
+        internal_path,
+        strip_path: form.strip_path,
+        certificate_type,
+        custom_cert_resolver,
+        custom_entrypoint,
+        middlewares: (!middlewares.is_empty()).then(|| middlewares.join(",")),
+    })
+}
+
 pub async fn store_domain(
     Authenticated(user): Authenticated<User>,
     service: Service,
@@ -52,15 +127,20 @@ pub async fn store_domain(
 ) -> laravel::Result<Redirect> {
     let service = load_service_for_update(&user, service.id).await?;
     let host = form.host.as_str();
+    let routing = domain_routing(&form)?;
 
     create!(ServiceDomain {
         service_id: service.id,
         host: host,
-        path: &form.path,
+        path: &routing.path,
         port: form.port.clamp(1, 65535),
         https: form.https,
-        certificate_type: &form.certificate_type,
-        strip_path: form.strip_path,
+        certificate_type: &routing.certificate_type,
+        strip_path: routing.strip_path,
+        internal_path: routing.internal_path.as_deref(),
+        custom_cert_resolver: routing.custom_cert_resolver.as_deref(),
+        custom_entrypoint: routing.custom_entrypoint.as_deref(),
+        middlewares: routing.middlewares.as_deref(),
         service_name: form.service_name.as_deref(),
     })
     .await?;
@@ -99,14 +179,19 @@ pub async fn update_domain(
     let service = load_service_for_update(&user, domain.service_id).await?;
     let service_id = domain.service_id;
     let host = form.host.clone();
+    let routing = domain_routing(&form)?;
 
     update!(domain {
         host: &host,
-        path: &form.path,
+        path: &routing.path,
         port: form.port.clamp(1, 65535),
         https: form.https,
-        certificate_type: &form.certificate_type,
-        strip_path: form.strip_path,
+        certificate_type: &routing.certificate_type,
+        strip_path: routing.strip_path,
+        internal_path: routing.internal_path.as_deref(),
+        custom_cert_resolver: routing.custom_cert_resolver.as_deref(),
+        custom_entrypoint: routing.custom_entrypoint.as_deref(),
+        middlewares: routing.middlewares.as_deref(),
         service_name: form.service_name.as_deref(),
     })
     .await?;
@@ -165,9 +250,29 @@ fn validate_mount(service: &Service, form: &SaveServiceMount) -> laravel::Result
     if form.source.contains(':') {
         invalid!(source => "Source cannot contain a colon.");
     }
+    if form.mount_type == "volume" && !is_volume_name(&form.source) {
+        invalid!(source => "Use a volume name such as app_data: letters, numbers, dots, dashes and underscores.");
+    }
     // A compose file mounts its config files itself, so there is no target to check.
     if service.kind != ServiceKind::Compose && (!form.target.starts_with('/') || form.target.contains(':')) {
         invalid!(target => "Container path must be absolute and contain no colon.");
+    }
+    Ok(())
+}
+
+/// Docker refuses to create a container with two mounts on one path.
+async fn ensure_free_target(service: &Service, target: &str, current: Option<u64>) -> laravel::Result<()> {
+    if service.kind == ServiceKind::Compose {
+        return Ok(());
+    }
+    let taken = ServiceMount::query()
+        .filter(ServiceMount::service_id.eq(service.id) & ServiceMount::target.eq(target))
+        .get()
+        .await?
+        .into_iter()
+        .any(|mount| Some(mount.id) != current);
+    if taken {
+        invalid!(target => "Another mount already uses this container path.");
     }
     Ok(())
 }
@@ -381,6 +486,7 @@ pub async fn store_mount(
 ) -> laravel::Result<Redirect> {
     let service = load_service_for_update(&user, service.id).await?;
     validate_mount(&service, &form)?;
+    ensure_free_target(&service, &form.target, None).await?;
     let source = form.source.as_str();
     let target = form.target.as_str();
 
@@ -415,6 +521,7 @@ pub async fn update_mount(
     let mut mount = ServiceMount::find_or_fail(mount.id).await?;
     let service = load_service_for_update(&user, mount.service_id).await?;
     validate_mount(&service, &form)?;
+    ensure_free_target(&service, &form.target, Some(mount.id)).await?;
     let service_id = mount.service_id;
     let target = form.target.clone();
 
@@ -544,12 +651,20 @@ pub async fn destroy_redirect(
     Ok(redirect!(service_handlers::show, service_id).with("status", "Redirect removed."))
 }
 
+fn validate_volume(service: &Service, name: &str) -> laravel::Result<()> {
+    if volume_source(service.id, name).is_err() {
+        invalid!(volume_name => "Use a Docker volume name; host paths cannot be backed up.");
+    }
+    Ok(())
+}
+
 pub async fn store_backup(
     Authenticated(user): Authenticated<User>,
     service: Service,
     Valid(form): Valid<SaveServiceBackup>,
 ) -> laravel::Result<Redirect> {
     let service = load_service_for_update(&user, service.id).await?;
+    validate_volume(&service, &form.volume_name)?;
     if let Some(dest_id) = form.destination_id {
         let dest = Destination::query().find_or_fail(dest_id).await?;
         user.authorize(DestinationPolicy::view, &dest).await?;
@@ -562,7 +677,8 @@ pub async fn store_backup(
         volume_name: &form.volume_name,
         prefix: form.prefix.as_deref(),
         cron_expression: &form.cron_expression,
-        keep_latest: form.keep_latest.max(1),
+        keep_latest: form.keep_latest,
+        turn_off: form.turn_off,
         enabled: form.enabled,
     })
     .await?;
@@ -586,7 +702,8 @@ pub async fn update_backup(
     Valid(form): Valid<SaveServiceBackup>,
 ) -> laravel::Result<Redirect> {
     let mut backup = ServiceBackup::find_or_fail(backup.id).await?;
-    load_service_for_update(&user, backup.service_id).await?;
+    let service = load_service_for_update(&user, backup.service_id).await?;
+    validate_volume(&service, &form.volume_name)?;
     if let Some(dest_id) = form.destination_id {
         let dest = Destination::query().find_or_fail(dest_id).await?;
         user.authorize(DestinationPolicy::view, &dest).await?;
@@ -599,7 +716,8 @@ pub async fn update_backup(
         volume_name: &form.volume_name,
         prefix: form.prefix.as_deref(),
         cron_expression: &form.cron_expression,
-        keep_latest: form.keep_latest.max(1),
+        keep_latest: form.keep_latest,
+        turn_off: form.turn_off,
         enabled: form.enabled,
     })
     .await?;
@@ -691,6 +809,8 @@ pub async fn store_schedule(
         service_id: Some(service.id),
         name: name,
         cron_expression: &form.cron_expression,
+        description: form.description.as_deref(),
+        timezone: form.timezone.as_deref(),
         command: &form.command,
         service_name: service_name,
         enabled: form.enabled,
@@ -724,6 +844,8 @@ pub async fn update_schedule(
     update!(schedule {
         name: &form.name,
         cron_expression: &form.cron_expression,
+        description: form.description.as_deref(),
+        timezone: form.timezone.as_deref(),
         command: &form.command,
         service_name: service_name,
         enabled: form.enabled,

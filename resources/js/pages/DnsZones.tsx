@@ -1,7 +1,7 @@
 import { RowMenu } from '../components/ListKit';
 import { DropdownMenuItem } from '../components/ui/dropdown';
 import { Head, router } from '@inertiajs/react';
-import { Copy, Globe, RefreshCw } from 'lucide-react';
+import { Copy, Globe, RefreshCw, TriangleAlert } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { ListRegion, SectionHeader, Toolbar, ToolbarSearch } from '../components/ListKit';
 import { type DnsProvider, type DnsZone, providerLabel } from '../components/shared/dns';
@@ -68,6 +68,21 @@ export default function DnsZones({
                 }
             />
 
+            {provider.last_test_status === 'failed' && (
+                <div
+                    role="alert"
+                    className="mb-3 flex gap-2.5 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2.5 text-xs text-destructive"
+                >
+                    <TriangleAlert className="size-4 shrink-0" />
+                    <div>
+                        <p className="font-medium">Can't reach this provider</p>
+                        <p className="mt-0.5">
+                            The last sync or connection test failed, so these zones may be out of date. Check the
+                            credentials, then sync again.
+                        </p>
+                    </div>
+                </div>
+            )}
             {syncError && <FormErrors errors={{ sync: `Zone sync failed. ${syncError}` }} />}
 
             <Toolbar>

@@ -16,6 +16,7 @@ import {
     FileKey,
     Folder,
     GitBranch,
+    Globe,
     InfoIcon,
     KeyRound,
     Loader2Icon,
@@ -94,8 +95,7 @@ const GROUPS: NavGroup[] = [
             { label: 'Traefik File System', href: '/infra', icon: Activity },
             { label: 'Registry', href: '/registries', icon: Package },
             { label: 'Certificates', href: '/certificates', icon: FileKey },
-            // Hidden until DNS management is ready to publish.
-            // { label: 'DNS Providers', href: '/dns-providers', icon: Globe },
+            { label: 'DNS Providers', href: '/dns-providers', icon: Globe },
             { label: 'S3 Destinations', href: '/destinations', icon: Database },
         ],
     },
@@ -462,8 +462,8 @@ export function AppShell({ title, actions, children }: { title?: string; actions
 
             {/* Main content */}
             <div className="relative m-2 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-2xl border border-border/70 bg-background md:ml-0">
-                <header className="grid h-12 shrink-0 grid-cols-[1fr_auto_1fr] items-center border-b border-border bg-background/95 px-6 backdrop-blur">
-                    <div className="col-start-1 flex min-w-0 items-center gap-2">
+                <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-border bg-background/95 px-4 backdrop-blur sm:px-6">
+                    <div className="flex min-w-0 flex-1 items-center gap-2">
                         <button
                             type="button"
                             aria-label="Open navigation"
@@ -481,37 +481,40 @@ export function AppShell({ title, actions, children }: { title?: string; actions
                         >
                             <CollapseIcon className="size-4" strokeWidth={1.7} />
                         </button>
-                        {!pageContext?.breadcrumbs?.length && (
+                        {pageContext?.breadcrumbs?.length ? (
+                            <nav
+                                aria-label="Breadcrumb"
+                                className="flex min-w-0 items-center gap-1.5 text-sm text-muted-foreground sm:gap-2"
+                            >
+                                {pageContext.breadcrumbs.map((crumb, i, all) => (
+                                    <Fragment key={`${i}-${crumb.label}`}>
+                                        {i > 0 && (
+                                            <span aria-hidden="true" className="shrink-0">
+                                                /
+                                            </span>
+                                        )}
+                                        {crumb.href && i < all.length - 1 ? (
+                                            <Link
+                                                prefetch
+                                                href={crumb.href}
+                                                className="truncate transition-colors hover:text-foreground"
+                                            >
+                                                {crumb.label}
+                                            </Link>
+                                        ) : (
+                                            <h1 className="flex min-w-0 items-center gap-1.5 font-medium text-foreground">
+                                                {crumb.icon}
+                                                <span className="truncate">{crumb.label}</span>
+                                            </h1>
+                                        )}
+                                    </Fragment>
+                                ))}
+                            </nav>
+                        ) : (
                             <h1 className="truncate text-sm font-medium text-foreground">{resolvedTitle}</h1>
                         )}
                     </div>
-                    {pageContext?.breadcrumbs?.length ? (
-                        <nav
-                            aria-label="Breadcrumb"
-                            className="col-start-2 flex min-w-0 items-center justify-center gap-2 text-sm text-muted-foreground"
-                        >
-                            {pageContext.breadcrumbs.map((crumb, i, all) => (
-                                <Fragment key={`${i}-${crumb.label}`}>
-                                    {i > 0 && <span>/</span>}
-                                    {crumb.href && i < all.length - 1 ? (
-                                        <Link
-                                            prefetch
-                                            href={crumb.href}
-                                            className="truncate transition-colors hover:text-foreground"
-                                        >
-                                            {crumb.label}
-                                        </Link>
-                                    ) : (
-                                        <h1 className="flex min-w-0 items-center gap-1.5 font-medium text-foreground">
-                                            {crumb.icon}
-                                            <span className="truncate">{crumb.label}</span>
-                                        </h1>
-                                    )}
-                                </Fragment>
-                            ))}
-                        </nav>
-                    ) : null}
-                    <div className="col-start-3 flex items-center justify-end gap-2">
+                    <div className="flex shrink-0 items-center justify-end gap-2">
                         {actions}
                         <div className="flex shrink-0 items-center gap-1">
                             {onlineCount !== undefined && (

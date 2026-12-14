@@ -626,3 +626,46 @@ async fn every_run_is_kept_and_an_active_one_can_be_cancelled(app: Application) 
 
     Ok(())
 }
+
+#[laravel::test]
+async fn a_schedule_keeps_its_time_zone_and_description_and_refuses_unreadable_ones(
+    app: Application,
+) -> laravel::Result<()> {
+    let user = user("zones@example.com").await?;
+    let schedule = |cron: &str, timezone: &str| {
+        serde_json::json!({
+            "name": "zoned",
+            "cron_expression": cron,
+            "timezone": timezone,
+            "description": "Prunes images",
+            "script": "true",
+        })
+    };
+
+    for (body, field) in [
+        (schedule("0 25 * * *", "UTC"), "cron_expression"),
+        (schedule("0 2 * * *", "Mars/Olympus"), "timezone"),
+    ] {
+        app.post("/schedules")
+            .acting_as(&user)
+            .json(body)
+            .await
+            .assert_invalid(&[field]);
+    }
+
+    app.post("/schedules")
+        .acting_as(&user)
+        .json(schedule("0 2 * * *", "Asia/Kolkata"))
+        .await
+        .assert_redirect_to("/schedules");
+
+    let saved = Schedule::query()
+        .filter(Schedule::user_id.eq(user.id))
+        .first()
+        .await?
+        .expect("schedule should be created");
+    assert_eq!(saved.timezone.as_deref(), Some("Asia/Kolkata"));
+    assert_eq!(saved.description.as_deref(), Some("Prunes images"));
+
+    Ok(())
+}

@@ -1,6 +1,7 @@
 use laravel::validation::{Field, RuleError, Sometimes, ValidationRule};
 use serde::Serialize;
 
+use crate::http::dto::schedules::{CronExpression, TimeZoneName};
 use crate::models::{Schedule, Service, ServiceKind};
 use crate::services::routing::valid_host;
 
@@ -249,6 +250,10 @@ pub struct SaveServiceDomain {
     #[serde(default)]
     pub strip_path: bool,
     pub internal_path: Option<String>,
+    pub custom_cert_resolver: Option<String>,
+    pub custom_entrypoint: Option<String>,
+    #[serde(default)]
+    pub middlewares: Vec<String>,
     pub service_name: Option<String>,
 }
 
@@ -318,19 +323,34 @@ pub struct SaveServiceBackup {
     pub volume_name: String,
     pub prefix: Option<String>,
     #[serde(default = "default_cron")]
+    #[validate(max_length(64), CronExpression)]
     pub cron_expression: String,
     #[serde(default = "default_keep_latest")]
+    #[validate(between(0, 1000))]
     pub keep_latest: i32,
+    #[serde(default)]
+    pub turn_off: bool,
     #[serde(default = "default_true")]
     pub enabled: bool,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct RestoreServiceBackup {
+    /// An object from the rule's restore points; the last backup when left out.
+    pub object_key: Option<String>,
 }
 
 #[laravel::input]
 pub struct SaveServiceSchedule {
     #[validate(required, max_length(120))]
     pub name: String,
-    #[validate(required, max_length(120))]
+    #[validate(required, max_length(64), CronExpression)]
     pub cron_expression: String,
+    #[validate(max_length(500))]
+    pub description: Option<String>,
+    #[validate(max_length(64), TimeZoneName)]
+    pub timezone: Option<String>,
     #[validate(required, max_length(500))]
     pub command: String,
     #[validate(max_length(120))]
