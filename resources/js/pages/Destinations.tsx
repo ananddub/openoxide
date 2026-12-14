@@ -438,7 +438,7 @@ export default function Destinations({ destinations, keyedIds }: { destinations:
                         <h3 className="mb-2 text-xl font-semibold tracking-[-0.01em] text-foreground">
                             No S3 destinations yet
                         </h3>
-                        <p className="mx-auto max-w-sm text-sm leading-relaxed text-muted-foreground/70">
+                        <p className="mx-auto max-w-sm text-sm leading-relaxed text-muted-foreground">
                             Connect an S3-compatible bucket — AWS, R2, MinIO, Spaces — to enable backups and volume
                             snapshots.
                         </p>
@@ -453,7 +453,7 @@ export default function Destinations({ destinations, keyedIds }: { destinations:
                         <h3 className="text-xl font-semibold tracking-[-0.01em] text-foreground">
                             No matching destinations found
                         </h3>
-                        <p className="mx-auto max-w-sm text-sm leading-relaxed text-muted-foreground/70">
+                        <p className="mx-auto max-w-sm text-sm leading-relaxed text-muted-foreground">
                             Try adjusting your search keywords or clearing the provider filter.
                         </p>
                         {hasFilters && (

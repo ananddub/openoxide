@@ -47,11 +47,11 @@ export function AuthLayout({ title, subtitle, children }: { title: string; subti
                     </div>
                 </div>
 
-                <div className="relative z-10 font-mono text-xs text-white/40">OpenOxide Control Plane</div>
+                <div className="relative z-10 font-mono text-xs text-white/60">OpenOxide Control Plane</div>
             </div>
 
             {/* Right Form Panel */}
-            <div className="relative flex flex-1 flex-col items-center justify-center bg-background px-4 py-12">
+            <main className="relative flex flex-1 flex-col items-center justify-center bg-background px-4 py-12">
                 <div className="mb-8 flex items-center gap-2 lg:hidden">
                     <Logo className="size-7 text-foreground" />
                     <span className="text-lg font-semibold tracking-tight">OpenOxide</span>
@@ -64,7 +64,7 @@ export function AuthLayout({ title, subtitle, children }: { title: string; subti
                     </div>
                     {children}
                 </div>
-            </div>
+            </main>
         </div>
     );
 }

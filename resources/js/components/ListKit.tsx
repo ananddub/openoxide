@@ -29,7 +29,7 @@ export function SectionHeader({
         <div className="flex shrink-0 items-end justify-between gap-4 pb-1">
             <div className="min-w-0">
                 <div className="flex min-w-0 items-center gap-2.5">
-                    <h3 className="text-2xl font-semibold tracking-[-0.02em] text-foreground">{title}</h3>
+                    <h2 className="text-2xl font-semibold tracking-[-0.02em] text-foreground">{title}</h2>
                     {children}
                 </div>
                 {description && <p className="mt-1 text-xs text-muted-foreground">{description}</p>}
@@ -229,10 +229,10 @@ export function ToolbarSearch({
                 onKeyDown={(e) => e.key === 'Escape' && onChange('')}
                 placeholder={placeholder}
                 aria-label={placeholder}
-                className="h-full min-w-0 grow bg-transparent text-[13px] tracking-[-0.005em] text-foreground outline-none placeholder:text-muted-foreground/70"
+                className="h-full min-w-0 grow bg-transparent text-[13px] tracking-[-0.005em] text-foreground outline-none placeholder:text-muted-foreground"
             />
             {shortcut && (
-                <kbd aria-hidden="true" className="shrink-0 text-[11px] text-muted-foreground/60 select-none">
+                <kbd aria-hidden="true" className="shrink-0 text-[11px] text-muted-foreground select-none">
                     /
                 </kbd>
             )}
@@ -417,12 +417,12 @@ export function CardHeader({
             <div className="flex min-w-0 flex-1 items-center gap-3">
                 {icon}
                 <div className="min-w-0">
-                    <h3
+                    <h2
                         title={typeof title === 'string' ? title : undefined}
                         className="truncate text-sm font-medium text-foreground"
                     >
                         {title}
-                    </h3>
+                    </h2>
                     {subtitle && (
                         <p
                             title={typeof subtitle === 'string' ? subtitle : undefined}
@@ -479,7 +479,7 @@ export function CardFooter({
             {at || !emptyLabel ? (
                 <CardUpdated at={at} />
             ) : (
-                <span className="ml-auto shrink-0 text-[11px] text-muted-foreground/70">{emptyLabel}</span>
+                <span className="ml-auto shrink-0 text-[11px] text-muted-foreground">{emptyLabel}</span>
             )}
         </div>
     );

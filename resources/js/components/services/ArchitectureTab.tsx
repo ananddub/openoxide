@@ -1,9 +1,9 @@
 import { router } from '@inertiajs/react';
 import { useState } from 'react';
 import { ConfirmDialog, SectionHeader } from '../ListKit';
-import { ServerTerminalModal } from '../ServerTerminalModal';
+import { ArchitectureCanvas, ServerTerminalModal } from '../lazy';
 import { terminalTarget } from '../shared/compose';
-import { ArchitectureCanvas, type CanvasNode } from './ArchitectureCanvas';
+import type { CanvasNode } from './ArchitectureCanvas';
 import { BackupSheet } from './BackupSheet';
 import { DomainSheet } from './DomainSheet';
 import { ScheduleSheet } from './ScheduleSheet';

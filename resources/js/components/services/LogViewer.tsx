@@ -128,7 +128,7 @@ export function LogViewer({
                         placeholder="Find in logs"
                         className="h-8 w-full rounded-md border border-border bg-transparent pr-14 pl-8 text-[13px] text-foreground outline-none placeholder:text-muted-foreground focus:border-ring"
                     />
-                    <kbd className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 font-mono text-[11px] text-muted-foreground/60 select-none">
+                    <kbd className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 font-mono text-[11px] text-muted-foreground select-none">
                         Ctrl+F
                     </kbd>
                 </div>
@@ -193,7 +193,7 @@ export function LogViewer({
                                     <span
                                         style={{ minWidth: `calc(${gutter} + 1.5rem)` }}
                                         className={cn(
-                                            'sticky left-0 shrink-0 border-r border-border pr-3 text-right text-muted-foreground/60 select-none',
+                                            'sticky left-0 shrink-0 border-r border-border pr-3 text-right text-muted-foreground select-none',
                                             LOG_SURFACE,
                                         )}
                                     >

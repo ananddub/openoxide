@@ -314,7 +314,7 @@ export default function Registry({ registries, servers }: { registries: Registry
                         <h3 className="mb-2 text-xl font-semibold tracking-[-0.01em] text-foreground">
                             No registries yet
                         </h3>
-                        <p className="mx-auto max-w-sm text-sm leading-relaxed text-muted-foreground/70">
+                        <p className="mx-auto max-w-sm text-sm leading-relaxed text-muted-foreground">
                             Connect Docker Hub, GitHub Container Registry (GHCR), or a private OCI registry.
                         </p>
                         <Button onClick={openCreate} className="mt-4 h-9 gap-1.5 text-xs font-semibold">
@@ -328,7 +328,7 @@ export default function Registry({ registries, servers }: { registries: Registry
                         <h3 className="text-xl font-semibold tracking-[-0.01em] text-foreground">
                             No matching registries found
                         </h3>
-                        <p className="mx-auto max-w-sm text-sm leading-relaxed text-muted-foreground/70">
+                        <p className="mx-auto max-w-sm text-sm leading-relaxed text-muted-foreground">
                             Try adjusting your search or filters.
                         </p>
                         <Button

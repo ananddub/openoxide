@@ -393,8 +393,8 @@ function DomainForm({ service, servers, domain, defaultServiceName, onClose }: D
                                 className={cn(
                                     'flex items-start gap-2 text-[11px] leading-snug',
                                     validation.valid
-                                        ? 'text-emerald-600 dark:text-emerald-400'
-                                        : 'text-amber-600 dark:text-amber-400',
+                                        ? 'text-emerald-700 dark:text-emerald-400'
+                                        : 'text-amber-700 dark:text-amber-400',
                                 )}
                             >
                                 {validation.valid ? (

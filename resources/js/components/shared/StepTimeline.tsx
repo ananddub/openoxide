@@ -42,7 +42,7 @@ export function StepTimeline({
                                 'mt-1 flex size-6 shrink-0 items-center justify-center rounded-full border text-[11px] font-semibold transition-colors duration-200',
                                 active && 'border-primary bg-primary text-primary-foreground',
                                 done && 'border-primary/40 bg-primary/10 text-primary',
-                                !active && !done && 'text-muted-foreground/60',
+                                !active && !done && 'text-muted-foreground',
                             )}
                         >
                             {done ? <Check className="size-3.5" /> : i + 1}

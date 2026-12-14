@@ -739,7 +739,7 @@ export function TableFooter({
 
                 {pageNumbers.map((item) =>
                     typeof item === 'string' ? (
-                        <span key={item} className="px-1.5 text-xs text-muted-foreground/70 select-none">
+                        <span key={item} className="px-1.5 text-xs text-muted-foreground select-none">
                             …
                         </span>
                     ) : (

@@ -452,7 +452,7 @@ export default function ProjectShow({
                 {envServices.length === 0 ? (
                     <div className="flex flex-col items-center justify-center rounded-xl border bg-card py-20 backdrop-blur-[2px]">
                         <Box className="mb-3 size-12 text-muted-foreground/45" />
-                        <h3 className="text-sm font-bold text-foreground">No services configured</h3>
+                        <h2 className="text-sm font-bold text-foreground">No services configured</h2>
                         <p className="mt-1 text-xs text-muted-foreground">
                             Deploy an application, compose stack, or database in {activeEnv?.name || 'this environment'}
                             .

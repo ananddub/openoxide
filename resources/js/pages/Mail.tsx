@@ -308,7 +308,7 @@ export default function Mail({ providers }: { providers: MailProviderItem[] }) {
                             <h3 className="mb-2 text-xl font-semibold tracking-[-0.01em] text-foreground">
                                 {providers.length === 0 ? 'No mail providers connected' : 'No matching mail providers'}
                             </h3>
-                            <p className="mx-auto max-w-sm text-sm leading-relaxed text-muted-foreground/70">
+                            <p className="mx-auto max-w-sm text-sm leading-relaxed text-muted-foreground">
                                 Add an SMTP server or Resend API key and test the connection.
                             </p>
                             {providers.length === 0 && (

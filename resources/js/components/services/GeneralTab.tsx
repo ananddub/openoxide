@@ -3,7 +3,7 @@ import { router } from '@inertiajs/react';
 import { FileCode2, Server } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { deploymentTone, TONE_STYLE } from '../../lib/deployment-format';
-import { ServerTerminalModal } from '../ServerTerminalModal';
+import { ServerTerminalModal } from '../lazy';
 import { terminalTarget } from '../shared/compose';
 import { Button } from '../ui/button';
 import { SearchSelect } from '../ui/search-select';

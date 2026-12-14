@@ -459,7 +459,7 @@ export default function Vault({ providers }: { providers: VaultProvider[] }) {
                         <h3 className="mb-2 text-xl font-semibold tracking-[-0.01em] text-foreground">
                             No vault providers yet
                         </h3>
-                        <p className="mx-auto max-w-sm text-sm leading-relaxed text-muted-foreground/70">
+                        <p className="mx-auto max-w-sm text-sm leading-relaxed text-muted-foreground">
                             Connect HashiCorp Vault, Doppler, Infisical, AWS, Azure, Scaleway, or Phase to inject
                             secrets at deploy time.
                         </p>
@@ -474,7 +474,7 @@ export default function Vault({ providers }: { providers: VaultProvider[] }) {
                         <h3 className="text-xl font-semibold tracking-[-0.01em] text-foreground">
                             No matching vault providers found
                         </h3>
-                        <p className="mx-auto max-w-sm text-sm leading-relaxed text-muted-foreground/70">
+                        <p className="mx-auto max-w-sm text-sm leading-relaxed text-muted-foreground">
                             Try adjusting your search keywords or clearing the provider filter.
                         </p>
                         {hasFilters && (

@@ -120,7 +120,7 @@ export function SearchSelect({
                                 <SearchIcon className="size-4 shrink-0 text-muted-foreground/70" />
                                 <Combobox.Input
                                     placeholder={searchPlaceholder}
-                                    className="h-10 w-full bg-transparent text-[13px] outline-none placeholder:text-muted-foreground/70"
+                                    className="h-10 w-full bg-transparent text-[13px] outline-none placeholder:text-muted-foreground"
                                 />
                             </div>
                         ) : (

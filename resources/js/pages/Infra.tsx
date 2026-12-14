@@ -32,7 +32,7 @@ import { type ReactNode, type WheelEvent, useCallback, useEffect, useMemo, useRe
 import { toast } from '../lib/toast';
 import { copyText } from '../lib/clipboard';
 import { SectionHeader } from '../components/ListKit';
-import { YamlCodeEditor } from '../components/YamlCodeEditor';
+import { YamlCodeEditor } from '../components/lazy';
 import { LogViewer } from '../components/services/LogViewer';
 import { Button } from '../components/ui/button';
 import { Checkbox } from '../components/ui/checkbox';
@@ -1237,7 +1237,7 @@ export default function Infra({
                             </div>
 
                             <div className="group flex h-6 shrink-0 items-center justify-between pl-3.5">
-                                <span className="text-[11px] font-medium tracking-wider text-muted-foreground/70 uppercase">
+                                <span className="text-[11px] font-medium tracking-wider text-muted-foreground uppercase">
                                     Traefik
                                 </span>
                                 <div className="hidden group-focus-within:block group-hover:block pointer-coarse:block">

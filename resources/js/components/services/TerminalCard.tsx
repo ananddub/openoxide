@@ -1,6 +1,6 @@
 import { Terminal, X } from 'lucide-react';
 import { useState } from 'react';
-import { ServerTerminalModal } from '../ServerTerminalModal';
+import { ServerTerminalModal } from '../lazy';
 import { terminalTarget } from '../shared/compose';
 import { Button } from '../ui/button';
 import type { ServerItem, ServiceDetail } from './types';
@@ -56,7 +56,7 @@ export function TerminalCard({ service, server, onClose }: TerminalCardProps) {
                     $ {firstService ? `docker compose exec ${firstService}` : `docker exec -it ${target.containerName}`}{' '}
                     /bin/sh
                 </p>
-                <p className="mt-2 text-neutral-500">
+                <p className="mt-2 text-neutral-400">
                     {server
                         ? `Target host: ${server.username}@${server.host}:${server.port}. Click "Open Container Terminal" above for an interactive PTY session.`
                         : 'No server attached. Pick one at the top of this tab to open an interactive container terminal.'}

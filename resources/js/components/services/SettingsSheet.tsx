@@ -160,7 +160,7 @@ export function ListEmpty({
         <div className="flex flex-col items-center justify-center rounded-xl border border-border bg-card p-12 text-center">
             <Icon className="mb-4 size-10 text-muted-foreground/40" />
             <h3 className="mb-2 text-xl font-semibold tracking-[-0.01em] text-foreground">{title}</h3>
-            <p className="mx-auto max-w-sm text-sm leading-relaxed text-muted-foreground/70">{description}</p>
+            <p className="mx-auto max-w-sm text-sm leading-relaxed text-muted-foreground">{description}</p>
             {action && <div className="mt-4">{action}</div>}
         </div>
     );

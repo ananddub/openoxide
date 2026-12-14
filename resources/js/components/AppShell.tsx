@@ -223,7 +223,7 @@ function NavGroupSection({
                 (collapsed ? (
                     <div aria-hidden="true" className="mx-auto my-2 h-px w-6 bg-sidebar-border" />
                 ) : (
-                    <h2 className="mb-1.5 px-2 text-[11px] font-medium tracking-wide text-muted-foreground/60">
+                    <h2 className="mb-1.5 px-2 text-[11px] font-medium tracking-wide text-muted-foreground">
                         {group.title}
                     </h2>
                 ))}
@@ -295,7 +295,7 @@ function SidebarPanel({
                             <Search className="size-4 shrink-0" strokeWidth={1.7} />
                             {!collapsed && <span className="flex-1 text-left">Search</span>}
                             {!collapsed && (
-                                <kbd className="text-[11px] font-normal text-muted-foreground/60 select-none">
+                                <kbd className="text-[11px] font-normal text-muted-foreground select-none">
                                     {shortcut}
                                 </kbd>
                             )}

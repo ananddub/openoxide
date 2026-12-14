@@ -13,7 +13,7 @@ import { OsLogo } from '../components/OsLogo';
 import { AgentPanel } from '../components/servers/AgentPanel';
 import { dockerLabel, ServerCard } from '../components/servers/ServerCard';
 import { ServerDetailSheet } from '../components/servers/ServerDetailSheet';
-import { ServerTerminalModal } from '../components/ServerTerminalModal';
+import { ServerTerminalModal } from '../components/lazy';
 import type { AgentStatus } from '../types/agent';
 import { csrfToken } from '../lib/csrfToken';
 import { errorMessage } from '../lib/errorMessage';

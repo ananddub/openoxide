@@ -42,7 +42,7 @@ export const serializeEnv = (rows: EnvRow[]): string =>
 // The column labels and every row share these tracks, so the rule between Key and Value runs unbroken.
 const COLUMNS = 'grid grid-cols-[minmax(0,1fr)_5rem] @sm:grid-cols-[36%_minmax(0,1fr)_5rem]';
 const FIELD =
-    'h-9 w-full min-w-0 border-0 bg-transparent font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground/50 focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset @sm:h-11';
+    'h-9 w-full min-w-0 border-0 bg-transparent font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset @sm:h-11';
 
 function ToolButton({
     label,
@@ -223,7 +223,7 @@ export function EnvRowsCard({
                         placeholder="Find by key"
                         className="h-8 w-full rounded-md border border-border bg-transparent pr-14 pl-8 text-[13px] text-foreground outline-none placeholder:text-muted-foreground focus:border-ring"
                     />
-                    <kbd className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 font-mono text-[11px] text-muted-foreground/60 select-none">
+                    <kbd className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 font-mono text-[11px] text-muted-foreground select-none">
                         Ctrl+F
                     </kbd>
                 </div>
@@ -295,7 +295,7 @@ export function EnvRowsCard({
                             placeholder={'DB_HOST=localhost\nDB_PORT=5432\n# a comment'}
                             spellCheck={false}
                             rows={7}
-                            className="mt-4 w-full resize-y rounded-lg border border-border bg-card p-3 font-mono text-xs text-foreground placeholder:text-muted-foreground/50 focus:border-foreground/30 focus:outline-none"
+                            className="mt-4 w-full resize-y rounded-lg border border-border bg-card p-3 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-foreground/30 focus:outline-none"
                         />
                         <div className="mt-4 flex justify-end gap-2">
                             <Button type="button" variant="ghost" onClick={closeImport} className="h-8 text-xs">

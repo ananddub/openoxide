@@ -9,7 +9,7 @@ import { SearchInput, ToolbarButton, ViewToggle, useViewMode } from '../ListKit'
 import { Button } from '../ui/button';
 import { SearchSelect } from '../ui/search-select';
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '../ui/sheet';
-import { YamlCodeEditor } from '../YamlCodeEditor';
+import { YamlCodeEditor } from '../lazy';
 import { Disclosure } from './CreateServiceSheet';
 import { ServerOptionIcon } from '../OsLogo';
 
@@ -378,7 +378,7 @@ export function TemplateGallerySheet({
                                                     <div className="truncate text-sm font-semibold text-foreground">
                                                         {tpl.name}
                                                     </div>
-                                                    <div className="truncate font-mono text-[11px] text-muted-foreground/80">
+                                                    <div className="truncate font-mono text-[11px] text-muted-foreground">
                                                         {tpl.version}
                                                     </div>
                                                 </div>
