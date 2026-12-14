@@ -4,9 +4,7 @@ use laravel::{Application, inertia, model};
 
 use crate::actions::system_update;
 use crate::http::dto::errors::ApiError;
-use crate::http::middleware::{
-    EncryptHistoryOnHttps, HandleInertiaRequests, reverb_proxy, terminal_proxy, update_hold,
-};
+use crate::http::middleware::{EncryptHistoryOnHttps, HandleInertiaRequests, reverb_proxy, update_hold};
 use crate::models::User;
 use crate::routes;
 use crate::services::agent::{self, AgentRegistry};
@@ -67,7 +65,6 @@ pub fn configure() -> ApplicationBuilder {
             middleware.trust_hosts(["*"]);
             middleware.append(laravel::http::layer(axum::middleware::from_fn(update_hold)));
             middleware.append(laravel::http::layer(axum::middleware::from_fn(reverb_proxy)));
-            middleware.append(laravel::http::layer(axum::middleware::from_fn(terminal_proxy)));
             middleware.web(|web| {
                 web.append(inertia::middleware(HandleInertiaRequests));
                 web.append(EncryptHistoryOnHttps);

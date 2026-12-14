@@ -106,7 +106,7 @@ async fn a_server_without_docker_socket_access_reports_why(app: Application) -> 
         .expect("openssh-server container should start");
     let server = ssh_only_server(&user, &key, sshd.get_host_port_ipv4(2222).await.unwrap(), "deploy").await?;
 
-    let error = terminal::open_container_session(&server, "web", 80, 24, Some("sh"))
+    let error = terminal::open_container_session(&server, "web", user.id, 80, 24, Some("sh"))
         .await
         .unwrap_err();
     assert!(
@@ -148,7 +148,7 @@ async fn an_ssh_only_server_opens_container_terminals_through_the_engine_api(app
 
     let server = ssh_only_server(&user, &key, sshd.get_host_port_ipv4(2222).await.unwrap(), "root").await?;
 
-    let (ticket, port) = terminal::open_container_session(&server, target.id(), 100, 30, Some("sh"))
+    let (ticket, port) = terminal::open_container_session(&server, target.id(), user.id, 100, 30, Some("sh"))
         .await
         .unwrap();
     let mut socket = attach(&ticket, port).await;
@@ -166,7 +166,7 @@ async fn an_ssh_only_server_opens_container_terminals_through_the_engine_api(app
     read_until(&mut socket, "[process exited with code 3]").await;
 
     for shell in ["sh", "bash"] {
-        let (ticket, port) = terminal::open_container_session(&server, target.id(), 80, 24, Some(shell))
+        let (ticket, port) = terminal::open_container_session(&server, target.id(), user.id, 80, 24, Some(shell))
             .await
             .unwrap();
         let mut socket = attach(&ticket, port).await;

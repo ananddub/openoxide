@@ -924,7 +924,7 @@ pub async fn terminal_open(
     let cols = form.cols.unwrap_or(100);
     let rows = form.rows.unwrap_or(28);
 
-    match terminal::open_container_session(server, &container, cols, rows, form.shell.as_deref()).await {
+    match terminal::open_container_session(server, &container, user.id, cols, rows, form.shell.as_deref()).await {
         Ok((ticket, ws_port)) => Ok((
             StatusCode::OK,
             Json(serde_json::json!({ "ticket": ticket, "ws_port": ws_port })),

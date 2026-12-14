@@ -6,6 +6,7 @@ use crate::http::handlers::{
     certificate_installations, certificate_regenerations, certificates, infra, schedule_cancellations, schedule_runs,
     schedules, servers, ssh_keys, tags,
 };
+use crate::http::middleware::terminal_proxy;
 use crate::routes::{connection_test_limit, setup_limit};
 
 pub fn routes(route: &mut Router) {
@@ -38,6 +39,7 @@ pub fn routes(route: &mut Router) {
         .middleware(setup_limit());
     route.get("/servers/{server}/setup/stream", setup::show);
     route.post("/servers/{server}/terminal", servers::terminal_open);
+    route.get("/ws/terminal", terminal_proxy);
 
     route.get("/servers/{server}/containers", servers::containers::index);
     route.get("/servers/{server}/agent", agent::show);

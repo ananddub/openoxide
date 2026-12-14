@@ -141,7 +141,9 @@ async fn the_browser_terminal_uses_the_grpc_shell_and_falls_back_to_ssh_when_the
     );
     let server = wait_until_live(server.id).await;
 
-    let (ticket, port) = terminal::open_session(&server, 80, 24, Some("sh")).await.unwrap();
+    let (ticket, port) = terminal::open_session(&server, user.id, 80, 24, Some("sh"))
+        .await
+        .unwrap();
     let mut socket = attach(&ticket, port).await;
     socket
         .send(Message::Binary(b"echo who-$(id -un)-end\n".to_vec().into()))
@@ -207,7 +209,9 @@ async fn the_browser_terminal_uses_the_grpc_shell_and_falls_back_to_ssh_when_the
     .await;
     let server = Server::find(id).await?.unwrap();
 
-    let (ticket, port) = terminal::open_session(&server, 100, 30, Some("sh")).await.unwrap();
+    let (ticket, port) = terminal::open_session(&server, user.id, 100, 30, Some("sh"))
+        .await
+        .unwrap();
     let mut socket = attach(&ticket, port).await;
     socket
         .send(Message::Binary(b"echo who-$(id -un)-end\n".to_vec().into()))
@@ -232,14 +236,18 @@ async fn an_offline_server_without_an_ssh_key_cannot_open_a_terminal(_app: Appli
     })
     .await?;
 
-    let error = terminal::open_session(&server, 80, 24, None).await.unwrap_err();
+    let error = terminal::open_session(&server, user.id, 80, 24, None)
+        .await
+        .unwrap_err();
     assert!(error.contains("no SSH key attached for fallback"), "{error}");
 
     update!(server {
         transport: ServerTransport::Agent
     })
     .await?;
-    let error = terminal::open_session(&server, 80, 24, None).await.unwrap_err();
+    let error = terminal::open_session(&server, user.id, 80, 24, None)
+        .await
+        .unwrap_err();
     assert_eq!(error, "Agent is not connected.");
     Ok(())
 }

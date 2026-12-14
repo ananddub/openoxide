@@ -333,7 +333,7 @@ pub async fn terminal_open(
     let cols = form.cols.unwrap_or(100);
     let rows = form.rows.unwrap_or(28);
 
-    match terminal::open_session(&server, cols, rows, form.shell.as_deref()).await {
+    match terminal::open_session(&server, user.id, cols, rows, form.shell.as_deref()).await {
         Ok((ticket, ws_port)) => Ok((StatusCode::OK, Json(json!({ "ticket": ticket, "ws_port": ws_port })))),
         Err(err) => Err(ApiError::response(StatusCode::BAD_GATEWAY, "terminal_failed", err)),
     }
