@@ -2,8 +2,7 @@
 //! panel's identity and a per-server agent certificate that carries `agent_identity(server_id)`.
 //! Bearer tokens stay on top of this as a second factor.
 
-use std::path::Path;
-use std::sync::OnceLock;
+use std::path::PathBuf;
 
 use agent_grpc::tls::{ClientMtls, TunnelAcceptor};
 use platform::utils::mtls::{self, PanelPki};
@@ -29,14 +28,15 @@ pub fn enabled() -> bool {
     laravel::config().section::<Agent>().mtls
 }
 
-fn pki() -> Result<&'static PanelPki, String> {
-    static PKI: OnceLock<PanelPki> = OnceLock::new();
-    if let Some(pki) = PKI.get() {
-        return Ok(pki);
-    }
-    let dir = laravel::config().section::<Agent>().ca_dir.clone();
-    let loaded = PanelPki::load_or_create(Path::new(&dir), &panel_sans())?;
-    Ok(PKI.get_or_init(|| loaded))
+/// The panel CA, loaded once. The load touches files and can wait on a lost publish race, so it
+/// runs on the blocking pool: on a runtime thread those waits stall every other task (#69).
+async fn pki() -> Result<&'static PanelPki, String> {
+    static PKI: tokio::sync::OnceCell<PanelPki> = tokio::sync::OnceCell::const_new();
+    PKI.get_or_try_init(|| async {
+        let dir = laravel::config().section::<Agent>().ca_dir.clone();
+        mtls::load_or_create_blocking(PathBuf::from(dir), panel_sans()).await
+    })
+    .await
 }
 
 /// Names hosts use to reach the panel's tunnel listener; the panel certificate must cover them.
@@ -59,20 +59,20 @@ fn panel_sans() -> Vec<String> {
 
 /// TLS for the tunnel listener that rejects any host without a certificate signed by the panel CA.
 /// `None` when mTLS is disabled.
-pub fn tunnel_acceptor() -> Result<Option<TunnelAcceptor>, String> {
+pub async fn tunnel_acceptor() -> Result<Option<TunnelAcceptor>, String> {
     if !enabled() {
         return Ok(None);
     }
-    let pki = pki()?;
+    let pki = pki().await?;
     TunnelAcceptor::new(&pki.ca_cert, &pki.panel.cert, &pki.panel.key).map(Some)
 }
 
 /// The panel's side of a direct `https://` dial. `None` when mTLS is disabled.
-pub fn client_mtls() -> Result<Option<ClientMtls>, String> {
+pub async fn client_mtls() -> Result<Option<ClientMtls>, String> {
     if !enabled() {
         return Ok(None);
     }
-    let pki = pki()?;
+    let pki = pki().await?;
     Ok(Some(ClientMtls {
         ca_pem: pki.ca_cert.clone(),
         cert_pem: pki.panel.cert.clone(),
@@ -82,11 +82,11 @@ pub fn client_mtls() -> Result<Option<ClientMtls>, String> {
 }
 
 /// A fresh certificate for this server, valid for the names the panel reaches it by. `None` when mTLS is disabled.
-pub fn issue_agent_certs(server: &Server) -> Result<Option<AgentCerts>, String> {
+pub async fn issue_agent_certs(server: &Server) -> Result<Option<AgentCerts>, String> {
     if !enabled() {
         return Ok(None);
     }
-    let pki = pki()?;
+    let pki = pki().await?;
     let mut sans = vec![server.host.clone()];
     if let Some(host) = server.grpc_endpoint.as_deref().and_then(releases::host_of) {
         sans.push(host.to_string());

@@ -76,7 +76,7 @@ pub async fn maintain() -> laravel::Result<()> {
     if let Some(addr) = listen.filter(|a| !a.trim().is_empty())
         && !TUNNEL_STARTED.swap(true, Ordering::SeqCst)
     {
-        let acceptor = match mtls::tunnel_acceptor() {
+        let acceptor = match mtls::tunnel_acceptor().await {
             Ok(acceptor) => acceptor,
             Err(error) => {
                 // Never fall back to a plaintext listener when mTLS is required.
@@ -190,7 +190,7 @@ async fn dial_direct_hosts() -> laravel::Result<()> {
 /// `https://` endpoints use mutual TLS when enabled; `http://` stays plaintext as the operator configured it.
 async fn dial(endpoint: &str, token: &str) -> Result<Client, String> {
     if endpoint.starts_with("https://")
-        && let Some(client_mtls) = mtls::client_mtls()?
+        && let Some(client_mtls) = mtls::client_mtls().await?
     {
         return connect_direct_mtls(endpoint, Some(token), &client_mtls)
             .await

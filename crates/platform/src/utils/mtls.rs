@@ -281,10 +281,23 @@ impl PanelPki {
             if let Some(found) = read() {
                 return Ok(found);
             }
+            // Runs on the blocking pool (`load_or_create_blocking`), so this wait costs a
+            // blocking thread, never a runtime thread.
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
         Err(format!("could not load or create the CA in {}", dir.display()))
     }
+}
+
+/// Async form of [`PanelPki::load_or_create`] for callers on a Tokio runtime.
+///
+/// The load reads, writes and links files, and on a lost publish race it waits up to
+/// 50 × 100 ms before giving up. Run on the runtime thread, every one of those waits stalls
+/// all other tasks on that thread, so the whole load goes to the blocking pool instead.
+pub async fn load_or_create_blocking(dir: std::path::PathBuf, panel_sans: Vec<String>) -> Result<PanelPki, String> {
+    tokio::task::spawn_blocking(move || PanelPki::load_or_create(&dir, &panel_sans))
+        .await
+        .map_err(|error| format!("mtls load task failed: {error}"))?
 }
 
 fn san_list(sans: &[String]) -> Vec<SanType> {

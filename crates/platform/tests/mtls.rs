@@ -1,6 +1,6 @@
 //! The panel CA signs per-server agent certificates and the panel identity; both verify against the CA only.
 
-use platform::utils::mtls::{PanelPki, agent_identity, generate_ca, sign_agent_leaf, sign_panel_identity};
+use platform::utils::mtls::{self, PanelPki, agent_identity, generate_ca, sign_agent_leaf, sign_panel_identity};
 use rustls::RootCertStore;
 use rustls::client::WebPkiServerVerifier;
 use rustls::client::danger::ServerCertVerifier;
@@ -124,4 +124,26 @@ fn certificates_are_long_lived_and_cover_the_local_names() {
     assert!(check(-200 * 24 * 3600).is_ok(), "clock running months behind");
     assert!(check(9 * year).is_ok(), "still valid in nine years");
     assert!(check(40 * year).is_err(), "expires eventually");
+}
+
+/// #69: the load reads and writes files and, when another process has just won the publish
+/// race, waits up to 50 × 100 ms. On a runtime thread that stalls every other task, so the
+/// async form runs it on the blocking pool. A directory where `ca.crt` belongs makes the
+/// publish fail, which sends the load through its whole retry loop.
+#[tokio::test(flavor = "current_thread")]
+async fn load_or_create_blocking_does_not_stall_the_runtime() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("ca.crt")).unwrap();
+    let started = std::time::Instant::now();
+    let load = mtls::load_or_create_blocking(dir.path().to_path_buf(), vec!["panel.example.com".into()]);
+    let tick = async {
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        started.elapsed()
+    };
+    let (loaded, waited) = tokio::join!(load, tick);
+    assert!(loaded.is_err(), "a CA that cannot be published is an error");
+    assert!(
+        waited < std::time::Duration::from_secs(2),
+        "the runtime waited {waited:?} on the CA load"
+    );
 }

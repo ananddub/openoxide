@@ -129,7 +129,9 @@ pub async fn install(
     .await?;
 
     let allow_shell = laravel::config().section::<Agent>().allow_shell;
-    let certs = mtls::issue_agent_certs(server).map_err(|e| format!("Could not issue the agent certificates: {e}"))?;
+    let certs = mtls::issue_agent_certs(server)
+        .await
+        .map_err(|e| format!("Could not issue the agent certificates: {e}"))?;
     let env_file = host_env_file(&token, tunnel.as_deref(), allow_shell, certs.is_some());
     run_as_root(
         session,
