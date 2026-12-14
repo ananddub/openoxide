@@ -1,5 +1,5 @@
 use app::models::{User, VaultProvider};
-use app::services::vault::{probe_endpoint, resolve_references};
+use app::services::vault::{Connection, resolve_references, test_connection};
 use laravel::http::client;
 use laravel::model::create;
 use laravel::testing::prelude::*;
@@ -74,11 +74,11 @@ async fn unresolvable_references_are_errors(_app: Application) -> laravel::Resul
         assert!(error.starts_with("K: ") && error.contains(expected), "{error}");
     }
 
-    let doppler = owner_with_vault("doppler@example.com", "DOPPLER").await?;
-    let error = resolve_references(doppler.id, "K=${{vault.prod.vault.a:b}}", false)
+    let unknown = owner_with_vault("unknown@example.com", "KEEPASS").await?;
+    let error = resolve_references(unknown.id, "K=${{vault.prod.vault.a:b}}", false)
         .await
         .unwrap_err();
-    assert!(error.contains("not supported"), "{error}");
+    assert!(error.contains("unsupported"), "{error}");
 
     Ok(())
 }
@@ -87,7 +87,14 @@ async fn unresolvable_references_are_errors(_app: Application) -> laravel::Resul
 async fn connection_test_rejects_a_bad_token(_app: Application) -> laravel::Result<()> {
     let _http = client::fake().with("vault.test/v1/auth/token/lookup-self", 403);
 
-    let outcome = probe_endpoint("HASHICORP", Some("http://vault.test"), "wrong", None).await;
+    let outcome = test_connection(&Connection {
+        provider_type: "HASHICORP",
+        api_url: Some("http://vault.test"),
+        auth_token: "wrong",
+        namespace: None,
+        config_json: None,
+    })
+    .await;
     assert!(outcome.unwrap_err().contains("403"));
 
     Ok(())

@@ -54,6 +54,8 @@ pub struct TestVaultInput {
     pub auth_token: Option<String>,
     #[validate(max_length(120))]
     pub namespace: Option<String>,
+    #[validate(max_length(8000))]
+    pub config_json: Option<String>,
 }
 
 unique_name_per_user!(

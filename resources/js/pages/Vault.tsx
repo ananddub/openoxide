@@ -15,6 +15,7 @@ import {
     Trash2,
 } from 'lucide-react';
 import { type FormEvent, useMemo, useState } from 'react';
+import phaseLogo from '../assets/brands/phase.svg';
 import { toast } from '../lib/toast';
 import {
     ConfirmDialog,
@@ -87,51 +88,72 @@ const VAULT_PROVIDERS = [
         id: 'HASHICORP',
         label: 'HashiCorp Vault / OpenBao',
         chip: 'HashiCorp Vault',
-        brand: { slug: 'vault', mono: true, fallback: KeyRound },
+        token: 'Vault Token',
+        reference: '<path>:<field>',
+        brand: { src: 'https://thesvg.org/icons/vault/mono.svg', mono: true, fallback: KeyRound },
     },
     {
         id: 'DOPPLER',
         label: 'Doppler',
         chip: 'Doppler',
+        token: 'Service Token',
+        reference: '<KEY>',
         brand: { slug: 'doppler', fallback: KeyRound },
     },
     {
         id: 'INFISICAL',
         label: 'Infisical',
         chip: 'Infisical',
+        token: 'Client Secret',
+        reference: '<KEY>',
         brand: { slug: 'infisical', dark: true, fallback: KeyRound },
     },
     {
         id: 'AWS',
         label: 'AWS Secrets Manager',
         chip: 'AWS Secrets Manager',
-        brand: { slug: 'amazon-web-services', dark: true, fallback: KeyRound },
+        token: 'Secret Access Key',
+        reference: '<secret>:<field>',
+        brand: { slug: 'aws-aws-secrets-manager', fallback: KeyRound },
     },
     {
         id: 'AWS_PARAMETER_STORE',
         label: 'AWS Parameter Store',
         chip: 'AWS Parameter Store',
-        brand: { slug: 'amazon-web-services', dark: true, fallback: KeyRound },
+        token: 'Secret Access Key',
+        reference: '</path/name>',
+        brand: { slug: 'aws-res-aws-systems-manager-parameter-store', fallback: KeyRound },
     },
     {
         id: 'AZURE',
         label: 'Azure Key Vault',
         chip: 'Azure Key Vault',
+        token: 'Client Secret',
+        reference: '<secret-name>',
         brand: { slug: 'azure-key-vaults', fallback: KeyRound },
     },
     {
         id: 'SCALEWAY',
         label: 'Scaleway Secret Manager',
         chip: 'Scaleway Secret Manager',
-        brand: { slug: 'scaleway', fallback: KeyRound },
+        token: 'Secret Key',
+        reference: '<folder>/<name>:<field>',
+        brand: { slug: 'scaleway', mono: true, fallback: KeyRound },
     },
-] satisfies { id: string; label: string; chip: string; brand: Brand }[];
+    {
+        id: 'PHASE',
+        label: 'Phase',
+        chip: 'Phase',
+        token: 'Service Token',
+        reference: '<KEY>',
+        brand: { src: phaseLogo, mono: true, fallback: KeyRound },
+    },
+] satisfies { id: string; label: string; chip: string; token: string; reference: string; brand: Brand }[];
 
 const VAULT_FIELD_DEFINITIONS: Record<string, Array<[string, string, string]>> = {
     INFISICAL: [
         ['siteUrl', 'Site URL', 'https://app.infisical.com'],
         ['clientId', 'Client ID', 'Universal Auth client ID'],
-        ['clientSecret', 'Client Secret', 'Universal Auth client secret'],
         ['projectId', 'Project ID', 'Infisical project ID'],
         ['environmentSlug', 'Environment', 'prod'],
         ['secretPath', 'Secret Path', '/'],
@@ -139,13 +161,11 @@ const VAULT_FIELD_DEFINITIONS: Record<string, Array<[string, string, string]>> =
     AWS: [
         ['region', 'Region', 'us-east-1'],
         ['accessKeyId', 'Access Key ID', 'AKIA...'],
-        ['secretAccessKey', 'Secret Access Key', 'Secret access key'],
         ['endpoint', 'Endpoint (optional)', 'https://...'],
     ],
     AWS_PARAMETER_STORE: [
         ['region', 'Region', 'us-east-1'],
         ['accessKeyId', 'Access Key ID', 'AKIA...'],
-        ['secretAccessKey', 'Secret Access Key', 'Secret access key'],
         ['parameterPath', 'Path Prefix (optional)', '/myapp — parameter discovery root'],
         ['endpoint', 'Endpoint (optional)', 'https://...'],
     ],
@@ -157,37 +177,45 @@ const VAULT_FIELD_DEFINITIONS: Record<string, Array<[string, string, string]>> =
         ['vaultUri', 'Vault URI', 'https://my-vault.vault.azure.net'],
         ['tenantId', 'Tenant ID', 'Azure tenant ID'],
         ['clientId', 'Client ID', 'Application client ID'],
-        ['clientSecret', 'Client Secret', 'Application client secret'],
     ],
     SCALEWAY: [
         ['region', 'Region', 'fr-par'],
         ['projectId', 'Project ID', 'Scaleway project ID'],
-        ['secretKey', 'Secret Key', 'Scaleway secret key'],
         ['apiUrl', 'API URL (optional)', 'https://api.scaleway.com'],
     ],
+    PHASE: [
+        ['appId', 'App ID', 'Phase app ID'],
+        ['env', 'Environment', 'production'],
+        ['path', 'Path (optional)', '/'],
+        ['apiUrl', 'API URL (optional)', 'https://api.phase.dev'],
+    ],
 };
-
-function getProviderBrand(type: string): Brand {
-    return (VAULT_PROVIDERS.find((p) => p.id === type.toUpperCase()) ?? VAULT_PROVIDERS[0]).brand;
-}
 
 function getProviderLabel(type: string): string {
     const found = VAULT_PROVIDERS.find((p) => p.id === type.toUpperCase());
     return found?.chip ?? type;
 }
 
-function vaultReferenceSyntax(name: string, secret = '<path>:<field>'): string {
-    return `\${{vault.${name || '<name>'}.${secret}}}`;
+function getProviderEndpoint(provider: VaultProvider): string {
+    let config: Record<string, string> = {};
+    try {
+        config = JSON.parse(provider.config_json || '{}');
+    } catch {
+        config = {};
+    }
+    const endpoint =
+        provider.provider_type === 'HASHICORP'
+            ? provider.api_url
+            : config.siteUrl || config.vaultUri || config.apiUrl || config.endpoint || config.region;
+    return endpoint || 'Provider default endpoint';
 }
 
-function isSecretField(name: string): boolean {
-    return name.toLowerCase().includes('secret') || name === 'secretKey';
+function getProvider(type: string) {
+    return VAULT_PROVIDERS.find((p) => p.id === type.toUpperCase()) ?? VAULT_PROVIDERS[0];
 }
 
-function getTokenLabel(type: string): string {
-    if (type === 'DOPPLER') return 'Service Token';
-    if (type === 'HASHICORP') return 'Vault Token';
-    return 'Authentication Secret';
+function vaultReferenceSyntax(name: string, type: string): string {
+    return `\${{vault.${name || '<name>'}.${getProvider(type).reference}}}`;
 }
 
 export default function Vault({ providers }: { providers: VaultProvider[] }) {
@@ -219,11 +247,13 @@ export default function Vault({ providers }: { providers: VaultProvider[] }) {
         api_url: string;
         auth_token: string;
         namespace: string;
+        config_json: string;
     }>({
         provider_type: 'HASHICORP',
         api_url: '',
         auth_token: '',
         namespace: '',
+        config_json: '{}',
     });
 
     const cardTestHttp = useHttp<Record<string, never>>({});
@@ -293,7 +323,7 @@ export default function Vault({ providers }: { providers: VaultProvider[] }) {
     };
 
     const handleCopySyntax = async (p: VaultProvider) => {
-        if (!(await copyText(vaultReferenceSyntax(p.name)))) return;
+        if (!(await copyText(vaultReferenceSyntax(p.name, p.provider_type)))) return;
         setCopiedId(p.id);
         toast.success('Reference syntax copied to clipboard!');
         setTimeout(() => setCopiedId(null), 2000);
@@ -325,9 +355,10 @@ export default function Vault({ providers }: { providers: VaultProvider[] }) {
         setFormTestStatus('testing');
         testHttp.setData({
             provider_type: data.provider_type,
-            api_url: data.api_url || extraFields.siteUrl || '',
+            api_url: data.api_url,
             auth_token: data.auth_token,
             namespace: data.namespace,
+            config_json: buildConfigJson(data.provider_type, mount, extraFields),
         });
         void testHttp.post(
             '/vault-providers/test',
@@ -429,8 +460,8 @@ export default function Vault({ providers }: { providers: VaultProvider[] }) {
                             No vault providers yet
                         </h3>
                         <p className="mx-auto max-w-sm text-sm leading-relaxed text-muted-foreground/70">
-                            Connect HashiCorp Vault, Doppler, Infisical, or AWS Secrets Manager to inject secrets at
-                            deploy time.
+                            Connect HashiCorp Vault, Doppler, Infisical, AWS, Azure, Scaleway, or Phase to inject
+                            secrets at deploy time.
                         </p>
                         <Button onClick={openCreate} className="mt-4 h-9 gap-1.5 text-xs font-semibold">
                             <Plus className="size-3.5" />
@@ -471,17 +502,13 @@ export default function Vault({ providers }: { providers: VaultProvider[] }) {
                                         icon={
                                             <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-foreground/[0.05] text-foreground">
                                                 <BrandIcon
-                                                    brand={getProviderBrand(p.provider_type)}
+                                                    brand={getProvider(p.provider_type).brand}
                                                     className="size-5"
                                                 />
                                             </span>
                                         }
                                         title={p.name}
-                                        subtitle={
-                                            <span className="font-mono">
-                                                {p.api_url || 'Provider default endpoint'}
-                                            </span>
-                                        }
+                                        subtitle={<span className="font-mono">{getProviderEndpoint(p)}</span>}
                                     >
                                         <DropdownMenu>
                                             <DropdownMenuTrigger
@@ -528,7 +555,7 @@ export default function Vault({ providers }: { providers: VaultProvider[] }) {
                                     </CardHeader>
                                     <CardBody>
                                         <code className="block truncate rounded-md bg-foreground/[0.04] px-2 py-1 font-mono text-[11px] text-primary">
-                                            {vaultReferenceSyntax(p.name)}
+                                            {vaultReferenceSyntax(p.name, p.provider_type)}
                                         </code>
                                     </CardBody>
                                     <CardFooter at={p.updated_at ?? p.created_at}>
@@ -564,11 +591,11 @@ export default function Vault({ providers }: { providers: VaultProvider[] }) {
                                         <CellTitle
                                             icon={
                                                 <CellIcon>
-                                                    <BrandIcon brand={getProviderBrand(p.provider_type)} />
+                                                    <BrandIcon brand={getProvider(p.provider_type).brand} />
                                                 </CellIcon>
                                             }
                                             title={p.name}
-                                            subtitle={p.api_url || 'Provider default endpoint'}
+                                            subtitle={getProviderEndpoint(p)}
                                             mono
                                         />
                                     </Td>
@@ -576,7 +603,7 @@ export default function Vault({ providers }: { providers: VaultProvider[] }) {
                                         <Chip>{getProviderLabel(p.provider_type)}</Chip>
                                     </Td>
                                     <Td mono muted className="max-lg:hidden">
-                                        {vaultReferenceSyntax(p.name)}
+                                        {vaultReferenceSyntax(p.name, p.provider_type)}
                                     </Td>
                                     <Td>
                                         <TestBadge status={status} />
@@ -647,13 +674,16 @@ export default function Vault({ providers }: { providers: VaultProvider[] }) {
                                         aria-label="Provider Type"
                                         searchPlaceholder="Search providers…"
                                         value={data.provider_type}
-                                        onValueChange={(nextType) =>
+                                        onValueChange={(nextType) => {
+                                            setExtraFields({});
+                                            setFormTestStatus(undefined);
                                             setData((prev) => ({
                                                 ...prev,
                                                 provider_type: nextType,
-                                                config_json: buildConfigJson(nextType, mount, extraFields),
-                                            }))
-                                        }
+                                                auth_token: '',
+                                                config_json: buildConfigJson(nextType, mount, {}),
+                                            }));
+                                        }}
                                         searchable
                                         options={VAULT_PROVIDERS.map((p) => ({
                                             value: p.id,
@@ -732,8 +762,8 @@ export default function Vault({ providers }: { providers: VaultProvider[] }) {
                                         <input
                                             id={`vault-field-${key}`}
                                             name={`vault_${key}`}
-                                            type={isSecretField(key) ? 'password' : 'text'}
-                                            autoComplete={isSecretField(key) ? 'new-password' : 'off'}
+                                            type="text"
+                                            autoComplete="off"
                                             value={extraFields[key] ?? ''}
                                             onChange={(e) => {
                                                 const next = {
@@ -753,7 +783,7 @@ export default function Vault({ providers }: { providers: VaultProvider[] }) {
                                 ))}
 
                                 <WizardField
-                                    label={getTokenLabel(data.provider_type)}
+                                    label={getProvider(data.provider_type).token}
                                     htmlFor="vault-token"
                                     optional={!!editing}
                                     hint={editing ? 'Leave blank to keep the existing encrypted token.' : undefined}
@@ -783,7 +813,7 @@ export default function Vault({ providers }: { providers: VaultProvider[] }) {
                                 <div className="rounded-lg bg-muted/30 p-2.5 text-[11px] text-muted-foreground">
                                     Reference format:{' '}
                                     <code className="font-mono font-semibold text-primary">
-                                        {vaultReferenceSyntax(data.name)}
+                                        {vaultReferenceSyntax(data.name, data.provider_type)}
                                     </code>
                                 </div>
                             </div>

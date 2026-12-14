@@ -4666,6 +4666,8 @@ version = "0.1.0"
 dependencies = [
  "agent_grpc",
  "async-trait",
+ "aws-credential-types",
+ "aws-sigv4",
  "axum",
  "base64 0.22.1",
  "builder",

@@ -50,6 +50,9 @@ dns = { path = "crates/dns" }
 sh_macros = { path = "crates/sh_macros" }
 agent_grpc = { path = "crates/agent_grpc" }
 wasm_monitor = { path = "crates/wasm_monitor" }
+# Signs the AWS secret store requests.
+aws-sigv4 = "1"
+aws-credential-types = "1"
 axum = { version = "0.8", features = ["ws"] }
 dashmap = "6"
 sha2 = "0.10"
