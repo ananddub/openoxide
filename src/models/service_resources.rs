@@ -1,7 +1,9 @@
 use laravel::auth::policy;
+use laravel::crypt::Encrypted;
 use laravel::model::{BelongsTo, model};
 use laravel::time::Timestamp;
 
+use crate::jobs::BackupOperation;
 use crate::models::{Destination, ScheduleStatus, Service, User};
 
 #[model]
@@ -173,6 +175,16 @@ pub struct ServiceBackup {
     pub name: String,
     pub volume_name: String,
     pub prefix: Option<String>,
+    /// Start of each new object's name, before its timestamp.
+    pub file_name: Option<String>,
+    /// The database to dump or restore instead of the service's own.
+    pub database_name: Option<String>,
+    /// Set on a rule that dumps a database running inside a compose stack.
+    pub compose_service: Option<String>,
+    pub db_type: Option<String>,
+    pub db_user: Option<String>,
+    #[serde(skip)]
+    pub db_password_encrypted: Option<Encrypted<String>>,
     #[default]
     pub cron_expression: String,
     /// Zero keeps every backup.
@@ -199,6 +211,31 @@ pub struct ServiceBackup {
     pub service: BelongsTo<Service>,
     #[belongs_to]
     pub destination: BelongsTo<Option<Destination>>,
+}
+
+/// One queued backup or restore, kept as history after the rule moves on.
+#[model]
+pub struct ServiceBackupRun {
+    pub id: u64,
+    pub service_backup_id: u64,
+    #[serde(skip)]
+    pub run_id: String,
+    pub operation: BackupOperation,
+    pub status: ScheduleStatus,
+    /// Where the object is: the rule's destination, or the one a restore chose.
+    pub destination_id: Option<u64>,
+    pub object_key: Option<String>,
+    pub size_bytes: Option<i64>,
+    pub volume_name: Option<String>,
+    pub database_name: Option<String>,
+    /// Retention has since removed the object.
+    #[default]
+    pub pruned: bool,
+    pub output: Option<String>,
+    pub started_at: Option<Timestamp>,
+    pub finished_at: Option<Timestamp>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 }
 
 pub struct ServiceBackupPolicy;

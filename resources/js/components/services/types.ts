@@ -36,22 +36,18 @@ export const COMPOSE_TABS: readonly ServiceTabId[] = [
     'Advanced',
 ];
 
-export const DATABASE_BASE_TABS: readonly ServiceTabId[] = [
+export const DATABASE_TABS: readonly ServiceTabId[] = [
     'General',
     'Architecture',
     'Deployments',
+    'Backups',
     'Logs',
     'Advanced',
 ];
 
 export function tabsForService(service: ServiceDetail): readonly ServiceTabId[] {
     if (service.kind === 'compose') return COMPOSE_TABS;
-    if (service.kind === 'database') {
-        const isRedis = (service.db_kind || '').toLowerCase() === 'redis';
-        return isRedis
-            ? DATABASE_BASE_TABS
-            : [...DATABASE_BASE_TABS.slice(0, 3), 'Backups', ...DATABASE_BASE_TABS.slice(3)];
-    }
+    if (service.kind === 'database') return DATABASE_TABS;
     return APP_TABS;
 }
 
@@ -240,6 +236,11 @@ export interface ServiceBackupItem {
     name: string;
     volume_name: string;
     prefix: string | null;
+    file_name: string | null;
+    database_name: string | null;
+    compose_service: string | null;
+    db_type: 'postgres' | 'mysql' | 'mariadb' | 'mongo' | null;
+    db_user: string | null;
     cron_expression: string;
     keep_latest: number;
     turn_off: boolean;
@@ -250,6 +251,23 @@ export interface ServiceBackupItem {
     last_object_key: string | null;
     created_at?: string;
     updated_at?: string;
+}
+
+export interface ServiceBackupRunItem {
+    id: number;
+    service_backup_id: number;
+    operation: 'backup' | 'restore';
+    status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
+    destination_id: number | null;
+    object_key: string | null;
+    size_bytes: number | null;
+    volume_name: string | null;
+    database_name: string | null;
+    pruned: boolean;
+    output: string | null;
+    started_at: string | null;
+    finished_at: string | null;
+    created_at: string;
 }
 
 export interface DeploymentItem {

@@ -25,8 +25,8 @@ use crate::http::handlers::{projects, servers};
 use crate::jobs::deploy_service::{ComposePlan, compose_plan, compose_service_names, container_name};
 use crate::models::{
     Deployment, DeploymentStatus, Destination, Environment, GitProvider, Project, ProjectPolicy, Registry, Schedule,
-    Server, ServerPolicy, Service, ServiceBackup, ServiceDomain, ServiceKind, ServiceMount, ServicePolicy, ServicePort,
-    ServiceRedirect, ServiceSecurity, ServiceStatus, User,
+    Server, ServerPolicy, Service, ServiceBackup, ServiceBackupRun, ServiceDomain, ServiceKind, ServiceMount,
+    ServicePolicy, ServicePort, ServiceRedirect, ServiceSecurity, ServiceStatus, User,
 };
 use crate::services::deploy::{
     LOG_DRIVERS, RESTART_POLICIES, compose_error, compose_includes, memory_limit, parse_labels, parse_networks,
@@ -284,6 +284,13 @@ pub async fn show(Authenticated(user): Authenticated<User>, service: Service) ->
             .get(),
     )?;
 
+    let backup_runs = ServiceBackupRun::query()
+        .filter(ServiceBackupRun::service_backup_id.is_in(backups.iter().map(|backup| backup.id).collect::<Vec<_>>()))
+        .order_by(ServiceBackupRun::id.desc())
+        .limit(100)
+        .get()
+        .await?;
+
     let service_view = ServiceView::from(service);
     let servers = servers
         .into_iter()
@@ -310,6 +317,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, service: Service) ->
             redirects => redirects,
             securities => securities,
             backups => backups,
+            backupRuns => backup_runs,
             deployments => deployments,
             schedules => schedules,
         },

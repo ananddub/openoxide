@@ -40,7 +40,7 @@ void createInertiaApp({
 });
 
 router.on('httpException', (event) => {
-    if (event.detail.response.status !== 409 && event.detail.response.status !== 502) {
+    if (![409, 422, 502].includes(event.detail.response.status)) {
         return;
     }
     const message = errorMessage(event.detail.response.data);

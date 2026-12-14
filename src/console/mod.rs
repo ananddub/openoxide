@@ -8,7 +8,7 @@ use laravel::schedule::{self, Schedule};
 
 use crate::actions;
 use crate::jobs::{
-    BackupOperation, CheckAgentHeartbeat, PruneAgentCommands, PruneAuditLogs, PruneDeployments, PruneServerMetrics,
+    CheckAgentHeartbeat, PruneAgentCommands, PruneAuditLogs, PruneDeployments, PruneServerMetrics,
     PruneServiceAnalytics, ReconcileAgentVersions, SyncAccessLogs,
 };
 use crate::models::{Schedule as UserSchedule, Service, ServiceBackup, ServiceDomain};
@@ -85,7 +85,7 @@ pub async fn queue_due_backups() -> laravel::Result<()> {
         if !is_due(&backup.cron_expression, now.timestamp().as_second()) {
             continue;
         }
-        if let Err(error) = actions::backups::queue(backup.id, BackupOperation::Backup).await {
+        if let Err(error) = actions::backups::queue_backup(backup.id).await {
             tracing::warn!(backup_id = backup.id, %error, "scheduled backup was not queued");
         }
     }

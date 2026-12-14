@@ -14,7 +14,7 @@ pub async fn prune(
     if keep_latest == 0 {
         return Ok(Vec::new());
     }
-    let files = list(executor, destination, directory).await?;
+    let listing = list(executor, destination, directory).await?;
 
     let suffix = current
         .rsplit('/')
@@ -22,12 +22,10 @@ pub async fn prune(
         .and_then(|name| name.split_once('.'))
         .map_or(".tar", |(_, ext)| ext);
     let suffix = format!(".{}", suffix.trim_start_matches('.'));
-    let mut older: Vec<(String, String)> = files
+    let mut older: Vec<(String, String)> = listing
         .into_iter()
-        .filter_map(|file| {
-            let key = format!("{directory}/{}", file.name);
-            (file.name.ends_with(&suffix) && key != current).then_some((file.modified, key))
-        })
+        .filter(|object| object.key.ends_with(&suffix) && object.key != current)
+        .map(|object| (object.modified, object.key))
         .collect();
     older.sort_unstable_by(|a, b| b.cmp(a));
 
@@ -40,38 +38,62 @@ pub async fn prune(
     Ok(deleted)
 }
 
-pub struct StoredFile {
-    pub name: String,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredObject {
+    pub key: String,
     pub size: u64,
-    /// `YYYY-MM-DD HH:MM:SS`, which sorts chronologically.
+    /// `YYYY-MM-DD HH:MM:SS`, so it sorts as text.
     pub modified: String,
 }
 
-/// The files directly under `directory`.
+/// The objects directly under `directory`.
 pub async fn list(
     executor: &CommandExecutor,
     destination: &S3Destination,
     directory: &str,
-) -> ExecResult<Vec<StoredFile>> {
-    let listing = succeeded(
-        RcloneBuilder::new(RcloneCommand::Lsf)
-            .files_only()
-            .list_format(RcloneListFormat::PathSizeModified)
-            .separator(RcloneSeparator::Tab)
-            .source(destination.to_rclone_target(&format!("{directory}/")))
-            .execute(executor)
-            .await?,
-    )?;
+) -> ExecResult<Vec<StoredObject>> {
+    listed(executor, destination, directory, false).await
+}
+
+/// Every object under `directory`, however deep. An empty `directory` is the whole bucket.
+pub async fn list_recursive(
+    executor: &CommandExecutor,
+    destination: &S3Destination,
+    directory: &str,
+) -> ExecResult<Vec<StoredObject>> {
+    listed(executor, destination, directory, true).await
+}
+
+async fn listed(
+    executor: &CommandExecutor,
+    destination: &S3Destination,
+    directory: &str,
+    recursive: bool,
+) -> ExecResult<Vec<StoredObject>> {
+    let prefix = match directory {
+        "" => String::new(),
+        directory => format!("{directory}/"),
+    };
+    let mut listing = RcloneBuilder::new(RcloneCommand::Lsf)
+        .files_only()
+        .list_format(RcloneListFormat::PathSizeModified)
+        .separator(RcloneSeparator::Tab)
+        .source(destination.to_rclone_target(&prefix));
+    if recursive {
+        listing = listing.recursive();
+    }
+    let listing = succeeded(listing.execute(executor).await?)?;
 
     Ok(listing
         .stdout
         .lines()
         .filter_map(|line| {
             let mut fields = line.split('\t');
-            Some(StoredFile {
-                name: fields.next()?.to_string(),
-                size: fields.next()?.parse().unwrap_or_default(),
-                modified: fields.next()?.to_string(),
+            let (name, size, modified) = (fields.next()?, fields.next()?, fields.next()?);
+            Some(StoredObject {
+                key: format!("{prefix}{name}"),
+                size: size.parse().unwrap_or_default(),
+                modified: modified.to_string(),
             })
         })
         .collect())

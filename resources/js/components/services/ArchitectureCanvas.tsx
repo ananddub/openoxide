@@ -429,9 +429,14 @@ function buildGraph(
             id,
             type: 'backup',
             position: { x: 0, y: 0 },
-            data: { name: b.name, volume: b.volume_name, cron: b.cron_expression },
+            data: { name: b.name, volume: b.compose_service ?? b.volume_name, cron: b.cron_expression },
         });
-        link(attach(volumes.find((v) => v.name === b.volume_name || v.key === b.volume_name)?.service), id);
+        link(
+            attach(
+                b.compose_service ?? volumes.find((v) => v.name === b.volume_name || v.key === b.volume_name)?.service,
+            ),
+            id,
+        );
     });
     schedules.forEach((c) => {
         const id = `cron-${c.id}`;

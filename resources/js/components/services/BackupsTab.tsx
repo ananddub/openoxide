@@ -1,6 +1,6 @@
 import { RowMenu } from '../ListKit';
 import { router } from '@inertiajs/react';
-import { ArrowRight, FileText, HardDrive, Pause, Play, Plus, Power, RefreshCw, RotateCcw, Search } from 'lucide-react';
+import { ArrowRight, FileText, HardDrive, History, Pause, Play, Plus, Power, RefreshCw, RotateCcw, Search } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { describeCron } from '../../lib/cron';
 import { cn } from '../../lib/utils';
@@ -19,21 +19,34 @@ import {
     useViewMode,
 } from '../ListKit';
 import { DropdownMenuItem } from '../ui/dropdown';
-import { BackupLogSheet, RestoreSheet } from './BackupRunSheets';
+import { BackupHistorySheet } from './BackupHistorySheet';
+import { BackupLogSheet } from './BackupLogSheet';
 import { BackupSheet, deleteBackup, runBackup } from './BackupSheet';
+import { RestoreSheet, type RestoreTarget } from './RestoreSheet';
 import { ListEmpty } from './SettingsSheet';
 import { Button } from '../ui/button';
-import { type DestinationItem, type ServiceBackupItem, type ServiceDetail, type ServiceMountItem } from './types';
+import {
+    type DestinationItem,
+    type ServiceBackupItem,
+    type ServiceBackupRunItem,
+    type ServiceDetail,
+    type ServiceMountItem,
+} from './types';
 import { DataTable, PaginationFooter, Th, Tr, Td, usePagination, CellTitle, CellIcon, StatusBadge } from '../ui/table';
+
+const sourceLabel = (b: ServiceBackupItem) =>
+    b.compose_service ? `${b.compose_service} (${b.db_type})` : b.volume_name;
+
+const prefixLabel = (b: ServiceBackupItem) => b.prefix || (b.compose_service ? 'database-backups/' : 'volume-backups/');
 
 const destinationLabel = (b: ServiceBackupItem, destinations: DestinationItem[]) => {
     const dest = destinations.find((d) => d.id === b.destination_id);
-    const prefix = b.prefix || 'volume-backups/';
+    const prefix = prefixLabel(b);
 
     return dest ? `${dest.name} / ${prefix}` : prefix;
 };
 
-const backupPath = (b: ServiceBackupItem) => `${b.volume_name} → ${b.prefix || 'volume-backups/'}`;
+const backupPath = (b: ServiceBackupItem) => `${sourceLabel(b)} → ${prefixLabel(b)}`;
 
 function StatusChip({ enabled }: { enabled: boolean }) {
     return (
@@ -73,24 +86,27 @@ function BackupTile() {
 export function BackupsTab({
     service,
     backups,
+    runs,
     destinations,
     mounts,
 }: {
     service: ServiceDetail;
     mounts: ServiceMountItem[];
     backups: ServiceBackupItem[];
+    runs: ServiceBackupRunItem[];
     destinations: DestinationItem[];
 }) {
     const [query, setQuery] = useState('');
     const [view, setView] = useViewMode('backupstab', 'grid');
     const [sheetOpen, setSheetOpen] = useState(false);
     const [editing, setEditing] = useState<ServiceBackupItem | null>(null);
-    const [restoreId, setRestoreId] = useState<number | null>(null);
+    const [historyOf, setHistoryOf] = useState<ServiceBackupItem | null>(null);
+    const [restoring, setRestoring] = useState<RestoreTarget | null>(null);
     const [logId, setLogId] = useState<number | null>(null);
     const running = backups.some((b) => b.last_status === 'queued' || b.last_status === 'running');
     useEffect(() => {
         if (!running) return;
-        const timer = window.setInterval(() => router.reload({ only: ['backups'] }), 3000);
+        const timer = window.setInterval(() => router.reload({ only: ['backups', 'backupRuns'] }), 3000);
         return () => window.clearInterval(timer);
     }, [running]);
     const openEdit = (b: ServiceBackupItem) => {
@@ -103,7 +119,7 @@ export function BackupsTab({
         () =>
             q
                 ? backups.filter((b) =>
-                      [b.name, b.volume_name, b.prefix, b.cron_expression]
+                      [b.name, b.volume_name, b.compose_service, b.prefix, b.cron_expression]
                           .filter(Boolean)
                           .join(' ')
                           .toLowerCase()
@@ -120,8 +136,11 @@ export function BackupsTab({
             <DropdownMenuItem onClick={() => runBackup(b.id)} className="gap-2 text-xs">
                 <Play className="size-3.5" /> Run now
             </DropdownMenuItem>
-            <DropdownMenuItem onClick={() => setRestoreId(b.id)} className="gap-2 text-xs">
+            <DropdownMenuItem onClick={() => setRestoring({ backup: b })} className="gap-2 text-xs">
                 <RotateCcw className="size-3.5" /> Restore…
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => setHistoryOf(b)} className="gap-2 text-xs">
+                <History className="size-3.5" /> Run history
             </DropdownMenuItem>
             <DropdownMenuItem onClick={() => setLogId(b.id)} className="gap-2 text-xs">
                 <FileText className="size-3.5" /> Last run log
@@ -141,7 +160,7 @@ export function BackupsTab({
     const createButton = (
         <Button type="button" onClick={() => setSheetOpen(true)} className="h-9 gap-1.5">
             <Plus className="size-3.5" />
-            New Volume Backup
+            New Backup
         </Button>
     );
 
@@ -149,14 +168,14 @@ export function BackupsTab({
         <div className="flex min-h-0 w-full flex-1 flex-col gap-5">
             <SectionHeader
                 title="Backups"
-                description="Scheduled S3 snapshots of this service's volumes."
+                description="Scheduled S3 backups of this service's volumes and databases."
                 action={
                     <>
                         <Button
                             type="button"
                             variant="ghost"
                             size="icon"
-                            onClick={() => router.reload({ only: ['backups'] })}
+                            onClick={() => router.reload({ only: ['backups', 'backupRuns'] })}
                             title="Refresh"
                             className="size-9 text-muted-foreground hover:text-foreground"
                         >
@@ -174,8 +193,8 @@ export function BackupsTab({
             {backups.length === 0 ? (
                 <ListEmpty
                     icon={HardDrive}
-                    title="No volume backups yet"
-                    description="Create a volume backup rule to stream S3 snapshots of your container data."
+                    title="No backups yet"
+                    description="Create a backup rule to stream your container data or database to S3."
                     action={createButton}
                 />
             ) : visible.length === 0 ? (
@@ -203,8 +222,8 @@ export function BackupsTab({
                             </CardHeader>
                             <CardBody className="overflow-visible">
                                 <div className="flex min-w-0 items-center gap-2 text-xs">
-                                    <span title={b.volume_name} className="min-w-0 truncate font-mono text-foreground">
-                                        {b.volume_name}
+                                    <span title={sourceLabel(b)} className="min-w-0 truncate font-mono text-foreground">
+                                        {sourceLabel(b)}
                                     </span>
                                     <ArrowRight className="size-3 shrink-0 text-muted-foreground/60" />
                                     <span
@@ -228,7 +247,7 @@ export function BackupsTab({
                     head={
                         <>
                             <Th first>Name</Th>
-                            <Th className="max-md:hidden">Volume → prefix</Th>
+                            <Th className="max-md:hidden">Source → prefix</Th>
                             <Th width={140} className="max-lg:hidden">
                                 Schedule
                             </Th>
@@ -276,8 +295,26 @@ export function BackupsTab({
                 </DataTable>
             )}
 
-            <RestoreSheet backup={backups.find((b) => b.id === restoreId) ?? null} onClose={() => setRestoreId(null)} />
+            <BackupHistorySheet
+                backup={historyOf}
+                runs={runs}
+                onRestore={(run) => {
+                    if (historyOf) setRestoring({ backup: historyOf, run });
+                    setHistoryOf(null);
+                }}
+                onClose={() => setHistoryOf(null)}
+            />
+            <RestoreSheet
+                target={restoring}
+                service={service}
+                mounts={mounts}
+                destinations={destinations}
+                backups={backups}
+                runs={runs}
+                onClose={() => setRestoring(null)}
+            />
             <BackupLogSheet backup={backups.find((b) => b.id === logId) ?? null} onClose={() => setLogId(null)} />
+
             <BackupSheet
                 service={service}
                 mounts={mounts}

@@ -22,6 +22,7 @@ pub struct BackupRunner<'a> {
     dumper: &'a DatabaseDumper,
     destination: &'a S3Destination,
     scratch: Option<Scratch>,
+    compose: Option<(String, String)>,
 }
 
 impl<'a> BackupRunner<'a> {
@@ -31,11 +32,18 @@ impl<'a> BackupRunner<'a> {
             dumper,
             destination,
             scratch: None,
+            compose: None,
         }
     }
 
     pub fn staged_through(mut self, scratch: Scratch) -> Self {
         self.scratch = Some(scratch);
+        self
+    }
+
+    /// Finds the container by the labels `docker compose -p <project>` puts on it, and nothing else.
+    pub fn in_compose(mut self, project: impl Into<String>, service: impl Into<String>) -> Self {
+        self.compose = Some((project.into(), service.into()));
         self
     }
 
@@ -52,16 +60,26 @@ impl<'a> BackupRunner<'a> {
     async fn resolve_container_id(&self) -> ExecResult<String> {
         let service_name = self.dumper.service_name();
 
-        for filter in self.dumper.container_filters() {
-            let containers = self
-                .docker()
-                .containers()
-                .ps()
-                .filter(ContainerFilter::Status(ContainerStatus::Running))
-                .filter(filter)
-                .list()
-                .await
-                .map_err(docker_to_exec_error)?;
+        let lookups = match &self.compose {
+            Some((project, service)) => vec![vec![
+                ContainerFilter::Label("com.docker.compose.project".into(), project.clone()),
+                ContainerFilter::Label("com.docker.compose.service".into(), service.clone()),
+            ]],
+            None => self
+                .dumper
+                .container_filters()
+                .into_iter()
+                .map(|filter| vec![filter])
+                .collect(),
+        };
+        for filters in lookups {
+            let docker = self.docker();
+            let handle = docker.containers();
+            let mut query = handle.ps().filter(ContainerFilter::Status(ContainerStatus::Running));
+            for filter in filters {
+                query = query.filter(filter);
+            }
+            let containers = query.list().await.map_err(docker_to_exec_error)?;
             if let Some(container) = containers.into_iter().next() {
                 return Ok(container.id);
             }

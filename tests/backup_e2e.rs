@@ -90,10 +90,11 @@ async fn round_trip(executor: CommandExecutor, scratch_host: &str, tag: &str) {
                 service_name: SERVICE.into(),
             },
         },
-        scratch: Scratch {
+        scratch: Some(Scratch {
             host_dir: scratch_host.into(),
             container_dir: "/scratch".into(),
-        },
+        }),
+        compose: None,
     };
     let destination = S3Destination {
         access_key: "minioadmin".into(),
@@ -130,6 +131,7 @@ async fn round_trip(executor: CommandExecutor, scratch_host: &str, tag: &str) {
             },
         },
         scratch: dump.scratch.clone(),
+        compose: None,
     };
     let failed = format!("database-backups/e2e-{tag}/failed.dump.gz");
     assert!(
