@@ -8,6 +8,8 @@ use laravel::prelude::*;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::services::routing::internal_prefix;
+
 const DEFAULT_REGISTRY_BASE: &str = "https://openoxide-templates-worker.duanand6.workers.dev";
 const DEFAULT_LEN: usize = 32;
 const GENERATION_KEY: &str = "templates:generation";
@@ -307,7 +309,7 @@ pub fn resolve_template_toml_with(template_toml: &str, options: &ResolveOptions<
                 port: domain.port,
                 host,
                 path: domain.path,
-                internal_path: domain.internal_path.filter(|path| !path.trim().is_empty()),
+                internal_path: domain.internal_path.as_deref().and_then(internal_prefix),
                 https,
                 certificate_type,
                 strip_path: domain.strip_path,
@@ -358,7 +360,13 @@ impl Ctx {
         Self {
             server_ip: options.server_ip.map(str::to_owned),
             project_name: options.project_name.unwrap_or_default().to_owned(),
-            environment: options.environment.unwrap_or_default().to_owned(),
+            // Deployments without a selected environment use `production` too.
+            environment: options
+                .environment
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .unwrap_or("production")
+                .to_owned(),
         }
     }
 

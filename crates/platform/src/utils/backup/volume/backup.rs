@@ -12,6 +12,8 @@ use tokio_util::sync::CancellationToken;
 
 /// Where an archive waits between Docker and rclone when no shell can pipe them (the gRPC host).
 /// It lies under the host's own roots, so the toolbox sees it at the same path.
+// Pinned, so a new `ubuntu:latest` never changes how archives are written.
+const TAR_IMAGE: &str = "ubuntu:24.04";
 const STAGING_DIR: &str = "/var/lib/openoxide/backups";
 
 #[derive(Debug, Clone)]
@@ -236,7 +238,7 @@ impl<'a> VolumeBackupRunner<'a> {
         let docker = self.docker();
         let containers = docker.containers();
         containers
-            .create("ubuntu")
+            .create(TAR_IMAGE)
             .rm()
             .mount(volume)
             .mount(stage)
@@ -258,7 +260,7 @@ impl<'a> VolumeBackupRunner<'a> {
         let docker = self.docker();
         let containers = docker.containers();
         let tar_run = containers
-            .create("ubuntu")
+            .create(TAR_IMAGE)
             .rm()
             .mount(self.backup.source.mount())
             .command(["tar", "cf", "-", "-C", "/volume_data", "."]);
@@ -329,7 +331,7 @@ impl<'a> VolumeBackupRunner<'a> {
 
         let docker = self.docker();
         let containers = docker.containers();
-        let tar_run = containers.create("ubuntu").interactive().rm().mount(mount).command([
+        let tar_run = containers.create(TAR_IMAGE).interactive().rm().mount(mount).command([
             "tar",
             "xf",
             "-",

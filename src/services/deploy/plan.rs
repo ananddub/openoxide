@@ -51,6 +51,12 @@ pub fn compose_error(yaml: &str) -> Option<String> {
     }
 }
 
+/// Whether the file pulls in others, whose services it does not list itself.
+pub fn compose_includes(yaml: &str) -> bool {
+    serde_yaml_ng::from_str::<serde_yaml_ng::Value>(yaml)
+        .is_ok_and(|document| document.get("include").is_some_and(|value| !value.is_null()))
+}
+
 /// Where a database service keeps its files on the host.
 pub fn data_dir(service_id: u64) -> String {
     format!("/opt/openoxide/db/{service_id}/data")

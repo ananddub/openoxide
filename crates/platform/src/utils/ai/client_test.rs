@@ -130,3 +130,12 @@ async fn gemini_live() {
     println!("gemini reply: {text:?}");
     assert!(!text.trim().is_empty(), "empty completion text");
 }
+
+#[test]
+fn token_budget_is_read_from_the_environment_value() {
+    assert_eq!(token_budget(None), 32768);
+    assert_eq!(token_budget(Some(" 8192 ")), 8192);
+    for invalid in ["", "0", "-1", "lots"] {
+        assert_eq!(token_budget(Some(invalid)), 32768, "{invalid:?}");
+    }
+}

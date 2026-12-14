@@ -210,6 +210,10 @@ async fn a_backup_stages_the_volume_for_rclone_without_a_shell() {
     let position = |needle: &str| commands.iter().position(|line| line.contains(needle)).unwrap();
     assert!(position("tar cf /stage/") < position("rclone copyto"));
     assert!(commands[position("tar cf /stage/")].contains("web_data:/volume_data"));
+    assert!(
+        commands[position("tar cf /stage/")].contains("ubuntu:24.04"),
+        "{commands:?}"
+    );
     let upload = &commands[position("rclone copyto")];
     assert!(upload.starts_with("env RCLONE_CONFIG_DEST_"), "{upload}");
     assert!(upload.contains("/var/lib/openoxide/backups/"));

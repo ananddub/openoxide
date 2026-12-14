@@ -180,6 +180,22 @@ async fn an_internal_path_is_added_before_the_request_reaches_the_container(_app
 }
 
 #[laravel::test]
+async fn a_messy_internal_path_is_cleaned_before_it_is_added(_app: Application) -> laravel::Result<()> {
+    let (_, service) = live_service(ServiceKind::App).await?;
+    let mut domain = domain(&service, None).await?;
+    let render = |domain: &ServiceDomain| {
+        routing::render(service.id, &[(domain, "web".to_string())], &Default::default()).unwrap()
+    };
+
+    domain.internal_path = Some(" //inner///v1/ ".to_string());
+    assert!(render(&domain).contains("prefix: /inner/v1\n"), "{}", render(&domain));
+
+    domain.internal_path = Some("//".to_string());
+    assert!(!render(&domain).contains("addPrefix"), "{}", render(&domain));
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_host_that_would_break_out_of_the_rule_is_dropped(_app: Application) -> laravel::Result<()> {
     let (_, service) = live_service(ServiceKind::App).await?;
     let mut domain = domain(&service, None).await?;

@@ -36,6 +36,17 @@ pub fn valid_reference(name: &str) -> bool {
     !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || "-_.@".contains(c))
 }
 
+/// The path to add in front of a request: repeated and trailing slashes are dropped, and `None`
+/// means only the root is left.
+pub fn internal_prefix(path: &str) -> Option<String> {
+    let segments: Vec<&str> = path
+        .trim()
+        .split('/')
+        .filter(|segment| !segment.is_empty() && *segment != ".")
+        .collect();
+    (!segments.is_empty()).then(|| format!("/{}", segments.join("/")))
+}
+
 /// Redirect and basic auth middlewares, which apply to every domain of a service.
 #[derive(Default)]
 pub struct Access<'a> {
@@ -103,9 +114,8 @@ pub fn render(service_id: u64, routes: &[(&ServiceDomain, String)], access: &Acc
             middlewares.insert(strip.clone(), json!({ "stripPrefix": { "prefixes": [path] } }));
             chain.push(strip);
         }
-        if let Some(internal) = domain.internal_path.as_deref().map(str::trim)
-            && internal != "/"
-            && valid_path(internal)
+        if let Some(internal) = domain.internal_path.as_deref().and_then(internal_prefix)
+            && valid_path(&internal)
         {
             let prefix = format!("{name}-prefix");
             middlewares.insert(prefix.clone(), json!({ "addPrefix": { "prefix": internal } }));

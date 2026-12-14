@@ -1,7 +1,9 @@
+use std::collections::HashSet;
 use std::time::Duration;
 
 use laravel::auth::Authenticated;
 use laravel::cache;
+use laravel::db;
 use laravel::http::StatusCode;
 use laravel::http::{Json, Query};
 use laravel::inertia::{self, Page, props};
@@ -27,8 +29,8 @@ use crate::models::{
     ServiceRedirect, ServiceSecurity, ServiceStatus, User,
 };
 use crate::services::deploy::{
-    LOG_DRIVERS, RESTART_POLICIES, compose_error, memory_limit, parse_labels, parse_networks, restart_stack,
-    stack_containers, stack_logs, stack_services,
+    LOG_DRIVERS, RESTART_POLICIES, compose_error, compose_includes, memory_limit, parse_labels, parse_networks,
+    restart_stack, stack_containers, stack_logs, stack_services,
 };
 use crate::services::public_ip;
 use crate::services::server_executor::ServerExecutor;
@@ -445,53 +447,80 @@ pub async fn install_template(
         mounts,
     } = templates::defaults(&template_toml, &options);
 
-    let service = create!(Service {
-        project_id: project.id,
-        environment_id: form.environment_id,
-        server_id: server_id,
-        name: &form.name,
-        description: form.description.as_deref(),
-        kind: ServiceKind::Compose,
-        branch: "main",
-        compose_yaml: Some(compose_yaml.as_str()),
-        compose_type: Some("DOCKER-COMPOSE"),
-        template_id: Some(form.template_id.as_str()),
-        template_logo: form.template_logo.as_deref(),
-        auto_deploy: false,
-        port: port,
-        domain: domain.as_deref(),
-        env_vars_encrypted: env_vars.as_deref(),
-        status: ServiceStatus::Idle,
+    let declared = compose_service_names(&compose_yaml);
+    if !compose_includes(&compose_yaml)
+        && let Some(domain) = domains.iter().find(|domain| !declared.contains(&domain.service_name))
+    {
+        invalid!(template_toml => format!(
+            "A domain points to `{}`, which the compose file does not declare.",
+            domain.service_name
+        ));
+    }
+    let mut targets = HashSet::new();
+    for mount in &mounts {
+        // `./a`, `a` and `.//a` are the same file.
+        let target: Vec<&str> = mount
+            .file_path
+            .split('/')
+            .filter(|segment| !segment.is_empty() && *segment != ".")
+            .collect();
+        if !targets.insert(target) {
+            invalid!(template_toml => format!("The template mounts `{}` more than once.", mount.file_path));
+        }
+    }
+
+    let service = db::transaction(async |_| {
+        let service = create!(Service {
+            project_id: project.id,
+            environment_id: form.environment_id,
+            server_id: server_id,
+            name: &form.name,
+            description: form.description.as_deref(),
+            kind: ServiceKind::Compose,
+            branch: "main",
+            compose_yaml: Some(compose_yaml.as_str()),
+            compose_type: Some("DOCKER-COMPOSE"),
+            template_id: Some(form.template_id.as_str()),
+            template_logo: form.template_logo.as_deref(),
+            auto_deploy: false,
+            port: port,
+            domain: domain.as_deref(),
+            env_vars_encrypted: env_vars.as_deref(),
+            status: ServiceStatus::Idle,
+        })
+        .await?;
+
+        for template_domain in &domains {
+            create!(ServiceDomain {
+                service_id: service.id,
+                host: template_domain.host.as_str(),
+                path: template_domain.path.as_deref().unwrap_or("/"),
+                port: i32::try_from(template_domain.port).unwrap_or(port).clamp(1, 65535),
+                https: template_domain.https,
+                certificate_type: template_domain.certificate_type.as_str(),
+                strip_path: template_domain.strip_path,
+                internal_path: template_domain.internal_path.as_deref(),
+                service_name: Some(template_domain.service_name.as_str()),
+            })
+            .await?;
+        }
+
+        for mount in &mounts {
+            let name = mount.file_path.trim_start_matches("./");
+            create!(ServiceMount {
+                service_id: service.id,
+                mount_type: "file",
+                source: name,
+                target: name,
+                content: Some(mount.content.as_str()),
+                read_only: true,
+            })
+            .await?;
+        }
+
+        Ok(service)
     })
     .await?;
-
-    for template_domain in &domains {
-        create!(ServiceDomain {
-            service_id: service.id,
-            host: template_domain.host.as_str(),
-            path: template_domain.path.as_deref().unwrap_or("/"),
-            port: i32::try_from(template_domain.port).unwrap_or(port).clamp(1, 65535),
-            https: template_domain.https,
-            certificate_type: template_domain.certificate_type.as_str(),
-            strip_path: template_domain.strip_path,
-            internal_path: template_domain.internal_path.as_deref(),
-            service_name: Some(template_domain.service_name.as_str()),
-        })
-        .await?;
-    }
-
-    for mount in &mounts {
-        let name = mount.file_path.trim_start_matches("./");
-        create!(ServiceMount {
-            service_id: service.id,
-            mount_type: "file",
-            source: name,
-            target: name,
-            content: Some(mount.content.as_str()),
-            read_only: true,
-        })
-        .await?;
-    }
 
     AuditRecorded::emit(
         &user,

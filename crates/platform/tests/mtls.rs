@@ -97,6 +97,44 @@ fn panel_pki_is_persisted_reused_and_reissues_only_the_panel_cert_when_names_cha
 }
 
 #[test]
+fn a_reissued_panel_identity_replaces_its_files_and_survives_an_interrupted_write() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let names = ["panel.example.com".to_string()];
+    let first = PanelPki::load_or_create(dir.path(), &names).unwrap();
+
+    // A second link sees an in-place overwrite, but not a rename over the path.
+    let kept = dir.path().join("kept.crt");
+    std::fs::hard_link(dir.path().join("panel.crt"), &kept).unwrap();
+    // Without its names file, as after a crash, the pair is reissued rather than trusted.
+    std::fs::remove_file(dir.path().join("panel.sans")).unwrap();
+    std::fs::write(dir.path().join("panel.key"), "half written").unwrap();
+
+    let second = PanelPki::load_or_create(dir.path(), &names).unwrap();
+    assert_eq!(std::fs::read_to_string(&kept).unwrap(), first.panel.cert);
+    assert_ne!(second.panel.cert, first.panel.cert);
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("panel.key")).unwrap(),
+        second.panel.key
+    );
+
+    let mut files: Vec<String> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    files.sort();
+    assert_eq!(
+        files,
+        ["ca.crt", "ca.key", "kept.crt", "panel.crt", "panel.key", "panel.sans"]
+    );
+    for file in ["panel.crt", "panel.key", "panel.sans"] {
+        let mode = std::fs::metadata(dir.path().join(file)).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600, "{file}");
+    }
+}
+
+#[test]
 fn certificates_are_long_lived_and_cover_the_local_names() {
     let ca = generate_ca().unwrap();
     let agent = sign_agent_leaf(&ca.cert_pem, &ca.key_pem, 3, &["10.1.2.3".into(), "10.1.2.3".into()]).unwrap();

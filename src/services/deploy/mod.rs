@@ -20,8 +20,8 @@ pub use options::{
     parse_labels, parse_networks,
 };
 pub use plan::{
-    ComposePlan, ComposeSource, ContainerPlan, DeployPlan, DropSource, Publish, Released, compose_error, compose_plan,
-    compose_service_names, container_name, data_dir, memory_limit, plan_deploy,
+    ComposePlan, ComposeSource, ContainerPlan, DeployPlan, DropSource, Publish, Released, compose_error,
+    compose_includes, compose_plan, compose_service_names, container_name, data_dir, memory_limit, plan_deploy,
 };
 pub use registry::RegistryLogin;
 pub use remove::remove_from_host;
