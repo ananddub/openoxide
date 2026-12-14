@@ -5,6 +5,7 @@ use laravel::model::update;
 use laravel::prelude::*;
 use laravel::queue::{Queueable, job};
 use os::OsCli;
+use os::docker::DockerCli;
 use os::docker::query::filter::{ContainerFilter, ContainerStatus};
 use os::exec::CommandExecutor;
 use platform::utils::backup::database::S3Destination;
@@ -26,6 +27,19 @@ use crate::services::server_executor::ServerExecutor;
 const MAX_OUTPUT_CHARS: usize = 4000;
 /// Shorter than the job timeout, so containers stopped for a transfer are always started again.
 const TRANSFER_LIMIT: Duration = Duration::from_secs(25 * 60);
+const SWARM_SERVICE_LABEL: &str = "com.docker.swarm.service.name";
+const TASK_STOP_CHECKS: u32 = 60;
+const TASK_STOP_INTERVAL: Duration = Duration::from_secs(1);
+
+/// What a transfer stopped and has to bring back.
+enum Stopped {
+    Container(String),
+    /// Swarm replaces a stopped task, so its service is scaled to zero instead.
+    Service {
+        name: String,
+        replicas: u32,
+    },
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BackupOperation {
@@ -463,15 +477,22 @@ pub async fn transfer(
     let cancel = CancellationToken::new();
 
     // Files must not change underneath a process while they are copied or overwritten.
-    let mut stopped = Vec::new();
+    let mut stopped: Vec<Stopped> = Vec::new();
     let mut result = Ok(());
     for container in users {
-        match docker.container(&container.id).stop().run().await {
-            Ok(_) => stopped.push(container.id),
-            Err(e) => {
-                result = Err(format!("Could not stop a container using {volume}: {e}"));
-                break;
-            }
+        result = match swarm_service(&container.labels) {
+            Some(service) => scale_to_zero(&docker, service, &mut stopped).await,
+            None => docker
+                .container(&container.id)
+                .stop()
+                .run()
+                .await
+                .map(|_| stopped.push(Stopped::Container(container.id.clone())))
+                .map_err(|e| e.to_string()),
+        }
+        .map_err(|e| format!("Could not stop a container using {volume}: {e}"));
+        if result.is_err() {
+            break;
         }
     }
     if result.is_ok() {
@@ -492,10 +513,74 @@ pub async fn transfer(
             Err(_) => Err("The transfer did not finish in time.".to_string()),
         };
     }
-    for id in stopped {
-        if let Err(e) = docker.container(&id).start().run().await {
-            result = Err(format!("Could not restart container {id}: {e}"));
+    for item in stopped {
+        match item {
+            Stopped::Container(id) => {
+                if let Err(e) = docker.container(&id).start().run().await {
+                    result = Err(format!("Could not restart container {id}: {e}"));
+                }
+            }
+            Stopped::Service { name, replicas } => {
+                if let Err(e) = docker.services().scale().detach().service(&name, replicas).run().await {
+                    result = Err(format!("Could not scale service {name} back to {replicas}: {e}"));
+                }
+            }
         }
     }
     result
+}
+
+/// The Swarm service a container is a task of, from `docker ps`'s `key=value,…` label list.
+fn swarm_service(labels: &str) -> Option<&str> {
+    labels
+        .split(',')
+        .find_map(|label| label.strip_prefix(SWARM_SERVICE_LABEL)?.strip_prefix('='))
+}
+
+/// Scales `service` to zero once, noting its replica count first, and waits for its local tasks to
+/// exit.
+async fn scale_to_zero(docker: &DockerCli, service: &str, stopped: &mut Vec<Stopped>) -> Result<(), String> {
+    if stopped
+        .iter()
+        .any(|item| matches!(item, Stopped::Service { name, .. } if name == service))
+    {
+        return Ok(());
+    }
+    let inspected = docker.services().inspect(service).await.map_err(|e| e.to_string())?;
+    let replicas = inspected
+        .spec
+        .mode
+        .get("Replicated")
+        .and_then(|mode| mode["Replicas"].as_u64())
+        .and_then(|replicas| u32::try_from(replicas).ok())
+        .ok_or_else(|| format!("Swarm service {service} is not replicated, so it cannot be scaled to zero."))?;
+    // Recorded before scaling, so a partly applied scale is undone too.
+    stopped.push(Stopped::Service {
+        name: service.to_string(),
+        replicas,
+    });
+    docker
+        .services()
+        .scale()
+        .detach()
+        .service(service, 0)
+        .run()
+        .await
+        .map_err(|e| e.to_string())?;
+
+    for _ in 0..TASK_STOP_CHECKS {
+        let running = docker
+            .containers()
+            .ps()
+            .filter(ContainerFilter::Status(ContainerStatus::Running))
+            .filter(ContainerFilter::Label(SWARM_SERVICE_LABEL.into(), service.into()))
+            .list()
+            .await
+            .map_err(|e| e.to_string())?;
+        if running.is_empty() {
+            return Ok(());
+        }
+        tokio::time::sleep(TASK_STOP_INTERVAL).await;
+    }
+    Err(format!("Swarm service {service} did not stop in time."))
 }

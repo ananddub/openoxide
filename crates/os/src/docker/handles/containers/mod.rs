@@ -4,7 +4,7 @@ pub mod socat;
 
 pub use copy::ContainerCopyBuilder;
 pub use create::ContainerCreate;
-pub use exec::ExecBuilder;
+pub use exec::{ExecBuilder, ShellKind};
 pub use lifecycle::{
     ContainerKillBuilder, ContainerPauseBuilder, ContainerPortBuilder, ContainerRemoveBuilder, ContainerRenameBuilder,
     ContainerRestartBuilder, ContainerRmBuilder, ContainerStartBuilder, ContainerStopBuilder, ContainerTopBuilder,

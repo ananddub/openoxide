@@ -274,6 +274,7 @@ export interface ScheduleItem {
     timezone: string | null;
     command: string;
     service_name: string | null;
+    shell_type: 'sh' | 'bash';
     enabled: boolean;
     last_status: string | null;
     last_output: string | null;

@@ -43,7 +43,7 @@ pub use mail_provider::{MailProvider, MailProviderPolicy};
 pub use notification_channel::{NotificationChannel, NotificationChannelPolicy};
 pub use project::{Project, ProjectPolicy};
 pub use registry::{Registry, RegistryPolicy};
-pub use schedule::{Schedule, SchedulePolicy, ScheduleScope, ScheduleStatus};
+pub use schedule::{Schedule, SchedulePolicy, ScheduleScope, ScheduleShell, ScheduleStatus};
 pub use schedule_run::ScheduleRunRecord;
 pub use server::{AgentStatus, ProxyStatus, Server, ServerPolicy, ServerStatus, ServerTransport};
 pub use server_metric::ServerMetric;

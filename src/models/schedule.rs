@@ -2,6 +2,7 @@ use laravel::auth::policy;
 use laravel::model::{BelongsTo, model};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
+use os::docker::handles::containers::ShellKind;
 use serde::{Deserialize, Serialize};
 
 use crate::models::{Server, Service, User};
@@ -30,6 +31,24 @@ pub enum ScheduleScope {
     Server,
 }
 
+/// The shell a command run inside a container is interpreted by.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum ScheduleShell {
+    #[default]
+    Sh,
+    Bash,
+}
+
+impl From<ScheduleShell> for ShellKind {
+    fn from(shell: ScheduleShell) -> Self {
+        match shell {
+            ScheduleShell::Sh => Self::Sh,
+            ScheduleShell::Bash => Self::Bash,
+        }
+    }
+}
+
 #[model]
 pub struct Schedule {
     pub id: u64,
@@ -49,6 +68,9 @@ pub struct Schedule {
     /// The container the command runs inside: a compose service of the stack, or the service's
     /// own container. `None` runs on the server itself.
     pub service_name: Option<String>,
+    /// Only used when `service_name` targets a container.
+    #[default]
+    pub shell_type: ScheduleShell,
     #[default]
     pub enabled: bool,
     pub last_status: Option<ScheduleStatus>,

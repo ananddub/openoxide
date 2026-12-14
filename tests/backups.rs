@@ -241,6 +241,103 @@ async fn a_restore_stops_the_containers_using_the_volume_and_restarts_them_after
     );
 }
 
+/// A volume used by a three-replica stack service whose task exits once it is scaled to zero.
+#[derive(Debug, Default)]
+struct Stack {
+    fail: Option<&'static str>,
+    global: bool,
+    commands: Mutex<Vec<String>>,
+}
+
+#[async_trait]
+impl AgentTransport for Stack {
+    async fn execute(&self, request: AgentCommandRequest, output: mpsc::Sender<ExecStreamEvent>) -> ExecResult<i32> {
+        let line = format!("{} {}", request.program, request.args.join(" "));
+        let failed = self.fail.is_some_and(|fail| line.contains(fail));
+        let scaled_down = self
+            .commands
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|line| line.ends_with("7_web=0"));
+        let reply = if line.starts_with("docker ps") || line.starts_with("docker container ls") {
+            (!scaled_down).then_some(concat!(
+                r#"{"ID":"abc123","Labels":"com.docker.stack.namespace=7,"#,
+                r#"com.docker.swarm.service.name=7_web","State":"running"}"#,
+            ))
+        } else if line.starts_with("docker service inspect") {
+            Some(match self.global {
+                true => r#"[{"Spec":{"Mode":{"Global":{}}}}]"#,
+                false => r#"[{"Spec":{"Mode":{"Replicated":{"Replicas":3}}}}]"#,
+            })
+        } else if line.starts_with("docker volume inspect") {
+            Some("[{}]")
+        } else {
+            None
+        };
+        if let Some(reply) = reply {
+            let _ = output.send(ExecStreamEvent::Stdout(reply.as_bytes().to_vec())).await;
+        }
+        self.commands.lock().unwrap().push(line);
+        Ok(i32::from(failed))
+    }
+}
+
+async fn restored_stack(stack: Stack) -> (Result<(), String>, Vec<String>) {
+    let stack = Arc::new(stack);
+    let executor = CommandExecutor::Agent(AgentExecutor::new(stack.clone()));
+    let result = transfer(
+        &executor,
+        BackupOperation::Restore,
+        7,
+        "web_data",
+        &destination(),
+        "p/one.tar",
+    )
+    .await;
+    let commands = stack.commands.lock().unwrap().clone();
+
+    (result, commands)
+}
+
+#[tokio::test]
+async fn a_stack_service_is_scaled_to_zero_and_back_around_a_restore() {
+    for fail in [None, Some("rclone copyto")] {
+        let (result, commands) = restored_stack(Stack {
+            fail,
+            ..Default::default()
+        })
+        .await;
+
+        assert_eq!(result.is_ok(), fail.is_none(), "{result:?} {commands:?}");
+        let position = |needle: &str| {
+            commands
+                .iter()
+                .position(|line| line.trim_end().ends_with(needle))
+                .unwrap_or_else(|| panic!("{needle} missing from {commands:?}"))
+        };
+        let down = position("service scale --detach 7_web=0");
+        let up = position("service scale --detach 7_web=3");
+        let download = commands.iter().position(|line| line.contains("rclone copyto")).unwrap();
+        assert!(down < download && download < up);
+        assert!(!commands.iter().any(|line| line.starts_with("docker container stop")));
+        assert!(!commands.iter().any(|line| line.starts_with("docker stop")));
+    }
+}
+
+#[tokio::test]
+async fn a_global_stack_service_is_left_alone_and_nothing_is_restored_over_it() {
+    let (result, commands) = restored_stack(Stack {
+        global: true,
+        ..Default::default()
+    })
+    .await;
+
+    assert!(result.unwrap_err().contains("not replicated"));
+    assert!(!commands.iter().any(|line| line.contains("service scale")));
+    assert!(!commands.iter().any(|line| line.contains("copyto")));
+}
+
 #[tokio::test]
 async fn host_paths_and_missing_volumes_are_never_mounted() {
     let (ok, commands) = recorded(BackupOperation::Backup, "/etc", None).await;

@@ -2,7 +2,9 @@ use std::sync::{Arc, Mutex};
 
 use app::jobs::RunSchedule;
 use app::jobs::run_schedule::run_in_container;
-use app::models::{AuditLog, Project, Schedule, ScheduleScope, ScheduleStatus, Server, Service, ServiceKind, User};
+use app::models::{
+    AuditLog, Project, Schedule, ScheduleScope, ScheduleShell, ScheduleStatus, Server, Service, ServiceKind, User,
+};
 use async_trait::async_trait;
 use laravel::model::{create, update};
 use laravel::queue;
@@ -521,7 +523,7 @@ impl AgentTransport for Docker {
     }
 }
 
-async fn exec_in_web(running: bool) -> laravel::Result<(bool, Vec<String>)> {
+async fn exec_in_web(running: bool, shell: ScheduleShell) -> laravel::Result<(bool, Vec<String>)> {
     let owner = user("exec@example.com").await?;
     let mut service = service_on_server(&owner).await?;
     update!(service {
@@ -533,7 +535,17 @@ async fn exec_in_web(running: bool) -> laravel::Result<(bool, Vec<String>)> {
         ..Default::default()
     });
     let executor = CommandExecutor::Agent(AgentExecutor::new(docker.clone()));
-    let result = run_in_container(&executor, &service, "web", "php artisan inspire", "run1").await;
+    let schedule = create!(Schedule {
+        user_id: owner.id,
+        service_id: Some(service.id),
+        name: "inspire",
+        cron_expression: "0 0 * * *",
+        command: "php artisan inspire",
+        service_name: Some("web"),
+        shell_type: shell,
+    })
+    .await?;
+    let result = run_in_container(&executor, &service, "web", &schedule, "run1").await;
     let commands = docker.commands.lock().unwrap().clone();
 
     Ok((result.status == ScheduleStatus::Succeeded, commands))
@@ -541,7 +553,7 @@ async fn exec_in_web(running: bool) -> laravel::Result<(bool, Vec<String>)> {
 
 #[laravel::test]
 async fn a_targeted_command_runs_inside_the_compose_container(_app: Application) -> laravel::Result<()> {
-    let (succeeded, commands) = exec_in_web(true).await?;
+    let (succeeded, commands) = exec_in_web(true, ScheduleShell::Sh).await?;
 
     assert!(succeeded);
     assert!(commands[0].contains("label=com.docker.compose.service=web"));
@@ -554,8 +566,58 @@ async fn a_targeted_command_runs_inside_the_compose_container(_app: Application)
 }
 
 #[laravel::test]
+async fn a_bash_schedule_hands_its_command_to_bash(_app: Application) -> laravel::Result<()> {
+    let (succeeded, commands) = exec_in_web(true, ScheduleShell::Bash).await?;
+
+    assert!(succeeded);
+    assert_eq!(
+        commands[1],
+        "docker container exec abc123 sh -c bash -c \"$1\"; exit $? openoxide-run-run1 php artisan inspire"
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_service_schedule_stores_its_shell(app: Application) -> laravel::Result<()> {
+    let owner = user("shell@example.com").await?;
+    let service = service_on_server(&owner).await?;
+    let mut form = serde_json::json!({
+        "name": "inspire",
+        "cron_expression": "0 0 * * *",
+        "command": "php artisan inspire",
+        "service_name": "web",
+    });
+    let stored = || Schedule::query().filter(Schedule::name.eq("inspire")).first_or_fail();
+
+    app.post(format!("/services/{}/schedules", service.id))
+        .acting_as(&owner)
+        .json(form.clone())
+        .await
+        .assert_redirect_to(format!("/services/{}", service.id));
+    let schedule = stored().await?;
+    assert_eq!(schedule.shell_type, ScheduleShell::Sh);
+    let url = format!("/services/{}/schedules/{}", service.id, schedule.id);
+
+    form["shell_type"] = "bash".into();
+    app.patch(&url).acting_as(&owner).json(form.clone()).await;
+    assert_eq!(stored().await?.shell_type, ScheduleShell::Bash);
+
+    // Left out, the shell is kept.
+    form.as_object_mut().expect("object").remove("shell_type");
+    app.patch(&url).acting_as(&owner).json(form.clone()).await;
+    assert_eq!(stored().await?.shell_type, ScheduleShell::Bash);
+
+    form["shell_type"] = "zsh".into();
+    app.patch(&url).acting_as(&owner).json(form).await;
+    assert_eq!(stored().await?.shell_type, ScheduleShell::Bash);
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_missing_container_fails_without_running_anything(_app: Application) -> laravel::Result<()> {
-    let (succeeded, commands) = exec_in_web(false).await?;
+    let (succeeded, commands) = exec_in_web(false, ScheduleShell::Sh).await?;
 
     assert!(!succeeded);
     assert_eq!(commands.len(), 1);

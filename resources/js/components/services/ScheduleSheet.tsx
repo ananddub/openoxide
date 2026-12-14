@@ -9,8 +9,14 @@ import { CronScheduleInput } from '../shared/CronScheduleInput';
 import { TimezoneSelect } from '../shared/TimezoneSelect';
 import { Button } from '../ui/button';
 import { Checkbox } from '../ui/checkbox';
+import { SearchSelect } from '../ui/search-select';
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '../ui/sheet';
 import { INPUT_CLS, type ScheduleItem, type ServiceDetail } from './types';
+
+const SHELL_OPTIONS = [
+    { value: 'sh', label: 'sh' },
+    { value: 'bash', label: 'bash' },
+];
 
 interface ScheduleFormProps {
     service: ServiceDetail;
@@ -51,6 +57,7 @@ function ScheduleForm({ service, schedule, defaultServiceName, onClose }: Schedu
     const [container, setContainer] = useState(() =>
         schedule ? (schedule.service_name ?? '') : (defaultServiceName ?? defaultContainer(service)),
     );
+    const [shellType, setShellType] = useState(schedule?.shell_type ?? 'sh');
     const [enabled, setEnabled] = useState(schedule?.enabled ?? true);
     const [saving, setSaving] = useState(false);
 
@@ -75,6 +82,7 @@ function ScheduleForm({ service, schedule, defaultServiceName, onClose }: Schedu
                 timezone: timezone === 'UTC' ? null : timezone,
                 command: command.trim(),
                 service_name: container.trim() || null,
+                shell_type: shellType,
                 enabled,
             },
             {
@@ -124,6 +132,17 @@ function ScheduleForm({ service, schedule, defaultServiceName, onClose }: Schedu
                     <span className="text-xs font-medium text-foreground">Run In</span>
                     <ContainerSelect service={service} value={container} onChange={setContainer} />
                 </div>
+                {container.trim() && (
+                    <div className="flex flex-col gap-1.5">
+                        <span className="text-xs font-medium text-foreground">Shell</span>
+                        <SearchSelect
+                            aria-label="Shell"
+                            value={shellType}
+                            onValueChange={(value) => setShellType(value === 'bash' ? 'bash' : 'sh')}
+                            options={SHELL_OPTIONS}
+                        />
+                    </div>
+                )}
                 <label className="flex flex-col gap-1.5">
                     <span className="text-xs font-medium text-foreground">Command</span>
                     <input

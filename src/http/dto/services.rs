@@ -2,7 +2,7 @@ use laravel::validation::{Field, RuleError, Sometimes, ValidationRule};
 use serde::Serialize;
 
 use crate::http::dto::schedules::{CronExpression, TimeZoneName};
-use crate::models::{Schedule, Service, ServiceKind};
+use crate::models::{Schedule, ScheduleShell, Service, ServiceKind};
 use crate::services::routing::valid_host;
 
 fn default_port() -> i32 {
@@ -355,6 +355,9 @@ pub struct SaveServiceSchedule {
     pub command: String,
     #[validate(max_length(120))]
     pub service_name: Option<String>,
+    /// Left out, an edited schedule keeps its shell and a new one uses `sh`.
+    #[serde(default)]
+    pub shell_type: Option<ScheduleShell>,
     #[serde(default = "default_true")]
     pub enabled: bool,
 }

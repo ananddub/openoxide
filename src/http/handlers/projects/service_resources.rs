@@ -813,6 +813,7 @@ pub async fn store_schedule(
         timezone: form.timezone.as_deref(),
         command: &form.command,
         service_name: service_name,
+        shell_type: form.shell_type.unwrap_or_default(),
         enabled: form.enabled,
     })
     .await?;
@@ -841,6 +842,8 @@ pub async fn update_schedule(
     user.authorize(SchedulePolicy::update, &schedule).await?;
     let service_name = actions::schedules::container_target(Some(service.id), form.service_name.as_deref())?;
 
+    let shell_type = form.shell_type.unwrap_or(schedule.shell_type);
+
     update!(schedule {
         name: &form.name,
         cron_expression: &form.cron_expression,
@@ -848,6 +851,7 @@ pub async fn update_schedule(
         timezone: form.timezone.as_deref(),
         command: &form.command,
         service_name: service_name,
+        shell_type: shell_type,
         enabled: form.enabled,
     })
     .await?;

@@ -1,11 +1,30 @@
 use crate::docker::{DockerCli, DockerExitStatus, DockerOutput, DockerResult, DockerStreamEvent, core::ArgBuilder};
 use tokio::sync::mpsc;
 
+/// The shell that interprets a tracked command line inside the container.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ShellKind {
+    #[default]
+    Sh,
+    Bash,
+}
+
+impl ShellKind {
+    /// The parent is always `sh`; the command is a positional argument, never spliced into the script.
+    fn tracked_script(self) -> &'static str {
+        match self {
+            Self::Sh => "sh -c \"$1\"; exit $?",
+            Self::Bash => "bash -c \"$1\"; exit $?",
+        }
+    }
+}
+
 pub struct ExecBuilder<'a> {
     pub(crate) cli: &'a DockerCli,
     pub(crate) id: String,
     pub(crate) args: ArgBuilder,
     pub(crate) command: Vec<String>,
+    shell: ShellKind,
 }
 
 impl<'a> ExecBuilder<'a> {
@@ -15,6 +34,7 @@ impl<'a> ExecBuilder<'a> {
             id: id.into(),
             args: ArgBuilder::default(),
             command: Vec::new(),
+            shell: ShellKind::default(),
         }
     }
     pub fn user(mut self, v: impl Into<String>) -> Self {
@@ -39,6 +59,11 @@ impl<'a> ExecBuilder<'a> {
     }
     pub fn detach(mut self) -> Self {
         self.args.flag("-d");
+        self
+    }
+    /// The shell [`Self::run_tracked`] hands its command line to.
+    pub fn shell_kind(mut self, shell: ShellKind) -> Self {
+        self.shell = shell;
         self
     }
     /// Store the in-container command so the builder itself becomes a
@@ -73,12 +98,11 @@ impl<'a> ExecBuilder<'a> {
         marker: impl Into<String>,
         command: impl Into<String>,
     ) -> DockerResult<DockerOutput> {
-        // The command is a positional argument and is never spliced into the script.
-        const TRACKED_SHELL: &str = "sh -c \"$1\"; exit $?";
+        let script = self.shell.tracked_script();
         self.run([
             "sh".to_string(),
             "-c".to_string(),
-            TRACKED_SHELL.to_string(),
+            script.to_string(),
             marker.into(),
             command.into(),
         ])

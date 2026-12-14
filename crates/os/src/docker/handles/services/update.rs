@@ -77,6 +77,12 @@ impl<'a> ServiceScaleBuilder<'a> {
         }
     }
 
+    /// Returns once the new replica count is accepted instead of waiting for convergence.
+    pub fn detach(mut self) -> Self {
+        self.args.flag("--detach");
+        self
+    }
+
     pub fn service(mut self, name: impl AsRef<str>, replicas: u32) -> Self {
         self.args.push(format!("{}={}", name.as_ref(), replicas));
         self
