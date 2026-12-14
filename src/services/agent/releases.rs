@@ -8,7 +8,7 @@ use laravel::storage;
 use sha2::{Digest, Sha256};
 
 use crate::config::agent::Agent;
-use crate::models::{AgentModule, AgentRelease};
+use crate::models::{AgentModule, AgentRelease, Server};
 
 /// Directory `scripts/build-host.sh` stages builds in.
 const STAGING_DIR: &str = "storage/app/agent";
@@ -64,22 +64,46 @@ pub fn host_of(url: &str) -> Option<&str> {
     (!host.is_empty()).then_some(host)
 }
 
-/// `host:port` a dial-out `openoxide-host` connects to: the panel's public host plus the port of
-/// `OPENOXIDE_TUNNEL_LISTEN`, unless `OPENOXIDE_TUNNEL_PUBLIC` names it explicitly.
+/// `host:port` a dial-out `openoxide-host` connects to: the panel's public host plus the tunnel port,
+/// unless `OPENOXIDE_TUNNEL_PUBLIC` names it explicitly.
 pub fn tunnel_address() -> Option<String> {
     let section = laravel::config().section::<Agent>().clone();
-    if let Some(explicit) = section
-        .tunnel_public
-        .as_deref()
-        .map(str::trim)
-        .filter(|a| !a.is_empty())
-    {
-        return Some(explicit.to_string());
+    if let Some(explicit) = explicit_tunnel(&section) {
+        return Some(explicit);
     }
-    let listen = section.tunnel_listen.as_deref()?.trim();
-    let port = listen.rsplit_once(':')?.1;
-    let url = public_url();
-    Some(format!("{}:{port}", host_of(&url)?))
+    let port = published_tunnel_port(&section)?;
+    Some(format!("{}:{port}", host_of(&public_url())?))
+}
+
+/// Like [`tunnel_address`], but the panel's own machine dials loopback: its public address often
+/// does not route back to itself (cloud NAT, home routers, firewalls).
+pub fn tunnel_address_for(server: &Server) -> Option<String> {
+    let section = laravel::config().section::<Agent>().clone();
+    let listens_on_loopback = section.tunnel_listen.as_deref().is_some_and(|listen| {
+        let host = listen.trim().rsplit_once(':').map_or("", |(host, _)| host);
+        matches!(host, "0.0.0.0" | "[::]" | "127.0.0.1" | "localhost")
+    });
+    let same_machine = ["host.docker.internal", "localhost", "127.0.0.1", "::1"]
+        .iter()
+        .any(|host| server.host.trim().eq_ignore_ascii_case(host));
+    if explicit_tunnel(&section).is_none() && same_machine && listens_on_loopback {
+        return published_tunnel_port(&section).map(|port| format!("127.0.0.1:{port}"));
+    }
+    tunnel_address()
+}
+
+fn explicit_tunnel(section: &Agent) -> Option<String> {
+    let explicit = section.tunnel_public.as_deref()?.trim();
+    (!explicit.is_empty()).then(|| explicit.to_string())
+}
+
+fn published_tunnel_port(section: &Agent) -> Option<String> {
+    let (_, listen) = section.tunnel_listen.as_deref()?.trim().rsplit_once(':')?;
+    Some(
+        section
+            .tunnel_port
+            .map_or_else(|| listen.to_string(), |port| port.to_string()),
+    )
 }
 
 pub fn hex_digest(bytes: &[u8]) -> String {

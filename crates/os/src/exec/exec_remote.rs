@@ -102,6 +102,9 @@ impl RemoteExecutor {
         self.sudo_password = Some(password.into());
         self
     }
+    pub fn uses_sudo(&self) -> bool {
+        self.sudo_password.is_some()
+    }
     pub fn with_command_timeout(mut self, timeout: Duration) -> Self {
         self.command_timeout = timeout;
         self

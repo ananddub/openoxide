@@ -4,11 +4,10 @@ import { configureEcho } from '@laravel/echo-react';
 import { AppShell } from './components/AppShell';
 import { installTitleTooltips } from './components/ui/tooltip';
 import { errorMessage } from './lib/errorMessage';
+import { reverbKey } from './lib/reverb';
 import { toast } from './lib/toast';
 
 installTitleTooltips();
-
-const reverbKey = import.meta.env.VITE_REVERB_APP_KEY;
 
 if (reverbKey) {
     // Reverb is proxied through the panel's own origin (`/app/*`), so the browser needs no other port.

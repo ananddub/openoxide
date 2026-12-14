@@ -41,7 +41,8 @@ fn pki() -> Result<&'static PanelPki, String> {
 
 /// Names hosts use to reach the panel's tunnel listener; the panel certificate must cover them.
 fn panel_sans() -> Vec<String> {
-    let mut sans = Vec::new();
+    // The panel's own machine dials the tunnel over loopback.
+    let mut sans = vec!["127.0.0.1".to_string()];
     if let Some(address) = releases::tunnel_address() {
         sans.push(
             address

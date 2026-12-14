@@ -1,9 +1,11 @@
+use std::collections::BTreeSet;
+
 use laravel::db;
 use laravel::model::{create, row, update};
 
 use crate::config::servers::Servers;
 use crate::jobs::SetupServer;
-use crate::models::{Server, ServerSetup, SshKey, User};
+use crate::models::{Server, ServerSetup, ServerSetupStatus, SshKey, User};
 use crate::services::{agent, public_ip};
 
 pub async fn ensure(user: &User) -> laravel::Result<()> {
@@ -74,6 +76,40 @@ pub async fn ensure(user: &User) -> laravel::Result<()> {
     queue_first_setup(user, &mut server).await
 }
 
+/// Run by the installer: sets up the owner's local server without a page visit and queues the setup
+/// again for local hosts whose agent never reached the panel.
+pub async fn provision() -> laravel::Result<usize> {
+    let owner = laravel::config().section::<Servers>().current_host_owner_id;
+    let mut users: BTreeSet<u64> = Server::query()
+        .filter(Server::is_local.eq(Some(true)))
+        .get()
+        .await?
+        .into_iter()
+        .map(|server| server.user_id)
+        .collect();
+    users.extend(owner);
+
+    let mut queued = 0;
+    for user_id in users {
+        let Some(user) = User::query().filter(User::id.eq(user_id)).first().await? else {
+            continue;
+        };
+        ensure(&user).await?;
+        let local = Server::user_id.eq(user.id) & Server::is_local.eq(Some(true));
+        let mut server = Server::query().filter(local).first_or_fail().await?;
+        let busy = ServerSetup::query()
+            .filter(ServerSetup::server_id.eq(server.id))
+            .filter(ServerSetup::status.is_in([ServerSetupStatus::Queued, ServerSetupStatus::Running]))
+            .exists()
+            .await?;
+        if server.ssh_key_id.is_some() && server.agent_connected_at.is_none() && !busy {
+            queue_setup(&user, &mut server).await?;
+            queued += 1;
+        }
+    }
+    Ok(queued)
+}
+
 /// Installs the host agent on the local server once, so deployments, shells and files use the gRPC
 /// host from the first visit. A failed run is left for the user to retry.
 async fn queue_first_setup(user: &User, server: &mut Server) -> laravel::Result<()> {
@@ -88,6 +124,10 @@ async fn queue_first_setup(user: &User, server: &mut Server) -> laravel::Result<
     if tried {
         return Ok(());
     }
+    queue_setup(user, server).await
+}
+
+async fn queue_setup(user: &User, server: &mut Server) -> laravel::Result<()> {
     agent::ensure_token(server).await?;
     let setup = create!(ServerSetup {
         server_id: server.id,
@@ -121,20 +161,26 @@ async fn sync_key(server: &mut Server, settings: &Servers, host: &str) -> larave
         return Ok(());
     }
 
-    let needs_endpoint = !server.host.eq_ignore_ascii_case(host)
-        || server.port != settings.current_host_port
-        || server.username != settings.current_host_user;
-    let configured_path = configured_path.filter(|_| !needs_endpoint || server.agent_token.is_none());
+    let moved = !server.host.eq_ignore_ascii_case(host) || server.port != settings.current_host_port;
+    let renamed = server.username != settings.current_host_user;
     let private_key = read_configured_key(configured_path).await?;
-    let sync_endpoint = needs_endpoint && private_key.is_some();
+    let configured = private_key.is_some();
     let key = attachable_key(server.user_id, private_key).await?;
 
-    if sync_endpoint {
+    // An enrolled host keeps its address, but the login user always follows the installer: sshd may
+    // no longer accept the old one.
+    if configured && moved && server.agent_token.is_none() {
         update!(server {
             host: host,
             port: settings.current_host_port,
             username: &settings.current_host_user,
             host_fingerprint: None::<String>,
+            ssh_key_id: Some(key.id),
+        })
+        .await?;
+    } else if configured && renamed {
+        update!(server {
+            username: &settings.current_host_user,
             ssh_key_id: Some(key.id),
         })
         .await?;

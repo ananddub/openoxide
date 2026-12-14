@@ -235,3 +235,11 @@ fn toolbox_hosts_do_not_get_rclone_installed_on_the_os() {
     .compile_oneshot_script(true);
     assert!(!toolbox.contains("rclone"));
 }
+
+#[test]
+fn traefik_publishes_only_web_ports() {
+    let script = ServerSetup::new_local(SetupConfig::default()).compile_oneshot_script(true);
+
+    assert!(script.contains("443:443"), "{script}");
+    assert!(!script.contains("8080"), "{script}");
+}

@@ -1,6 +1,7 @@
 import { useHttp } from '@inertiajs/react';
 import { useEcho } from '@laravel/echo-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { echoEnabled } from '../../lib/reverb';
 import type { ServiceStats } from './serviceStats';
 
 export interface LiveContainer {
@@ -24,7 +25,6 @@ interface Sample {
 
 type OnContainers = (serverId: number, containers: LiveContainer[] | null) => void;
 
-const echoEnabled = Boolean(import.meta.env.VITE_REVERB_APP_KEY);
 const POLL_MS = 5_000;
 /** Broadcasts older than this mean the push channel is down, so the page polls instead. */
 const PUSH_STALE_MS = 12_000;

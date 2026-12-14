@@ -362,10 +362,10 @@ impl ServerExecutor {
     ) -> Result<i32, String> {
         let session = self.ssh_session().await?;
         let command = shell_join(&request.program, &request.args);
-        let script = if self.server.username == "root" {
-            command
-        } else {
+        let script = if self.server.needs_sudo() {
             format!("sudo -n {command}")
+        } else {
+            command
         };
         let timeout = Duration::from_secs(u64::from(request.timeout_seconds));
         let (code, _, _) = tokio::time::timeout(

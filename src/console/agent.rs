@@ -8,7 +8,7 @@ use crate::jobs::ReconcileAgentVersions;
 use crate::models::{AgentCommand, AgentStatus, Server, SshKey};
 use crate::services::agent::grpc::{self, ModulePushPayload, ModuleRollbackPayload};
 use crate::services::agent::{self, releases};
-use crate::services::ssh_agent;
+use crate::services::{local_server, ssh_agent};
 
 /// Publish an `openoxide-host` binary built by scripts/build-host.sh.
 #[command("agent:publish")]
@@ -39,6 +39,16 @@ pub async fn publish(
         console.info("Queued host updates for outdated servers.");
     }
 
+    Ok(0)
+}
+
+/// Set up this machine as the panel owner's local server and retry a host that never connected.
+#[command("host:local")]
+pub async fn setup_local(console: &mut Console) -> laravel::Result<u8> {
+    let queued = local_server::provision().await?;
+    if queued > 0 {
+        console.info("Queued the local host setup; follow it under Servers.");
+    }
     Ok(0)
 }
 
