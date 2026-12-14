@@ -311,6 +311,7 @@ export function AdvancedTab({
             setMountSource('');
             setMountTarget('');
             setMountContent('');
+            setMountReadOnly(false);
             setEditingMount(null);
         });
         if (editingMount) router.patch(`/service-mounts/${editingMount.id}`, payload, options);
@@ -863,7 +864,11 @@ export function AdvancedTab({
                                                 type="button"
                                                 variant="ghost"
                                                 size="icon"
+                                                aria-label="Delete mount"
                                                 onClick={() =>
+                                                    confirm(
+                                                        `Remove the mount at ${m.target}? It applies on the next deploy.`,
+                                                    ) &&
                                                     router.delete(`/service-mounts/${m.id}`, {
                                                         preserveScroll: true,
                                                         preserveState: true,

@@ -314,7 +314,7 @@ function DeleteServiceDialog({
                                 placeholder={serviceName}
                                 value={confirmText}
                                 onChange={(e) => setConfirmText(e.target.value)}
-                                className="flex h-9 w-full rounded-lg border border-border bg-card px-3 font-mono text-xs text-foreground placeholder:text-muted-foreground/60 focus:border-foreground/30 focus:outline-none"
+                                className="flex h-9 w-full rounded-lg border border-border bg-card px-3 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-foreground/30 focus:outline-none"
                                 autoFocus
                             />
                         </div>

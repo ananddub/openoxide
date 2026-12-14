@@ -607,7 +607,7 @@ export default function GitProviders({
                         <h3 className="mb-2 text-xl font-semibold tracking-[-0.01em] text-foreground">
                             No Git providers yet
                         </h3>
-                        <p className="mx-auto max-w-md text-sm leading-relaxed text-muted-foreground/70">
+                        <p className="mx-auto max-w-md text-sm leading-relaxed text-muted-foreground">
                             Connect GitHub, GitLab, Bitbucket or Gitea once and every project reuses the authorization
                             for repository deployments and webhooks.
                         </p>
@@ -618,7 +618,7 @@ export default function GitProviders({
                         <h3 className="text-xl font-semibold tracking-[-0.01em] text-foreground">
                             No providers match your search
                         </h3>
-                        <p className="mx-auto max-w-sm text-sm leading-relaxed text-muted-foreground/70">
+                        <p className="mx-auto max-w-sm text-sm leading-relaxed text-muted-foreground">
                             Try a different name, host or provider type.
                         </p>
                         {hasFilters && (

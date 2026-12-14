@@ -16,12 +16,12 @@ mod stack;
 
 pub use dump::DatabaseDump;
 pub use options::{
-    Healthcheck, LOG_DRIVERS, RESTART_POLICIES, RuntimeOptions, apply_options, is_file_name, parse_labels,
-    parse_networks,
+    Healthcheck, LOG_DRIVERS, RESTART_POLICIES, RuntimeOptions, apply_options, is_file_name, is_volume_name,
+    parse_labels, parse_networks,
 };
 pub use plan::{
-    ComposePlan, ComposeSource, ContainerPlan, DeployPlan, DropSource, Publish, Released, compose_error, compose_plan,
-    compose_service_names, container_name, data_dir, memory_limit, plan_deploy,
+    ComposePlan, ComposeSource, ContainerPlan, DeployPlan, DropSource, Publish, Released, compose_error,
+    compose_includes, compose_plan, compose_service_names, container_name, data_dir, memory_limit, plan_deploy,
 };
 pub use registry::RegistryLogin;
 pub use remove::remove_from_host;
@@ -31,6 +31,6 @@ pub use source::{RepositoryAuth, app_auth, clone_auth, repository_aliases, repos
 pub use stack::{is_stale_network_error, restart_stack, stack_containers, stack_env, stack_logs, stack_services};
 
 pub(crate) use execute::{execute, registry_sign_in, released};
-pub(crate) use rollout::restore_previous;
+pub(crate) use rollout::{Swap, abandon_rollout};
 pub(crate) use secrets::{generate_password, needs_password, secret_values};
 pub(crate) use source::resolve_auth;

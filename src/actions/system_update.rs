@@ -51,7 +51,7 @@ pub fn mode() -> Option<Mode> {
     }
 }
 
-fn database_path() -> Result<PathBuf, String> {
+pub fn database_path() -> Result<PathBuf, String> {
     let database = &laravel::config().database;
     match database.connections.get(&database.default).map(|c| &c.source) {
         Some(Source::Url(url)) => sqlite_path(url),

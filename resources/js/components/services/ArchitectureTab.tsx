@@ -1,8 +1,9 @@
+import { router } from '@inertiajs/react';
 import { useState } from 'react';
-import { SectionHeader } from '../ListKit';
-import { ServerTerminalModal } from '../ServerTerminalModal';
+import { ConfirmDialog, SectionHeader } from '../ListKit';
+import { ArchitectureCanvas, ServerTerminalModal } from '../lazy';
 import { terminalTarget } from '../shared/compose';
-import { ArchitectureCanvas, type CanvasNode } from './ArchitectureCanvas';
+import type { CanvasNode } from './ArchitectureCanvas';
 import { BackupSheet } from './BackupSheet';
 import { DomainSheet } from './DomainSheet';
 import { ScheduleSheet } from './ScheduleSheet';
@@ -41,6 +42,26 @@ type Panel =
     | { type: 'config'; sheet: ConfigSheet }
     | { type: 'terminal'; composeService?: string };
 
+type DeleteTarget =
+    | { type: 'domain'; id: number; name: string }
+    | { type: 'cron'; id: number; name: string }
+    | { type: 'backup'; id: number; name: string };
+
+const DELETE_COPY: Record<DeleteTarget['type'], { title: (name: string) => string; description: string }> = {
+    domain: {
+        title: (name) => `Delete domain "${name}"?`,
+        description: 'This domain will be removed from the service and its routing rules will stop.',
+    },
+    cron: {
+        title: (name) => `Delete schedule "${name}"?`,
+        description: 'This cron job will be removed permanently.',
+    },
+    backup: {
+        title: (name) => `Delete backup "${name}"?`,
+        description: 'This backup rule will be removed and scheduled backups for it will stop.',
+    },
+};
+
 export function ArchitectureTab({
     service,
     domains,
@@ -54,6 +75,7 @@ export function ArchitectureTab({
     onOpenLogs,
 }: ArchitectureTabProps) {
     const [panel, setPanel] = useState<Panel | null>(null);
+    const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
     // The last panel of each kind stays rendered while its sheet animates closed.
     const [shown, setShown] = useState<{ [K in Panel['type']]?: Extract<Panel, { type: K }> }>({});
     const show = (next: Panel) => {
@@ -83,6 +105,33 @@ export function ArchitectureTab({
             const backup = backups.find((b) => b.id === node.id);
             if (backup) show({ type: 'backup', backup });
         }
+    };
+
+    const requestDeleteNode = (node: Extract<CanvasNode, { type: 'domain' | 'cron' | 'backup' }>) => {
+        if (node.type === 'domain') {
+            const domain = domains.find((d) => d.id === node.id);
+            if (domain) setDeleteTarget({ type: 'domain', id: domain.id, name: domain.host });
+        } else if (node.type === 'cron') {
+            const schedule = schedules.find((s) => s.id === node.id);
+            if (schedule) setDeleteTarget({ type: 'cron', id: schedule.id, name: schedule.name });
+        } else {
+            const backup = backups.find((b) => b.id === node.id);
+            if (backup) setDeleteTarget({ type: 'backup', id: backup.id, name: backup.name });
+        }
+    };
+
+    const confirmDeleteNode = () => {
+        if (!deleteTarget) return;
+        const endpoint =
+            deleteTarget.type === 'domain'
+                ? `/service-domains/${deleteTarget.id}`
+                : deleteTarget.type === 'cron'
+                  ? `/services/${service.id}/schedules/${deleteTarget.id}`
+                  : `/service-backups/${deleteTarget.id}`;
+        router.delete(endpoint, {
+            preserveScroll: true,
+            onSuccess: () => setDeleteTarget(null),
+        });
     };
 
     const nodeActions = (composeService: string | null): NodeAction[] => {
@@ -129,6 +178,7 @@ export function ArchitectureTab({
                 schedules={schedules}
                 backups={backups}
                 onSelectNode={selectNode}
+                onDeleteNode={requestDeleteNode}
                 onAddDomain={addDomain}
                 onAddSchedule={addSchedule}
                 onAddBackup={addBackup}
@@ -182,6 +232,14 @@ export function ArchitectureTab({
                 server={panel?.type === 'terminal' ? server : null}
                 container={terminalTarget(service, shown.terminal?.composeService)}
                 onClose={close}
+            />
+            <ConfirmDialog
+                open={!!deleteTarget}
+                onClose={() => setDeleteTarget(null)}
+                onConfirm={confirmDeleteNode}
+                title={deleteTarget ? DELETE_COPY[deleteTarget.type].title(deleteTarget.name) : ''}
+                description={deleteTarget ? DELETE_COPY[deleteTarget.type].description : ''}
+                confirmLabel="Delete"
             />
         </div>
     );

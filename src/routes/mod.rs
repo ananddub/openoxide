@@ -34,6 +34,10 @@ fn backup_limit() -> Throttle {
     Throttle::per_minute(10).bucket("backup")
 }
 
+fn backup_listing_limit() -> Throttle {
+    Throttle::per_minute(30).bucket("backup-listing")
+}
+
 fn analytics_sync_limit() -> Throttle {
     Throttle::per_minute(20).bucket("analytics-sync")
 }

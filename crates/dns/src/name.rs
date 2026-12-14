@@ -44,8 +44,11 @@ pub(crate) fn quote_txt(record_type: &str, content: &str) -> String {
 pub(crate) fn unquote_txt(content: &str) -> String {
     let content = content.trim();
     match content.strip_prefix('"').and_then(|rest| rest.strip_suffix('"')) {
-        Some(inner) => inner.replace("\\\"", "\"").replace("\\\\", "\\"),
-        None => content.to_string(),
+        // Several strings (`"a" "b"`, as long DKIM keys are stored) are kept as they are.
+        Some(inner) if !inner.replace("\\\\", "").replace("\\\"", "").contains('"') => {
+            inner.replace("\\\"", "\"").replace("\\\\", "\\")
+        }
+        _ => content.to_string(),
     }
 }
 

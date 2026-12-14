@@ -324,6 +324,14 @@ async fn saving_traefik_yml_keeps_a_backup_and_survives_the_next_apply(app: Appl
 
     let reloaded = Server::find(server.id).await?.expect("server");
     assert_eq!(reloaded.proxy_config_yml.as_deref(), Some(content));
+    assert!(reloaded.proxy_http_redirect);
+
+    app.post(format!("/infra/servers/{}/apply", server.id))
+        .acting_as(&f.owner)
+        .json(json!({}))
+        .await
+        .assert_redirect();
+    assert!(!Server::find_or_fail(server.id).await?.proxy_http_redirect);
 
     Ok(())
 }

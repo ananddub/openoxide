@@ -24,6 +24,10 @@ string_enum! {
     }
 }
 
+/// What rclone appends to an encrypted object's name. Object keys keep it, so they name what is in the
+/// bucket and say how to read it back.
+pub const ENCRYPTED_SUFFIX: &str = ".bin";
+
 #[derive(Debug, Clone)]
 pub struct S3Destination {
     pub access_key: String,
@@ -32,9 +36,24 @@ pub struct S3Destination {
     pub region: String,
     pub endpoint: String,
     pub provider: Option<String>,
+    /// Needed to read or write objects whose key ends in [`ENCRYPTED_SUFFIX`].
+    pub passphrase: Option<String>,
 }
 
 impl S3Destination {
+    /// Where an object's contents are read and written, decrypting when its key says so. Listing and
+    /// deleting use [`Self::to_rclone_target`], which sees the bucket as it is.
+    pub fn to_object_target(&self, object_key: &str) -> RcloneTarget {
+        match (object_key.strip_suffix(ENCRYPTED_SUFFIX), &self.passphrase) {
+            (Some(path), Some(passphrase)) => RcloneTarget::Crypt {
+                wrapped: Box::new(self.to_rclone_target("")),
+                passphrase: passphrase.clone(),
+                path: path.to_string(),
+            },
+            _ => self.to_rclone_target(object_key),
+        }
+    }
+
     pub fn to_rclone_target(&self, path: &str) -> RcloneTarget {
         let provider = DestinationProvider::from(self.provider.as_deref().unwrap_or_default());
         let rclone_provider = match provider {

@@ -1,12 +1,13 @@
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use laravel::db;
 use laravel::model::update;
 use laravel::queue::{Queueable, job};
 use os::OsCli;
+use tokio::time::Instant;
 
 use crate::actions::deployments::lock_in;
+use crate::config::timeouts::Timeouts;
 use crate::events::DeploymentFinished;
 use crate::jobs::deploy_log::DeployLog;
 use crate::models::{
@@ -18,8 +19,8 @@ pub use crate::services::deploy::{
     compose_service_names, container_name, merge_env, plan_deploy, readiness,
 };
 use crate::services::deploy::{
-    RepositoryAuth, apply_options, execute, generate_password, needs_password, registry_sign_in, released,
-    resolve_auth, restore_previous, secret_values,
+    RepositoryAuth, Swap, abandon_rollout, apply_options, execute, generate_password, needs_password, registry_sign_in,
+    released, resolve_auth, secret_values,
 };
 use crate::services::server_executor::{Route, ServerExecutor};
 use crate::services::{routing, vault};
@@ -50,6 +51,11 @@ struct Outcome {
     error: Option<String>,
 }
 
+enum Stopped {
+    Cancelled,
+    TimedOut,
+}
+
 /// Deploys through the service's server (the live gRPC host, otherwise SSH); `None` once cancelled.
 /// There is deliberately no local fallback: a service without a server is never run on the panel.
 async fn deploy(
@@ -57,6 +63,7 @@ async fn deploy(
     env_text: &str,
     deployment_id: u64,
     rollback_of: Option<u64>,
+    deadline: Instant,
 ) -> laravel::Result<Option<Outcome>> {
     let refused = |error: String| Outcome {
         released: Released::default(),
@@ -130,14 +137,14 @@ async fn deploy(
     secrets.extend(auth.iter().flat_map(RepositoryAuth::secrets));
     let mut log = DeployLog::new(deployment_id, secrets);
     log.step(format!("Deploying via {via}")).await;
-    let swapping = AtomicBool::new(false);
+    let swap = Swap::default();
     // Dropping the deploy future stops further steps and kills the local command or SSH client...
     let result = tokio::select! {
         result = async {
             if let Some(registry) = &registry {
                 registry_sign_in(registry, &executor, &mut log).await?;
             }
-            execute(&plan, &executor, auth.as_ref(), &swapping, &server_executor, &mut log).await?;
+            execute(&plan, &executor, auth.as_ref(), &swap, &server_executor, &mut log).await?;
             // The service is up either way, so a routing problem is reported without failing it.
             match routing::sync(service, &server_executor).await {
                 Ok(notes) => {
@@ -153,20 +160,39 @@ async fn deploy(
                 kept.commit_sha = source.commit_sha.clone();
             }
             Ok::<Released, String>(kept)
-        } => Some(result),
-        () = cancelled(deployment_id) => None,
+        } => Ok(result),
+        () = cancelled(deployment_id) => Err(Stopped::Cancelled),
+        () = tokio::time::sleep_until(deadline) => Err(Stopped::TimedOut),
     };
 
-    if result.is_none()
-        && swapping.load(Ordering::SeqCst)
-        && let DeployPlan::App { container, .. }
-        | DeployPlan::Image { container }
-        | DeployPlan::Release { container }
-        | DeployPlan::Database { container, .. } = &plan
-        && let Err(error) = restore_previous(&OsCli::new(&executor).docker(), &container.name).await
-    {
-        tracing::warn!(deployment_id, %error, "could not restore the previous container");
-    }
+    let result = match result {
+        Ok(result) => Some(result),
+        Err(stopped) => {
+            if let DeployPlan::App { container, .. }
+            | DeployPlan::Image { container }
+            | DeployPlan::Release { container }
+            | DeployPlan::Database { container, .. } = &plan
+            {
+                match abandon_rollout(&OsCli::new(&executor).docker(), &container.name, &swap).await {
+                    Ok(Some(done)) => log.step(done).await,
+                    Ok(None) => {}
+                    Err(error) => {
+                        tracing::warn!(deployment_id, %error, "could not undo the rollout");
+                        let name = &container.name;
+                        log.step(format!("Could not undo the rollout, check container {name}: {error}"))
+                            .await;
+                    }
+                }
+            }
+            match stopped {
+                Stopped::Cancelled => None,
+                Stopped::TimedOut => Some(Err(format!(
+                    "Deployment timed out after {}s.",
+                    laravel::config().section::<Timeouts>().deploy().as_secs()
+                ))),
+            }
+        }
+    };
 
     Ok(result.map(|result| {
         let (released, error) = match result {
@@ -204,10 +230,11 @@ async fn registry_login(service: &Service, owner: u64) -> Result<Option<Registry
     )))
 }
 
-#[job(queue = "deploys", timeout = 30.minutes())]
+#[job(queue = "deploys", timeout = laravel::config().section::<Timeouts>().deploy_job())]
 impl DeployService {
     pub async fn handle(self) -> laravel::Result<()> {
         let deployment_id = self.deployment_id;
+        let deadline = Instant::now() + laravel::config().section::<Timeouts>().deploy();
         let Some(queued) = Deployment::find(deployment_id).await? else {
             return Ok(());
         };
@@ -244,7 +271,7 @@ impl DeployService {
             .await?;
         }
 
-        let outcome = deploy(&service, &env_text, deployment_id, queued.rollback_of_id).await?;
+        let outcome = deploy(&service, &env_text, deployment_id, queued.rollback_of_id, deadline).await?;
         let Some(Outcome { released, logs, error }) = outcome else {
             return Ok(());
         };

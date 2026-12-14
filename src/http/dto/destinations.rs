@@ -18,6 +18,9 @@ pub struct StoreDestination {
     pub access_key: String,
     #[validate(required, max_length(500))]
     pub secret_access_key: String,
+    pub encryption_enabled: Option<bool>,
+    #[validate(required_if(encryption_enabled, true), min_length(16), max_length(255))]
+    pub encryption_key: Option<String>,
 }
 
 /// A field the request leaves out keeps its value.
@@ -38,6 +41,10 @@ pub struct UpdateDestination {
     /// Empty keeps the stored secret, which the form never shows.
     #[validate(max_length(500))]
     pub secret_access_key: Option<String>,
+    pub encryption_enabled: Sometimes<bool>,
+    /// Empty keeps the stored key, which the form never shows. A stored key cannot be replaced.
+    #[validate(min_length(16), max_length(255))]
+    pub encryption_key: Option<String>,
 }
 
 #[laravel::input]

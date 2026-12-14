@@ -9,6 +9,7 @@ use laravel::validation::invalid;
 use serde::Serialize;
 
 pub mod analytics_syncs;
+pub mod backup_objects;
 pub mod backup_restores;
 pub mod environment_variables;
 pub mod environments;

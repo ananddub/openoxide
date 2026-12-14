@@ -1,11 +1,12 @@
 use laravel::foundation::ApplicationBuilder;
+use laravel::head::Head;
 use laravel::prelude::*;
 use laravel::{Application, inertia, model};
 
 use crate::actions::system_update;
 use crate::http::dto::errors::ApiError;
 use crate::http::middleware::{
-    EncryptHistoryOnHttps, HandleInertiaRequests, reverb_proxy, terminal_proxy, update_hold,
+    EncryptHistoryOnHttps, HandleInertiaRequests, cache_build_assets, compress_build_assets, reverb_proxy, update_hold,
 };
 use crate::models::User;
 use crate::routes;
@@ -52,6 +53,11 @@ pub fn configure() -> ApplicationBuilder {
                 .when(|host| host.is_server());
         })
         .with_errors(|errors, _| ApiError::register(errors))
+        .with_head(|head, _| {
+            head.defaults(
+                Head::new().description("OpenOxide is a self-hosted platform to deploy apps and databases over SSH."),
+            );
+        })
         .with_auth(|auth, _| {
             auth.session::<model::Users<User>>();
         })
@@ -65,9 +71,10 @@ pub fn configure() -> ApplicationBuilder {
         .with_middleware(|middleware, _| {
             // The panel is reached by IP, localhost or any domain, so it can't pin Host to APP_URL.
             middleware.trust_hosts(["*"]);
+            middleware.append(laravel::http::layer(compress_build_assets()));
+            middleware.append(laravel::http::layer(axum::middleware::from_fn(cache_build_assets)));
             middleware.append(laravel::http::layer(axum::middleware::from_fn(update_hold)));
             middleware.append(laravel::http::layer(axum::middleware::from_fn(reverb_proxy)));
-            middleware.append(laravel::http::layer(axum::middleware::from_fn(terminal_proxy)));
             middleware.web(|web| {
                 web.append(inertia::middleware(HandleInertiaRequests));
                 web.append(EncryptHistoryOnHttps);

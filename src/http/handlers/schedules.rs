@@ -66,6 +66,16 @@ pub async fn update(
         .cloned()
         .unwrap_or_else(|| schedule.cron_expression.clone());
     let script = form.script.present().cloned().or_else(|| schedule.script.clone());
+    let description = form
+        .description
+        .present()
+        .cloned()
+        .unwrap_or_else(|| schedule.description.clone());
+    let timezone = form
+        .timezone
+        .present()
+        .cloned()
+        .unwrap_or_else(|| schedule.timezone.clone());
     let enabled = form.enabled.present().copied().unwrap_or(schedule.enabled);
     let (scope, server_id) = match form.server_id.present() {
         Some(requested) => {
@@ -80,6 +90,8 @@ pub async fn update(
         server_id: server_id,
         name: &name,
         cron_expression: &cron_expression,
+        description: description,
+        timezone: timezone,
         script: script,
         enabled: enabled,
     })

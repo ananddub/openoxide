@@ -6,10 +6,17 @@ import { toast } from '../../lib/toast';
 import { cn } from '../../lib/utils';
 import { ContainerSelect, defaultContainer } from '../shared/ContainerSelect';
 import { CronScheduleInput } from '../shared/CronScheduleInput';
+import { TimezoneSelect } from '../shared/TimezoneSelect';
 import { Button } from '../ui/button';
 import { Checkbox } from '../ui/checkbox';
+import { SearchSelect } from '../ui/search-select';
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '../ui/sheet';
 import { INPUT_CLS, type ScheduleItem, type ServiceDetail } from './types';
+
+const SHELL_OPTIONS = [
+    { value: 'sh', label: 'sh' },
+    { value: 'bash', label: 'bash' },
+];
 
 interface ScheduleFormProps {
     service: ServiceDetail;
@@ -45,9 +52,12 @@ function ScheduleForm({ service, schedule, defaultServiceName, onClose }: Schedu
     const [name, setName] = useState(schedule?.name ?? '');
     const [cronExpression, setCronExpression] = useState(schedule?.cron_expression ?? '*/15 * * * *');
     const [command, setCommand] = useState(schedule?.command ?? '');
+    const [description, setDescription] = useState(schedule?.description ?? '');
+    const [timezone, setTimezone] = useState(schedule?.timezone ?? 'UTC');
     const [container, setContainer] = useState(() =>
         schedule ? (schedule.service_name ?? '') : (defaultServiceName ?? defaultContainer(service)),
     );
+    const [shellType, setShellType] = useState(schedule?.shell_type ?? 'sh');
     const [enabled, setEnabled] = useState(schedule?.enabled ?? true);
     const [saving, setSaving] = useState(false);
 
@@ -68,8 +78,11 @@ function ScheduleForm({ service, schedule, defaultServiceName, onClose }: Schedu
             {
                 name: name.trim(),
                 cron_expression: cronExpression.trim(),
+                description: description.trim() || null,
+                timezone: timezone === 'UTC' ? null : timezone,
                 command: command.trim(),
                 service_name: container.trim() || null,
+                shell_type: shellType,
                 enabled,
             },
             {
@@ -97,28 +110,52 @@ function ScheduleForm({ service, schedule, defaultServiceName, onClose }: Schedu
                         className={INPUT_CLS}
                     />
                 </label>
+                <label className="flex flex-col gap-1.5">
+                    <span className="text-xs font-medium text-foreground">Description (optional)</span>
+                    <input
+                        value={description}
+                        onChange={(e) => setDescription(e.target.value)}
+                        placeholder="Removes expired sessions"
+                        maxLength={500}
+                        className={INPUT_CLS}
+                    />
+                </label>
                 <div className="flex flex-col gap-1.5">
                     <span className="text-xs font-medium text-foreground">Schedule</span>
-                    <CronScheduleInput value={cronExpression} onChange={setCronExpression} />
+                    <CronScheduleInput value={cronExpression} onChange={setCronExpression} timezone={timezone} />
+                </div>
+                <div className="flex flex-col gap-1.5">
+                    <span className="text-xs font-medium text-foreground">Time Zone</span>
+                    <TimezoneSelect value={timezone} onChange={setTimezone} />
                 </div>
                 <div className="flex flex-col gap-1.5">
                     <span className="text-xs font-medium text-foreground">Run In</span>
                     <ContainerSelect service={service} value={container} onChange={setContainer} />
-                    {schedule && (
-                        <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-foreground">
-                            <Checkbox checked={enabled} onCheckedChange={(c) => setEnabled(Boolean(c))} />
-                            Enabled
-                        </label>
-                    )}
                 </div>
+                {container.trim() && (
+                    <div className="flex flex-col gap-1.5">
+                        <span className="text-xs font-medium text-foreground">Shell</span>
+                        <SearchSelect
+                            aria-label="Shell"
+                            value={shellType}
+                            onValueChange={(value) => setShellType(value === 'bash' ? 'bash' : 'sh')}
+                            options={SHELL_OPTIONS}
+                        />
+                    </div>
+                )}
                 <label className="flex flex-col gap-1.5">
                     <span className="text-xs font-medium text-foreground">Command</span>
                     <input
                         value={command}
                         onChange={(e) => setCommand(e.target.value)}
                         placeholder="php artisan schedule:run"
+                        maxLength={500}
                         className={cn(INPUT_CLS, 'font-mono')}
                     />
+                </label>
+                <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-foreground">
+                    <Checkbox checked={enabled} onCheckedChange={(c) => setEnabled(Boolean(c))} />
+                    Enabled
                 </label>
             </div>
             <SheetFooter className="justify-between">

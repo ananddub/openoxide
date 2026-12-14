@@ -54,11 +54,16 @@ function buildDomainUrl(d: ServiceDomainItem): string {
     return `${d.https ? 'https' : 'http'}://${d.host}${path}`;
 }
 
-function certLabel(cert: string): string {
-    const c = (cert || 'none').toUpperCase();
+function certLabel({ certificate_type, custom_cert_resolver }: ServiceDomainItem): string {
+    const c = (certificate_type || 'none').toUpperCase();
     if (c === 'LETSENCRYPT') return "Let's Encrypt";
-    if (c === 'CUSTOM') return 'Custom resolver';
+    if (c === 'CUSTOM') return custom_cert_resolver ? `Resolver: ${custom_cert_resolver}` : 'Custom resolver';
     return 'Manual/default TLS';
+}
+
+function pathLabel(d: ServiceDomainItem): string {
+    const path = d.path || '/';
+    return d.internal_path ? `${path} → ${d.internal_path}` : path;
 }
 
 function Chip({ children }: { children: ReactNode }) {
@@ -78,7 +83,7 @@ function DomainChips({ domain }: { domain: ServiceDomainItem }) {
                     {domain.https ? 'HTTPS' : 'HTTP'}
                 </span>
             </Chip>
-            {domain.https && <Chip>{certLabel(domain.certificate_type)}</Chip>}
+            {domain.https && <Chip>{certLabel(domain)}</Chip>}
         </>
     );
 }
@@ -158,7 +163,7 @@ function DomainCardItem({
                         <ExternalLink className="size-3 shrink-0 text-muted-foreground" />
                     </a>
                 }
-                subtitle={<span className="font-mono">{domain.path || '/'}</span>}
+                subtitle={<span className="font-mono">{pathLabel(domain)}</span>}
             >
                 <DropdownMenu>
                     <DropdownMenuTrigger
@@ -212,7 +217,7 @@ function DomainCardItem({
             </CardHeader>
 
             <CardBody className="flex flex-wrap items-center gap-1.5">
-                <span>{domain.https ? certLabel(domain.certificate_type) : 'No TLS certificate'}</span>
+                <span>{domain.https ? certLabel(domain) : 'No TLS certificate'}</span>
                 {validation && <ValidationBadge validation={validation} />}
             </CardBody>
 
@@ -462,7 +467,7 @@ export function DomainsTab({
                                     />
                                 </Td>
                                 <Td mono muted className="max-md:hidden">
-                                    {d.path || '/'}
+                                    {pathLabel(d)}
                                 </Td>
                                 <Td mono muted className="max-md:hidden">
                                     {d.port || 80}
@@ -489,7 +494,7 @@ export function DomainsTab({
                                             ) : (
                                                 <ShieldCheck className="size-3.5" />
                                             )}
-                                            {validating[d.id] ? 'Validating…' : 'Validate'}
+                                            {validating[d.id] ? 'Validating…' : 'Validate DNS'}
                                         </DropdownMenuItem>
                                         <DropdownMenuItem
                                             onClick={() =>

@@ -17,6 +17,11 @@ impl inertia::Middleware for HandleInertiaRequests {
             None => 0,
         };
 
+        let panel_admin = match &user {
+            Some(user) => user.is_panel_admin().await?,
+            None => false,
+        };
+
         let current = current_version();
         let latest = release::cached().await.manifest.map(|manifest| manifest.version);
         let available = latest
@@ -34,6 +39,7 @@ impl inertia::Middleware for HandleInertiaRequests {
             name => laravel::config().app.name.clone(),
             auth => props! {
                 user => user,
+                isPanelAdmin => panel_admin,
             },
             status => request.session().ok().and_then(|session| session.get::<String>("status")),
         })

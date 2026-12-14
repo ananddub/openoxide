@@ -19,7 +19,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { cn } from '../../lib/utils';
 import { formatBytes, formatCpu, memoryCap, statsFromService } from '../shared/serviceStats';
 import { parseComposeServiceNames, pastedCompose } from '../shared/compose';
-import { ArchitectureCanvas } from './ArchitectureCanvas';
+import { ArchitectureCanvas } from '../lazy';
 import {
     type DeploymentItem,
     type ScheduleItem,
@@ -80,7 +80,7 @@ function StatTile({ label, value, sub, title }: { label: string; value: string; 
             <span className="truncate mt-0.5 font-mono text-xl leading-tight font-semibold tracking-tight text-foreground tabular-nums">
                 {value}
             </span>
-            <span className="truncate text-[11px] text-muted-foreground/80">{sub}</span>
+            <span className="truncate text-[11px] text-muted-foreground">{sub}</span>
         </div>
     );
 }
@@ -320,12 +320,12 @@ export function ArchitecturePreviewCard({
     return (
         <section className="shrink-0 overflow-hidden rounded-xl border border-border bg-card">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-3.5">
-                <h3 className="flex items-center gap-2.5 text-sm font-semibold text-foreground">
+                <h2 className="flex items-center gap-2.5 text-sm font-semibold text-foreground">
                     <span className="flex size-7 items-center justify-center rounded-lg bg-primary/10 text-primary">
                         <Network className="size-4" />
                     </span>
                     Production Architecture
-                </h3>
+                </h2>
                 {actions}
             </div>
 

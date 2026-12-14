@@ -186,6 +186,7 @@ impl DatabaseDumper {
     /// its own auth or needs none.
     pub fn secret_env(&self) -> Option<(&'static str, String)> {
         match self {
+            Self::Postgres { creds: c, .. } if !c.password.is_empty() => Some(("PGPASSWORD", c.password.clone())),
             Self::Mysql { creds: c, .. } | Self::MariaDb { creds: c, .. } => Some(("MYSQL_PWD", c.password.clone())),
             Self::Redis {
                 password: Some(password),

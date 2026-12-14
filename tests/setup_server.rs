@@ -1,11 +1,13 @@
+use app::config::timeouts::Timeouts;
 use app::jobs::setup_server::{agent_note, ensure_traefik};
 use app::models::{
     AgentCommand, AgentCommandStatus, AgentStatus, ProxyStatus, Server, ServerSetup, ServerSetupStatus, User,
 };
-use app::services::agent::types::render_legacy_traefik_config;
+use app::services::agent::types::{render_legacy_traefik_config, render_traefik_config};
 use app::services::analytics::collector;
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
+use std::time::Duration;
 
 async fn live_server() -> laravel::Result<(Server, ServerSetup)> {
     let user = create!(User {
@@ -94,6 +96,8 @@ async fn setup_leaves_a_running_traefik_untouched(_app: Application) -> laravel:
     let (running, output, commands) = run_step(&mut server, &mut setup, |payload| {
         if payload.contains(".State.Status") {
             (0, "running\ttraefik:v3\t2026-01-01T00:00:00Z")
+        } else if payload.contains(".Mounts") {
+            (0, "/var/lib/openoxide/traefik /etc/traefik\n")
         } else {
             (0, "")
         }
@@ -210,4 +214,81 @@ fn the_completion_message_names_the_host_build_or_says_it_was_not_updated() {
         agent_note(None, false),
         "host agent not installed or updated, see the log"
     );
+}
+
+#[laravel::test]
+async fn a_new_server_does_not_redirect_all_http_to_https(_app: Application) -> laravel::Result<()> {
+    let (server, _) = live_server().await?;
+    let server = Server::find_or_fail(server.id).await?;
+
+    assert!(!server.proxy_http_redirect);
+    let config = render_traefik_config(None, server.proxy_https_enabled, server.proxy_http_redirect);
+    assert!(!config.contains("redirections"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_running_traefik_with_the_generated_global_redirect_is_upgraded(_app: Application) -> laravel::Result<()> {
+    let (mut server, mut setup) = live_server().await?;
+    let redirecting: &'static str = render_traefik_config(None, true, true).leak();
+
+    let (running, _, commands) = run_step(&mut server, &mut setup, |payload| {
+        if payload.contains(".State.Status") {
+            (0, "running\ttraefik:v3\t2026-01-01T00:00:00Z")
+        } else if payload.contains(r#""cat""#) {
+            (0, redirecting)
+        } else {
+            (0, "")
+        }
+    })
+    .await?;
+
+    assert!(running);
+    let written = commands
+        .iter()
+        .find(|c| c.contains(r#""tee""#) && c.contains("traefik.yml.tmp"))
+        .expect("traefik.yml is rewritten");
+    assert!(!written.contains("redirections"));
+    assert!(started_container(&commands));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_running_traefik_that_reads_another_directory_is_replaced(_app: Application) -> laravel::Result<()> {
+    let (mut server, mut setup) = live_server().await?;
+
+    let (running, _, commands) = run_step(&mut server, &mut setup, |payload| {
+        if payload.contains(".State.Status") {
+            (0, "running\ttraefik:v3\t2026-01-01T00:00:00Z")
+        } else if payload.contains(".Mounts") {
+            (0, "/etc/openoxide/traefik/dynamic /etc/openoxide/traefik/dynamic\n")
+        } else {
+            (0, "")
+        }
+    })
+    .await?;
+
+    assert!(running);
+    assert!(started_container(&commands));
+
+    Ok(())
+}
+
+fn long_setup() -> Application {
+    app::testing::configure()
+        .with_envs([("SSH_SETUP_TIMEOUT_SECS", "900"), ("AGENT_INSTALL_TIMEOUT_SECS", "600")])
+        .create()
+}
+
+#[laravel::test(app = long_setup)]
+async fn the_setup_job_outlasts_its_configured_phases(_app: Application) -> laravel::Result<()> {
+    let timeouts = laravel::config().section::<Timeouts>().clone();
+
+    assert_eq!(timeouts.ssh_setup(), Duration::from_secs(900));
+    assert_eq!(timeouts.agent_install(), Duration::from_secs(600));
+    assert!(timeouts.setup_job() > timeouts.ssh_setup() + timeouts.agent_install());
+
+    Ok(())
 }

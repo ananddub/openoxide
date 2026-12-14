@@ -102,3 +102,60 @@ async fn patching_a_vault_provider_keeps_the_fields_left_out(app: Application) -
 
     Ok(())
 }
+
+#[laravel::test]
+async fn a_credential_sent_in_the_config_is_stored_encrypted_and_never_shown(app: Application) -> laravel::Result<()> {
+    let user = create!(User {
+        name: "Secrets",
+        email: "config-secret@example.com",
+        password: "password123",
+    })
+    .await?;
+
+    app.post("/vault-providers")
+        .acting_as(&user)
+        .form([
+            ("name", "aws"),
+            ("provider_type", "AWS"),
+            (
+                "config_json",
+                r#"{"region":"eu-west-1","secretAccessKey":"very-secret"}"#,
+            ),
+        ])
+        .await
+        .assert_redirect_to("/vault-providers");
+
+    let provider = VaultProvider::query()
+        .filter(VaultProvider::user_id.eq(user.id))
+        .first()
+        .await?
+        .expect("vault provider should exist");
+    assert_eq!(provider.auth_token.to_string(), "very-secret");
+    assert_eq!(provider.config_json.as_deref(), Some(r#"{"region":"eu-west-1"}"#));
+
+    let legacy = create!(VaultProvider {
+        user_id: user.id,
+        name: "legacy",
+        provider_type: "DOPPLER",
+        api_url: None::<String>,
+        auth_token: "",
+        namespace: None::<String>,
+        config_json: Some(r#"{"serviceToken":"old-secret"}"#),
+    })
+    .await?;
+    let page = app.get("/vault-providers").acting_as(&user).await;
+    page.assert_ok()
+        .assert_dont_see("old-secret")
+        .assert_dont_see("very-secret");
+
+    app.patch(format!("/vault-providers/{}", legacy.id))
+        .acting_as(&user)
+        .json(serde_json::json!({ "name": "renamed" }))
+        .await
+        .assert_redirect_to("/vault-providers");
+    let updated = VaultProvider::find_or_fail(legacy.id).await?;
+    assert_eq!(updated.auth_token.to_string(), "old-secret");
+    assert_eq!(updated.config_json.as_deref(), Some("{}"));
+
+    Ok(())
+}

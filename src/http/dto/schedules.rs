@@ -1,16 +1,50 @@
 use laravel::time::Timestamp;
-use laravel::validation::Sometimes;
+use laravel::validation::{Field, RuleError, Sometimes, ValidationRule};
 use serde::Serialize;
 
 use crate::models::{Schedule, ScheduleStatus};
+
+/// An expression the scheduler cannot read would save and then never run.
+pub struct CronExpression;
+
+impl ValidationRule for CronExpression {
+    async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
+        let expression = field.value.and_then(|value| value.as_str()).unwrap_or_default();
+        let fields: Vec<&str> = expression.split_whitespace().collect();
+        let [minute, hour, day, month, weekday] = fields[..] else {
+            return Err(field.reject("Enter five cron fields: minute hour day month weekday."));
+        };
+        let crontab = format!("{minute} {hour} {day} {month} {weekday} UTC");
+        cronexpr::parse_crontab(&crontab)
+            .map(drop)
+            .map_err(|_| field.reject("That is not a valid cron expression."))
+    }
+}
+
+pub struct TimeZoneName;
+
+impl ValidationRule for TimeZoneName {
+    async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
+        match field.value.and_then(|value| value.as_str()) {
+            Some(name) if !name.is_empty() && cronexpr::jiff::tz::TimeZone::get(name).is_err() => {
+                Err(field.reject("Choose a time zone such as Europe/Berlin."))
+            }
+            _ => Ok(()),
+        }
+    }
+}
 
 /// A script schedule of the panel host or of one server.
 #[laravel::input]
 pub struct SaveSchedule {
     #[validate(required, max_length(120))]
     pub name: String,
-    #[validate(required, max_length(64))]
+    #[validate(required, max_length(64), CronExpression)]
     pub cron_expression: String,
+    #[validate(max_length(500))]
+    pub description: Option<String>,
+    #[validate(max_length(64), TimeZoneName)]
+    pub timezone: Option<String>,
     #[validate(required, max_length(20000))]
     pub script: String,
     #[serde(default = "default_enabled")]
@@ -44,8 +78,12 @@ pub struct ScheduleServerOption {
 pub struct UpdateSchedule {
     #[validate(required, max_length(120))]
     pub name: Sometimes<String>,
-    #[validate(required, max_length(64))]
+    #[validate(required, max_length(64), CronExpression)]
     pub cron_expression: Sometimes<String>,
+    #[validate(max_length(500))]
+    pub description: Sometimes<Option<String>>,
+    #[validate(max_length(64), TimeZoneName)]
+    pub timezone: Sometimes<Option<String>>,
     #[validate(required, max_length(20000))]
     pub script: Sometimes<String>,
     pub enabled: Sometimes<bool>,

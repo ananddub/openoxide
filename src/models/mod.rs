@@ -12,6 +12,7 @@ mod git_provider;
 mod in_app_notification;
 mod mail_provider;
 mod notification_channel;
+mod panel_backup;
 mod project;
 mod registry;
 mod schedule;
@@ -41,9 +42,10 @@ pub use git_provider::{GitProvider, GitProviderPolicy};
 pub use in_app_notification::{InAppNotification, NotificationLevel};
 pub use mail_provider::{MailProvider, MailProviderPolicy};
 pub use notification_channel::{NotificationChannel, NotificationChannelPolicy};
+pub use panel_backup::PanelBackup;
 pub use project::{Project, ProjectPolicy};
 pub use registry::{Registry, RegistryPolicy};
-pub use schedule::{Schedule, SchedulePolicy, ScheduleScope, ScheduleStatus};
+pub use schedule::{Schedule, SchedulePolicy, ScheduleScope, ScheduleShell, ScheduleStatus};
 pub use schedule_run::ScheduleRunRecord;
 pub use server::{AgentStatus, ProxyStatus, Server, ServerPolicy, ServerStatus, ServerTransport};
 pub use server_metric::ServerMetric;
@@ -51,8 +53,8 @@ pub use server_setup::{ServerSetup, ServerSetupStatus};
 pub use service::{Service, ServiceKind, ServicePolicy, ServiceStatus};
 pub use service_analytics::{AccessLogCursor, ServiceTrafficBreakdown, ServiceTrafficBucket};
 pub use service_resources::{
-    ServiceBackup, ServiceBackupPolicy, ServiceDomain, ServiceDomainPolicy, ServiceMount, ServiceMountPolicy,
-    ServicePort, ServicePortPolicy, ServiceRedirect, ServiceRedirectPolicy, ServiceSecurity,
+    ServiceBackup, ServiceBackupPolicy, ServiceBackupRun, ServiceDomain, ServiceDomainPolicy, ServiceMount,
+    ServiceMountPolicy, ServicePort, ServicePortPolicy, ServiceRedirect, ServiceRedirectPolicy, ServiceSecurity,
 };
 pub use ssh_key::{SshKey, SshKeyPolicy};
 pub use tag::{Tag, TagPolicy};

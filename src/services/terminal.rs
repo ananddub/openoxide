@@ -1,23 +1,54 @@
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use tokio::net::TcpListener;
+use tokio::time::Instant;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::server::{Request as WsRequest, Response as WsResponse};
 
 use crate::models::Server;
 use crate::services::server_executor::{ServerExecutor, Shell};
 
-static TICKETS: OnceLock<Mutex<HashMap<String, Shell>>> = OnceLock::new();
+/// How long the browser has to attach before the ticket and its shell are dropped.
+pub const TICKET_TTL: Duration = Duration::from_secs(60);
+
+struct Ticket {
+    shell: Shell,
+    user_id: u64,
+}
+
+static TICKETS: OnceLock<Mutex<HashMap<String, Ticket>>> = OnceLock::new();
 static WS_PORT: OnceLock<u16> = OnceLock::new();
 static WS_INIT: tokio::sync::OnceCell<u16> = tokio::sync::OnceCell::const_new();
-static SEQ: AtomicU64 = AtomicU64::new(1);
 
-fn tickets() -> &'static Mutex<HashMap<String, Shell>> {
-    TICKETS.get_or_init(|| Mutex::new(HashMap::new()))
+fn tickets() -> MutexGuard<'static, HashMap<String, Ticket>> {
+    TICKETS
+        .get_or_init(Mutex::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
+
+fn issue_ticket(shell: Shell, user_id: u64) -> String {
+    let ticket = laravel::str::random(40);
+    tickets().insert(ticket.clone(), Ticket { shell, user_id });
+
+    // Taken before spawning so the TTL runs from issue, not from the task's first poll...
+    let expires_at = Instant::now() + TICKET_TTL;
+    let abandoned = ticket.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep_until(expires_at).await;
+        tickets().remove(&abandoned);
+    });
+
+    ticket
+}
+
+/// Whether `ticket` is still waiting to be claimed and was issued to `user_id`.
+pub fn is_issued_to(ticket: &str, user_id: u64) -> bool {
+    tickets().get(ticket).is_some_and(|issued| issued.user_id == user_id)
 }
 
 #[derive(Deserialize)]
@@ -61,14 +92,14 @@ async fn handle_ws_connection(stream: tokio::net::TcpStream) {
         return;
     };
 
-    let session = tickets().lock().unwrap_or_else(|e| e.into_inner()).remove(&ticket_id);
-
-    let Some(session) = session else {
-        tracing::warn!(ticket = %ticket_id, "Terminal WS ticket not found or already claimed");
+    // Removing the ticket makes it single-use...
+    let claimed = tickets().remove(&ticket_id);
+    let Some(Ticket { shell: session, .. }) = claimed else {
+        tracing::warn!("Terminal WS ticket not found, expired or already claimed");
         return;
     };
 
-    tracing::info!(ticket = %ticket_id, "Terminal WS session attached");
+    tracing::info!("Terminal WS session attached");
 
     let (mut ws_tx, mut ws_rx) = ws_stream.split();
 
@@ -153,25 +184,33 @@ pub async fn ensure_ws_server() -> Result<u16, String> {
 }
 
 /// Opens a PTY on the server — the host's gRPC `Shell` when it is connected, SSH otherwise — and
-/// returns the ticket the browser presents to the terminal WebSocket.
-pub async fn open_session(server: &Server, cols: u16, rows: u16, shell: Option<&str>) -> Result<(String, u16), String> {
-    open_session_for(server, None, cols, rows, shell).await
+/// returns the ticket the browser presents to the terminal WebSocket. Only `user_id` can redeem it there.
+pub async fn open_session(
+    server: &Server,
+    user_id: u64,
+    cols: u16,
+    rows: u16,
+    shell: Option<&str>,
+) -> Result<(String, u16), String> {
+    open_session_for(server, None, user_id, cols, rows, shell).await
 }
 
 /// Opens a PTY inside `container` on `server` and returns the WebSocket ticket and port.
 pub async fn open_container_session(
     server: &Server,
     container: &str,
+    user_id: u64,
     cols: u16,
     rows: u16,
     shell: Option<&str>,
 ) -> Result<(String, u16), String> {
-    open_session_for(server, Some(container), cols, rows, shell).await
+    open_session_for(server, Some(container), user_id, cols, rows, shell).await
 }
 
 async fn open_session_for(
     server: &Server,
     container: Option<&str>,
+    user_id: u64,
     cols: u16,
     rows: u16,
     shell: Option<&str>,
@@ -189,16 +228,5 @@ async fn open_session_for(
         "Terminal session opened"
     );
 
-    let ts = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis();
-    let ticket = format!("term-{}-{ts}", SEQ.fetch_add(1, Ordering::Relaxed));
-
-    tickets()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert(ticket.clone(), session);
-
-    Ok((ticket, listening_port))
+    Ok((issue_ticket(session, user_id), listening_port))
 }

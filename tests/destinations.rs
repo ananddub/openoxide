@@ -121,3 +121,98 @@ async fn a_destination_holding_backups_is_kept(app: Application) -> laravel::Res
 
     Ok(())
 }
+
+fn fields<'a>(extra: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a str)> {
+    let mut fields = vec![
+        ("name", "Encrypted"),
+        ("provider", "minio"),
+        ("bucket", "b"),
+        ("region", "us-east-1"),
+        ("endpoint", "https://minio.example.com"),
+        ("access_key", "AKIAEXAMPLE"),
+        ("secret_access_key", "super-secret-key"),
+    ];
+    fields.extend_from_slice(extra);
+    fields
+}
+
+#[laravel::test]
+async fn an_encrypting_destination_needs_a_long_enough_key(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+
+    for key in ["", "too-short"] {
+        app.post("/destinations")
+            .acting_as(&user)
+            .form(fields(&[("encryption_enabled", "true"), ("encryption_key", key)]))
+            .await
+            .assert_invalid(&["encryption_key"]);
+    }
+    assert!(!Destination::query().exists().await?);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_encryption_key_is_stored_hidden_and_never_replaced(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    app.post("/destinations")
+        .acting_as(&user)
+        .form(fields(&[
+            ("encryption_enabled", "true"),
+            ("encryption_key", "correct horse battery staple"),
+        ]))
+        .await
+        .assert_redirect_to("/destinations");
+    let destination = Destination::query().first().await?.unwrap();
+    let url = format!("/destinations/{}", destination.id);
+    assert!(destination.encryption_enabled);
+    assert_eq!(destination.passphrase(), Some("correct horse battery staple"));
+    assert!(!serde_json::to_string(&destination)?.contains("horse"));
+
+    app.patch(&url)
+        .acting_as(&user)
+        .json(serde_json::json!({ "encryption_key": "another key entirely!" }))
+        .await
+        .assert_status(laravel::http::StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Turning encryption off keeps the key, which older backups still need.
+    app.patch(&url)
+        .acting_as(&user)
+        .json(serde_json::json!({ "encryption_enabled": false }))
+        .await
+        .assert_redirect_to("/destinations");
+    let destination = Destination::find_or_fail(destination.id).await?;
+    assert!(!destination.encryption_enabled);
+    assert_eq!(destination.passphrase(), Some("correct horse battery staple"));
+    assert_eq!(destination.object_suffix(), "");
+    assert!(destination.readable("backups/one.tar.bin").is_ok());
+
+    app.patch(&url)
+        .acting_as(&user)
+        .json(serde_json::json!({ "encryption_enabled": true }))
+        .await
+        .assert_redirect_to("/destinations");
+    assert_eq!(Destination::find_or_fail(destination.id).await?.object_suffix(), ".bin");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn enabling_encryption_on_a_saved_destination_needs_a_key(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    app.post("/destinations")
+        .acting_as(&user)
+        .form(fields(&[]))
+        .await
+        .assert_redirect_to("/destinations");
+    let destination = Destination::query().first().await?.unwrap();
+
+    app.patch(format!("/destinations/{}", destination.id))
+        .acting_as(&user)
+        .json(serde_json::json!({ "encryption_enabled": true }))
+        .await
+        .assert_status(laravel::http::StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(!Destination::find_or_fail(destination.id).await?.encryption_enabled);
+
+    Ok(())
+}

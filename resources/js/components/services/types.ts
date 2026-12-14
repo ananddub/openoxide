@@ -36,22 +36,18 @@ export const COMPOSE_TABS: readonly ServiceTabId[] = [
     'Advanced',
 ];
 
-export const DATABASE_BASE_TABS: readonly ServiceTabId[] = [
+export const DATABASE_TABS: readonly ServiceTabId[] = [
     'General',
     'Architecture',
     'Deployments',
+    'Backups',
     'Logs',
     'Advanced',
 ];
 
 export function tabsForService(service: ServiceDetail): readonly ServiceTabId[] {
     if (service.kind === 'compose') return COMPOSE_TABS;
-    if (service.kind === 'database') {
-        const isRedis = (service.db_kind || '').toLowerCase() === 'redis';
-        return isRedis
-            ? DATABASE_BASE_TABS
-            : [...DATABASE_BASE_TABS.slice(0, 3), 'Backups', ...DATABASE_BASE_TABS.slice(3)];
-    }
+    if (service.kind === 'database') return DATABASE_TABS;
     return APP_TABS;
 }
 
@@ -190,6 +186,11 @@ export interface ServiceDomainItem {
     https: boolean;
     certificate_type: string;
     strip_path: boolean;
+    internal_path: string | null;
+    custom_cert_resolver: string | null;
+    custom_entrypoint: string | null;
+    /** Comma-separated Traefik middleware references. */
+    middlewares: string | null;
     service_name: string | null;
     created_at?: string;
     updated_at?: string;
@@ -235,8 +236,14 @@ export interface ServiceBackupItem {
     name: string;
     volume_name: string;
     prefix: string | null;
+    file_name: string | null;
+    database_name: string | null;
+    compose_service: string | null;
+    db_type: 'postgres' | 'mysql' | 'mariadb' | 'mongo' | null;
+    db_user: string | null;
     cron_expression: string;
     keep_latest: number;
+    turn_off: boolean;
     enabled: boolean;
     last_status: 'queued' | 'running' | 'succeeded' | 'failed' | null;
     last_run_at: string | null;
@@ -244,6 +251,23 @@ export interface ServiceBackupItem {
     last_object_key: string | null;
     created_at?: string;
     updated_at?: string;
+}
+
+export interface ServiceBackupRunItem {
+    id: number;
+    service_backup_id: number;
+    operation: 'backup' | 'restore';
+    status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
+    destination_id: number | null;
+    object_key: string | null;
+    size_bytes: number | null;
+    volume_name: string | null;
+    database_name: string | null;
+    pruned: boolean;
+    output: string | null;
+    started_at: string | null;
+    finished_at: string | null;
+    created_at: string;
 }
 
 export interface DeploymentItem {
@@ -263,9 +287,12 @@ export interface ScheduleItem {
     id: number;
     service_id: number | null;
     name: string;
+    description: string | null;
     cron_expression: string;
+    timezone: string | null;
     command: string;
     service_name: string | null;
+    shell_type: 'sh' | 'bash';
     enabled: boolean;
     last_status: string | null;
     last_output: string | null;

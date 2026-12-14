@@ -248,6 +248,13 @@ impl PanelPki {
             });
         }
         let panel = sign_panel_identity(&ca_cert, &ca_key, panel_sans)?;
+        // `panel.sans` goes first and comes back last: without it the pair is reissued, so a crash
+        // in between never leaves a certificate in use beside another one's key.
+        if let Err(error) = std::fs::remove_file(&sans)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(format!("remove {}: {error}", sans.display()));
+        }
         write_secret(&crt, &panel.cert)?;
         write_secret(&key, &panel.key)?;
         write_secret(&sans, &wanted)?;
@@ -311,14 +318,33 @@ fn san_list(sans: &[String]) -> Vec<SanType> {
     out
 }
 
+/// Writes an owner-only sibling and renames it over `path`, so readers never see a partial file.
 fn write_secret(path: &std::path::Path, contents: &str) -> Result<(), String> {
-    std::fs::write(path, contents).map_err(|e| format!("write {}: {e}", path.display()))?;
+    use std::io::Write;
+    static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+    let sequence = SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let mut staged = path.as_os_str().to_owned();
+    staged.push(format!(".{}.{sequence}.new", std::process::id()));
+    let staged = std::path::PathBuf::from(staged);
+
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    // A crashed process with the same id (containers reuse them) may have left one behind.
+    let _ = std::fs::remove_file(&staged);
+    let written = options
+        .open(&staged)
+        .and_then(|mut file| {
+            file.write_all(contents.as_bytes())?;
+            file.sync_all()
+        })
+        .and_then(|()| std::fs::rename(&staged, path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&staged);
     }
-    Ok(())
+    written.map_err(|e| format!("write {}: {e}", path.display()))
 }
 
 /// Persistence for the per-server sets, implemented by the application.

@@ -179,7 +179,7 @@ async fn run(schedule: &Schedule, run_id: &str) -> laravel::Result<Option<Finish
     if let (Some(target), Some(service_id)) = (&schedule.service_name, schedule.service_id) {
         let service = Service::query().find_or_fail(service_id).await?;
         let finished = tokio::select! {
-            finished = run_in_container(&executor, &service, target, &schedule.command, run_id) => finished,
+            finished = run_in_container(&executor, &service, target, schedule, run_id) => finished,
             () = cancelled(run_id) => {
                 kill_in_container(&executor, run_id).await;
                 return Ok(None);
@@ -239,7 +239,7 @@ pub async fn run_in_container(
     executor: &CommandExecutor,
     service: &Service,
     target: &str,
-    command: &str,
+    schedule: &Schedule,
     run_id: &str,
 ) -> Finished {
     let docker = OsCli::new(executor).docker();
@@ -275,7 +275,8 @@ pub async fn run_in_container(
     Finished::from_exec(
         containers
             .exec(&container.id)
-            .run_tracked(run_marker(run_id), command)
+            .shell_kind(schedule.shell_type.into())
+            .run_tracked(run_marker(run_id), &schedule.command)
             .await,
     )
 }

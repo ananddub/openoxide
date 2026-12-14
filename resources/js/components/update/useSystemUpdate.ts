@@ -49,6 +49,8 @@ export type Connection = 'ok' | 'reconnecting' | 'signed_out';
 export const isActive = (run: UpdateRun | null | undefined) =>
     !!run && !['completed', 'rolled_back', 'failed'].includes(run.phase);
 
+export const tagged = (version: string) => (version.startsWith('v') ? version : `v${version}`);
+
 const POLL_MS = 2000;
 const REOPEN_KEY = 'openoxide.updateSheet';
 

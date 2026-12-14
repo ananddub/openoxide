@@ -7,7 +7,7 @@ import { FormErrors } from '../shared/FormErrors';
 import { GitSourceFields } from '../shared/GitSourceFields';
 import { Button } from '../ui/button';
 import { SearchSelect } from '../ui/search-select';
-import { YamlCodeEditor } from '../YamlCodeEditor';
+import { YamlCodeEditor } from '../lazy';
 import { SettingsSheet, SheetField, SheetGroup } from './SettingsSheet';
 import { baseUpdatePayload, type GitProviderItem, INPUT_CLS, type RegistryItem, type ServiceDetail } from './types';
 import { registryOption } from '../shared/ResourceIcons';

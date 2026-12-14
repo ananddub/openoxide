@@ -166,6 +166,8 @@ const ACTION_LABELS: Record<string, string> = {
     'infra.proxy_stopped': 'Stopped proxy',
     'infra.traefik_file_updated': 'Updated Traefik file',
     'notification.channel_created': 'Added notification channel',
+    'panel.backup_updated': 'Updated panel backup',
+    'panel.backup_run': 'Ran panel backup',
 };
 
 function humanizeAction(action: string): { label: string; dot: string } {

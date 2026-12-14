@@ -3,7 +3,7 @@ use laravel::prelude::*;
 use laravel::routing::resource;
 
 use crate::http::handlers::{deployment_rollbacks, deployments, projects, templates};
-use crate::routes::{analytics_sync_limit, backup_limit, deploy_limit};
+use crate::routes::{analytics_sync_limit, backup_limit, backup_listing_limit, deploy_limit};
 
 pub fn routes(route: &mut Router) {
     route.get("/templates", templates::index);
@@ -121,6 +121,12 @@ pub fn routes(route: &mut Router) {
             projects::backup_restores::store,
         )
         .middleware(backup_limit());
+    route
+        .get(
+            "/service-backups/{service_backup}/objects",
+            projects::backup_objects::index,
+        )
+        .middleware(backup_listing_limit());
     route.patch(
         "/service-backups/{service_backup}",
         projects::service_resources::update_backup,

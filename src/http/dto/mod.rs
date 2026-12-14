@@ -40,6 +40,7 @@ pub mod infra;
 pub mod mail_providers;
 pub mod notifications;
 pub mod pagination;
+pub mod panel_backups;
 pub mod projects;
 pub mod registries;
 pub mod schedules;

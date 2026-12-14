@@ -297,3 +297,28 @@ async fn the_submodule_setting_reaches_the_deploy_plan(app: Application) -> lara
     assert!(submodules(&service));
     Ok(())
 }
+
+#[laravel::test]
+async fn a_mount_needs_a_real_volume_name_and_its_own_container_path(app: Application) -> laravel::Result<()> {
+    let (user, service) = service(ServiceKind::App).await?;
+    let url = format!("/services/{}/mounts", service.id);
+    let volume = |source: &str| serde_json::json!({ "mount_type": "volume", "source": source, "target": "/data" });
+
+    app.post(&url)
+        .acting_as(&user)
+        .json(volume("/var/data"))
+        .await
+        .assert_invalid(&["source"]);
+    app.post(&url)
+        .acting_as(&user)
+        .json(volume("app_data"))
+        .await
+        .assert_redirect_to(format!("/services/{}", service.id));
+    app.post(&url)
+        .acting_as(&user)
+        .json(volume("other_data"))
+        .await
+        .assert_invalid(&["target"]);
+
+    Ok(())
+}

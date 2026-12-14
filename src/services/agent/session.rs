@@ -173,7 +173,8 @@ impl Session {
             .unwrap_or_default();
 
         for mut service in services {
-            match stats.iter().find(|stat| stat.service_id == service.id) {
+            let service_id = service.id;
+            let result = match stats.iter().find(|stat| stat.service_id == service.id) {
                 Some(stat) => {
                     update!(service {
                         stats_cpu_percent: Some(stat.cpu_percent),
@@ -182,7 +183,6 @@ impl Session {
                         stats_at: Some(laravel::now()),
                     })
                     .await
-                    .ok();
                 }
                 None if service.stats_at.is_some() => {
                     update!(service {
@@ -192,9 +192,11 @@ impl Session {
                         stats_at: None::<laravel::time::Timestamp>,
                     })
                     .await
-                    .ok();
                 }
-                None => {}
+                None => continue,
+            };
+            if let Err(error) = result {
+                tracing::warn!(service_id, %error, "Could not record service stats");
             }
         }
     }
@@ -299,7 +301,7 @@ impl Session {
                 _ => AgentCommandStatus::Running,
             };
             // Matching the status read above keeps a concurrent cancel or expiry from being undone...
-            update!(AgentCommand::query().filter(
+            let flushed = update!(AgentCommand::query().filter(
                 AgentCommand::id.eq(id)
                     & AgentCommand::owner.eq(self.owner.as_str())
                     & AgentCommand::status.eq(command.status)
@@ -308,8 +310,10 @@ impl Session {
                 output: Some(output),
                 updated_at: laravel::now(),
             })
-            .await
-            .ok();
+            .await;
+            if let Err(error) = flushed {
+                tracing::warn!(command_id = id, %error, "Could not store command output");
+            }
         }
     }
 
@@ -330,7 +334,7 @@ impl Session {
             AgentCommandStatus::Failed
         };
 
-        update!(AgentCommand::query().filter(
+        let finished = update!(AgentCommand::query().filter(
             AgentCommand::id.eq(id)
                 & AgentCommand::owner.eq(self.owner.as_str())
                 & AgentCommand::status.is_in(AgentCommandStatus::IN_FLIGHT)
@@ -341,8 +345,10 @@ impl Session {
             finished_at: Some(laravel::now()),
             updated_at: laravel::now(),
         })
-        .await
-        .ok();
+        .await;
+        if let Err(error) = finished {
+            tracing::error!(command_id = id, exit, %error, "Could not record the command result");
+        }
     }
 
     pub(super) async fn finish(&mut self) {
@@ -356,7 +362,7 @@ impl Session {
 
         let server = &mut self.server;
         let keep_updating = server.agent_status == AgentStatus::Updating;
-        update!(server {
+        let disconnected = update!(server {
             agent_instance_id: None::<String>,
             agent_status: if keep_updating {
                 AgentStatus::Updating
@@ -364,8 +370,10 @@ impl Session {
                 AgentStatus::Disconnected
             },
         })
-        .await
-        .ok();
+        .await;
+        if let Err(error) = disconnected {
+            tracing::error!(server_id = self.server.id, %error, "Could not mark the agent disconnected");
+        }
 
         let _ = AgentStatusChanged {
             server_id: self.server.id,

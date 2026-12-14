@@ -158,7 +158,9 @@ export function CopyValue({ value }: { value: string }) {
                     setTimeout(() => setCopied(false), 1400);
                 });
             }}
-            className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground hover:text-foreground"
+            className={`inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground transition-opacity hover:text-foreground focus-visible:opacity-100 group-hover/row:opacity-100 ${
+                copied ? 'opacity-100' : 'opacity-0'
+            }`}
         >
             {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
         </button>

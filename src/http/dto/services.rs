@@ -1,7 +1,8 @@
 use laravel::validation::{Field, RuleError, Sometimes, ValidationRule};
 use serde::Serialize;
 
-use crate::models::{Schedule, Service, ServiceKind};
+use crate::http::dto::schedules::{CronExpression, TimeZoneName};
+use crate::models::{Schedule, ScheduleShell, Service, ServiceKind};
 use crate::services::routing::valid_host;
 
 fn default_port() -> i32 {
@@ -249,6 +250,10 @@ pub struct SaveServiceDomain {
     #[serde(default)]
     pub strip_path: bool,
     pub internal_path: Option<String>,
+    pub custom_cert_resolver: Option<String>,
+    pub custom_entrypoint: Option<String>,
+    #[serde(default)]
+    pub middlewares: Vec<String>,
     pub service_name: Option<String>,
 }
 
@@ -308,33 +313,166 @@ pub struct UpdateServiceSecurity {
     pub password: Option<String>,
 }
 
+/// A text value made of the given characters, not starting with punctuation that a command line or
+/// an object key could read as something else.
+fn is_word(value: &str, extra: &str, max: usize) -> bool {
+    value.len() <= max
+        && value.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+        && value.chars().all(|c| c.is_ascii_alphanumeric() || extra.contains(c))
+}
+
+fn check(field: &Field<'_>, valid: impl Fn(&str) -> bool, message: &'static str) -> Result<(), RuleError> {
+    match field.value.and_then(|value| value.as_str()) {
+        Some(value) if valid(value) => Ok(()),
+        _ => Err(field.reject(message)),
+    }
+}
+
+/// No dots: retention tells backups apart by everything after the first one.
+pub struct BackupFileName;
+
+impl ValidationRule for BackupFileName {
+    async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
+        check(
+            field,
+            |value| is_word(value, "_-", 64),
+            "Use up to 64 letters, numbers, hyphens and underscores.",
+        )
+    }
+}
+
+pub struct KeyPrefix;
+
+impl ValidationRule for KeyPrefix {
+    async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
+        check(
+            field,
+            |value| {
+                value.len() <= 200
+                    && !value.starts_with('-')
+                    && value.trim_matches('/').split('/').all(|part| {
+                        !matches!(part, "" | "." | "..")
+                            && part.chars().all(|c| c.is_ascii_alphanumeric() || "._-=".contains(c))
+                    })
+            },
+            "Use folder names of letters, numbers, dots, hyphens and underscores, separated by `/`.",
+        )
+    }
+}
+
+/// The key of an object already in the bucket, which other tools may have named.
+pub struct ObjectKey;
+
+impl ValidationRule for ObjectKey {
+    async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
+        check(
+            field,
+            |value| {
+                !value.starts_with(['/', '-'])
+                    && !value.chars().any(char::is_control)
+                    && value.split('/').all(|part| !matches!(part, "" | "." | ".."))
+            },
+            "Enter the object's full key inside the bucket.",
+        )
+    }
+}
+
+pub struct DatabaseName;
+
+impl ValidationRule for DatabaseName {
+    async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
+        check(
+            field,
+            |value| is_word(value, "_-", 64),
+            "Use up to 64 letters, numbers, hyphens and underscores.",
+        )
+    }
+}
+
+pub struct ComposeServiceName;
+
+impl ValidationRule for ComposeServiceName {
+    async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
+        check(
+            field,
+            |value| is_word(value, "_.-", 120),
+            "Enter a service name from the compose file.",
+        )
+    }
+}
+
 #[laravel::input]
 #[validate(authenticated)]
 pub struct SaveServiceBackup {
     pub destination_id: Option<u64>,
     #[validate(required, max_length(120))]
     pub name: String,
-    #[validate(required, max_length(255))]
-    pub volume_name: String,
+    #[validate(required_without(compose_service), max_length(255))]
+    pub volume_name: Option<String>,
+    #[validate(KeyPrefix)]
     pub prefix: Option<String>,
+    #[validate(BackupFileName)]
+    pub file_name: Option<String>,
+    #[validate(DatabaseName)]
+    pub database_name: Option<String>,
+    #[validate(ComposeServiceName)]
+    pub compose_service: Option<String>,
+    #[validate(required_with(compose_service), one_of("postgres", "mysql", "mariadb", "mongo"))]
+    pub db_type: Option<String>,
+    #[validate(max_length(64))]
+    pub db_user: Option<String>,
+    // Blank keeps the stored password.
+    #[validate(max_length(255))]
+    pub db_password: Option<String>,
     #[serde(default = "default_cron")]
+    #[validate(max_length(64), CronExpression)]
     pub cron_expression: String,
     #[serde(default = "default_keep_latest")]
+    #[validate(between(0, 1000))]
     pub keep_latest: i32,
+    #[serde(default)]
+    pub turn_off: bool,
     #[serde(default = "default_true")]
     pub enabled: bool,
+}
+
+/// Everything left out comes from the rule: its last backup, destination, volume and database.
+#[laravel::input]
+#[validate(authenticated)]
+pub struct RestoreServiceBackup {
+    pub destination_id: Option<u64>,
+    #[validate(max_length(1024), ObjectKey)]
+    pub object_key: Option<String>,
+    #[validate(max_length(255))]
+    pub volume_name: Option<String>,
+    #[validate(DatabaseName)]
+    pub database_name: Option<String>,
+}
+
+#[laravel::query]
+pub struct BackupObjectsQuery {
+    pub destination_id: Option<u64>,
+    #[validate(KeyPrefix)]
+    pub folder: Option<String>,
 }
 
 #[laravel::input]
 pub struct SaveServiceSchedule {
     #[validate(required, max_length(120))]
     pub name: String,
-    #[validate(required, max_length(120))]
+    #[validate(required, max_length(64), CronExpression)]
     pub cron_expression: String,
+    #[validate(max_length(500))]
+    pub description: Option<String>,
+    #[validate(max_length(64), TimeZoneName)]
+    pub timezone: Option<String>,
     #[validate(required, max_length(500))]
     pub command: String,
     #[validate(max_length(120))]
     pub service_name: Option<String>,
+    /// Left out, an edited schedule keeps its shell and a new one uses `sh`.
+    #[serde(default)]
+    pub shell_type: Option<ScheduleShell>,
     #[serde(default = "default_true")]
     pub enabled: bool,
 }

@@ -20,6 +20,8 @@ pub mod mail_providers;
 pub mod notification_channels;
 pub mod notification_reads;
 pub mod notifications;
+pub mod panel_backup_runs;
+pub mod panel_backups;
 pub mod projects;
 pub mod registries;
 pub mod schedule_cancellations;

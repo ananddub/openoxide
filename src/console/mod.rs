@@ -8,10 +8,10 @@ use laravel::schedule::{self, Schedule};
 
 use crate::actions;
 use crate::jobs::{
-    BackupOperation, CheckAgentHeartbeat, PruneAgentCommands, PruneAuditLogs, PruneDeployments, PruneServerMetrics,
+    CheckAgentHeartbeat, PruneAgentCommands, PruneAuditLogs, PruneDeployments, PruneServerMetrics,
     PruneServiceAnalytics, ReconcileAgentVersions, SyncAccessLogs,
 };
-use crate::models::{Schedule as UserSchedule, Service, ServiceBackup, ServiceDomain};
+use crate::models::{PanelBackup, Schedule as UserSchedule, Service, ServiceBackup, ServiceDomain};
 
 #[schedule::tasks]
 fn schedule(schedule: &mut Schedule) {
@@ -31,6 +31,12 @@ fn schedule(schedule: &mut Schedule) {
         .call(queue_due_backups)
         .every_minute()
         .name("service-backups")
+        .without_overlapping()
+        .on_one_runner();
+    schedule
+        .call(queue_due_panel_backup)
+        .every_minute()
+        .name("panel-backup")
         .without_overlapping()
         .on_one_runner();
     schedule
@@ -61,7 +67,8 @@ pub async fn queue_due_schedules() -> laravel::Result<()> {
         .await?;
 
     for schedule in enabled {
-        if !is_due(&schedule.cron_expression, now.timestamp().as_second()) {
+        let timezone = schedule.timezone.as_deref().unwrap_or("UTC");
+        if !is_due_in(&schedule.cron_expression, timezone, now.timestamp().as_second()) {
             continue;
         }
         // One schedule still running (409) or failing to queue must not hold back the rest.
@@ -84,9 +91,27 @@ pub async fn queue_due_backups() -> laravel::Result<()> {
         if !is_due(&backup.cron_expression, now.timestamp().as_second()) {
             continue;
         }
-        if let Err(error) = actions::backups::queue(backup.id, BackupOperation::Backup).await {
+        if let Err(error) = actions::backups::queue_backup(backup.id).await {
             tracing::warn!(backup_id = backup.id, %error, "scheduled backup was not queued");
         }
+    }
+
+    Ok(())
+}
+
+pub async fn queue_due_panel_backup() -> laravel::Result<()> {
+    let now = laravel::now();
+    let Some(backup) = PanelBackup::query()
+        .filter(PanelBackup::enabled.eq(true))
+        .first()
+        .await?
+    else {
+        return Ok(());
+    };
+    if is_due(&backup.cron_expression, now.timestamp().as_second())
+        && let Err(error) = actions::backups::queue_panel(backup.id).await
+    {
+        tracing::warn!(%error, "scheduled panel backup was not queued");
     }
 
     Ok(())
@@ -114,8 +139,18 @@ pub async fn queue_access_log_syncs() -> laravel::Result<()> {
     Ok(())
 }
 
+/// Whether `expression` is a five-field cron expression [`is_due`] can read.
+pub fn is_cron(expression: &str) -> bool {
+    expression.split_whitespace().count() == 5 && cronexpr::parse_crontab(&format!("{expression} UTC")).is_ok()
+}
+
 /// Whether a five-field UTC cron expression matches the minute containing `unix_seconds`.
 pub fn is_due(expression: &str, unix_seconds: i64) -> bool {
+    is_due_in(expression, "UTC", unix_seconds)
+}
+
+/// As `is_due`, reading the expression in an IANA time zone.
+pub fn is_due_in(expression: &str, timezone: &str, unix_seconds: i64) -> bool {
     let fields: Vec<&str> = expression.split_whitespace().collect();
     let [minute, hour, day, month, weekday] = fields[..] else {
         return false;
@@ -131,7 +166,7 @@ pub fn is_due(expression: &str, unix_seconds: i64) -> bool {
     };
 
     day_fields.into_iter().any(|(day, weekday)| {
-        cronexpr::parse_crontab(&format!("{minute} {hour} {day} {month} {weekday} UTC"))
+        cronexpr::parse_crontab(&format!("{minute} {hour} {day} {month} {weekday} {timezone}"))
             .is_ok_and(|crontab| crontab.matches(at).unwrap_or(false))
     })
 }

@@ -85,6 +85,8 @@ pub async fn create_script(
         server_id: Some(server.id),
         name: &form.name,
         cron_expression: &form.cron_expression,
+        description: form.description.as_deref(),
+        timezone: form.timezone.as_deref(),
         command: "",
         script: Some(form.script.as_str()),
         enabled: form.enabled,

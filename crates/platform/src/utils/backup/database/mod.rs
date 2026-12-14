@@ -1,4 +1,4 @@
-pub use destination::S3Destination;
+pub use destination::{ENCRYPTED_SUFFIX, S3Destination};
 pub use dumper::{ContainerTarget, DatabaseDumper, DbCredentials};
 pub use runner::{BackupRunner, Scratch};
 

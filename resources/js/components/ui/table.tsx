@@ -1,5 +1,8 @@
 import {
     Activity,
+    ArrowDown,
+    ArrowUp,
+    ArrowUpDown,
     AtSign,
     Boxes,
     Calendar,
@@ -434,8 +437,14 @@ export function Th({
     minWidth,
     className,
     icon,
+    sorted,
+    onSort,
 }: {
     children?: ReactNode;
+    /** The direction this column is sorted in, if it is the sorted one. */
+    sorted?: 'asc' | 'desc';
+    /** Makes the label a sort toggle. */
+    onSort?: () => void;
     /** Overrides the icon inferred from the label. */
     icon?: ReactNode;
     first?: boolean;
@@ -459,6 +468,7 @@ export function Th({
     const effective = last && columns?.customized ? undefined : (current ?? width);
     const effectiveMinWidth = minWidth ?? (width !== undefined ? Math.min(MIN_COLUMN_WIDTH, width) : MIN_COLUMN_WIDTH);
     const isActions = typeof children === 'string' && children.trim().toLowerCase() === 'actions';
+    const SortIcon = sorted === 'asc' ? ArrowUp : sorted === 'desc' ? ArrowDown : ArrowUpDown;
 
     const startResize = (event: PointerEvent<HTMLSpanElement>) => {
         const th = ref.current;
@@ -500,6 +510,7 @@ export function Th({
             ref={ref}
             scope="col"
             title={isActions ? 'Actions' : undefined}
+            aria-sort={sorted === 'asc' ? 'ascending' : sorted === 'desc' ? 'descending' : undefined}
             style={effective ? { width: effective, minWidth: effectiveMinWidth } : { minWidth: effectiveMinWidth }}
             className={cx(
                 'group/th relative h-9 border-r-[0.5px] border-b-[0.5px] border-(--table-edge) border-r-(--table-edge-cell) bg-[color-mix(in_srgb,var(--foreground)_3%,var(--background))] pr-4 align-middle text-xs/4 font-medium whitespace-nowrap text-muted-foreground select-none last:border-r-0 last:pr-5',
@@ -521,7 +532,18 @@ export function Th({
                 ) : (
                     <>
                         {icon ?? headerIcon(children)}
-                        <span className="truncate">{children}</span>
+                        {onSort ? (
+                            <button
+                                type="button"
+                                onClick={onSort}
+                                className="flex min-w-0 cursor-pointer items-center gap-1 hover:text-foreground"
+                            >
+                                <span className="truncate">{children}</span>
+                                <SortIcon aria-hidden className="size-3 shrink-0" />
+                            </button>
+                        ) : (
+                            <span className="truncate">{children}</span>
+                        )}
                     </>
                 )}
             </span>
@@ -717,7 +739,7 @@ export function TableFooter({
 
                 {pageNumbers.map((item) =>
                     typeof item === 'string' ? (
-                        <span key={item} className="px-1.5 text-xs text-muted-foreground/70 select-none">
+                        <span key={item} className="px-1.5 text-xs text-muted-foreground select-none">
                             …
                         </span>
                     ) : (

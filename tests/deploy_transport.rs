@@ -558,3 +558,204 @@ async fn failed_hook_explains_lost_worker_without_blank_line(_app: Application) 
     );
     Ok(())
 }
+
+/// Like [`answer_commands_with`], but a command `reply` returns `None` for is never answered.
+/// Runs `during` once, when the first such command arrives.
+async fn answer_until_settled(
+    server_id: u64,
+    deployment_id: u64,
+    reply: impl Fn(&str) -> Option<(i32, String)>,
+    during: impl AsyncFnOnce() -> laravel::Result<()>,
+) -> laravel::Result<()> {
+    let mut during = Some(during);
+    loop {
+        let pending = AgentCommand::query()
+            .filter(AgentCommand::server_id.eq(server_id))
+            .filter(AgentCommand::status.eq(AgentCommandStatus::Pending))
+            .get()
+            .await?;
+        for mut command in pending {
+            let Some((exit_code, output)) = reply(&command.payload) else {
+                if let Some(during) = during.take() {
+                    during().await?;
+                }
+                continue;
+            };
+            let status = match exit_code {
+                0 => AgentCommandStatus::Succeeded,
+                _ => AgentCommandStatus::Failed,
+            };
+            update!(command {
+                status: status,
+                exit_code: Some(exit_code),
+                output: Some(output.as_str()),
+                finished_at: Some(laravel::now()),
+            })
+            .await?;
+        }
+        let deployment = Deployment::query().find_or_fail(deployment_id).await?;
+        if matches!(
+            deployment.status,
+            DeploymentStatus::Succeeded | DeploymentStatus::Failed
+        ) {
+            return Ok(());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+}
+
+/// The host's side of a rollout: `replacing` says whether a container is already there.
+struct Host {
+    name: String,
+    replacing: bool,
+    renamed: std::cell::Cell<bool>,
+    started: std::cell::Cell<bool>,
+}
+
+impl Host {
+    fn new(service_id: u64, replacing: bool) -> Self {
+        Self {
+            name: format!("openoxide-svc-{service_id}"),
+            replacing,
+            renamed: Default::default(),
+            started: Default::default(),
+        }
+    }
+
+    /// The new container never reports whether it is ready.
+    fn reply(&self, payload: &str) -> Option<(i32, String)> {
+        let name = &self.name;
+        if payload.contains(r#""inspect""#) && payload.contains(".State.Status") {
+            return None;
+        }
+        self.renamed.set(self.renamed.get() || payload.contains(r#""rename""#));
+        self.started.set(self.started.get() || payload.contains(r#""run""#));
+        let output = if payload.contains(&format!("name=^/{name}-previous$")) {
+            self.renamed.get().then(|| format!("{name}-previous"))
+        } else if payload.contains(&format!("name=^/{name}$")) {
+            (self.replacing || self.started.get()).then(|| name.clone())
+        } else {
+            None
+        };
+        Some((0, output.unwrap_or_default()))
+    }
+
+    fn restores(&self, payload: &str) -> bool {
+        payload.contains(&format!(r#""rename","{}-previous""#, self.name))
+    }
+}
+
+/// Deploys and cancels once the new container is starting, then waits for the job to stop.
+async fn cancel_mid_rollout(
+    app: &Application,
+    f: &Fixture,
+    reply: impl Fn(&str) -> Option<(i32, String)>,
+) -> laravel::Result<String> {
+    let job = DeployService {
+        deployment_id: f.deployment.id,
+    };
+    let cancel = async || {
+        app.post(format!("/deployments/{}/cancel", f.deployment.id))
+            .acting_as(&f.user)
+            .await
+            .assert_redirect();
+        Ok(())
+    };
+    let result = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        tokio::select! {
+            result = job.handle() => result,
+            // A cancelled deployment never becomes succeeded or failed, so this only answers.
+            answered = answer_until_settled(f.server.id, f.deployment.id, reply, cancel) => answered,
+        }
+    })
+    .await
+    .expect("the job should stop once cancelled");
+    result?;
+
+    let deployment = Deployment::query().find_or_fail(f.deployment.id).await?;
+    assert_eq!(deployment.status, DeploymentStatus::Cancelled);
+    Ok(deployment.logs.unwrap_or_default())
+}
+
+#[laravel::test]
+async fn cancelling_a_first_rollout_removes_the_new_container(app: Application) -> laravel::Result<()> {
+    let f = fixture("cancel-first", true, ServerTransport::Auto).await?;
+    let host = Host::new(f.service.id, false);
+
+    let logs = cancel_mid_rollout(&app, &f, |payload| host.reply(payload)).await?;
+
+    let commands = payloads(f.server.id).await?;
+    let run = commands.iter().position(|p| p.contains(r#""run""#)).expect("started");
+    let removal = format!(r#""rm","--force","{}""#, host.name);
+    assert!(commands[run..].iter().any(|p| p.contains(&removal)), "{commands:?}");
+    assert!(logs.contains("Removed the new container"), "{logs}");
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_failed_restore_after_cancel_is_logged_for_the_user(app: Application) -> laravel::Result<()> {
+    let f = fixture("cancel-restore-fails", true, ServerTransport::Auto).await?;
+    let host = Host::new(f.service.id, true);
+
+    let logs = cancel_mid_rollout(&app, &f, |payload| {
+        if host.restores(payload) {
+            return Some((1, "name is already in use".to_string()));
+        }
+        host.reply(payload)
+    })
+    .await?;
+
+    assert!(logs.contains("Could not undo the rollout"), "{logs}");
+    assert!(logs.contains("restoring the previous container failed"), "{logs}");
+    Ok(())
+}
+
+fn short_restore() -> Application {
+    app::testing::configure()
+        .with_env("DEPLOY_RESTORE_TIMEOUT_SECS", "3")
+        .create()
+}
+
+#[laravel::test(app = short_restore)]
+async fn a_restore_that_hangs_is_given_up_on(app: Application) -> laravel::Result<()> {
+    let f = fixture("cancel-restore-hangs", true, ServerTransport::Auto).await?;
+    let host = Host::new(f.service.id, true);
+
+    let logs = cancel_mid_rollout(&app, &f, |payload| {
+        host.reply(payload).filter(|_| !host.restores(payload))
+    })
+    .await?;
+
+    assert!(logs.contains("restoring timed out after 3s"), "{logs}");
+    Ok(())
+}
+
+fn short_deploy() -> Application {
+    app::testing::configure()
+        .with_env("DEPLOY_JOB_TIMEOUT_SECS", "10")
+        .create()
+}
+
+#[laravel::test(app = short_deploy)]
+async fn a_deploy_that_times_out_mid_swap_restores_the_previous_container(_app: Application) -> laravel::Result<()> {
+    let f = fixture("swap-timeout", true, ServerTransport::Auto).await?;
+    let host = Host::new(f.service.id, true);
+    let job = DeployService {
+        deployment_id: f.deployment.id,
+    };
+
+    let answers = answer_until_settled(f.server.id, f.deployment.id, |p| host.reply(p), async || Ok(()));
+    let (result, answered) = tokio::join!(job.handle(), answers);
+    result?;
+    answered?;
+
+    let deployment = Deployment::query().find_or_fail(f.deployment.id).await?;
+    assert_eq!(deployment.status, DeploymentStatus::Failed);
+    let logs = deployment.logs.unwrap_or_default();
+    assert!(logs.contains("Restored the previous container"), "{logs}");
+    assert!(logs.contains("Deployment timed out after 10s."), "{logs}");
+    let commands = payloads(f.server.id).await?;
+    let restore = commands.iter().position(|p| host.restores(p)).expect("renamed back");
+    assert!(commands[restore..].iter().any(|p| p.contains(r#""start""#)));
+    Ok(())
+}

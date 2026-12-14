@@ -82,8 +82,14 @@ fn input(provider: &DnsProvider, zone: &DnsZone, form: &SaveDnsRecord) -> larave
     if !supported.contains(&form.record_type.as_str()) {
         invalid!(record_type => "This provider does not support that record type.");
     }
-    let proxied = form.proxied.unwrap_or(false);
-    if let (Some(kind), Some(ttl)) = (kind, form.ttl.filter(|ttl| *ttl > 0 && !proxied)) {
+    let cloudflare = kind == Some(dns::Kind::Cloudflare);
+    let proxied =
+        cloudflare && matches!(form.record_type.as_str(), "A" | "AAAA" | "CNAME") && form.proxied.unwrap_or(false);
+    // Cloudflare spells Auto as a TTL of 1, which its cached records carry back.
+    let ttl = form
+        .ttl
+        .filter(|ttl| *ttl > 0 && !proxied && !(cloudflare && *ttl == 1));
+    if let (Some(kind), Some(ttl)) = (kind, ttl) {
         let (min, max) = kind.ttl_range();
         if ttl < min {
             invalid!(ttl => format!("The minimum TTL for this provider is {min} seconds."));
@@ -93,10 +99,11 @@ fn input(provider: &DnsProvider, zone: &DnsZone, form: &SaveDnsRecord) -> larave
         }
     }
 
-    let typed = form.name.as_deref().unwrap_or("").trim().trim_end_matches('.');
-    let name = if typed.is_empty() || typed == "@" {
+    let typed = form.name.trim().trim_end_matches('.');
+    let (lower, apex) = (typed.to_ascii_lowercase(), zone.name.to_ascii_lowercase());
+    let name = if typed.is_empty() || typed == "@" || lower == apex {
         zone.name.clone()
-    } else if typed == zone.name || typed.ends_with(&format!(".{}", zone.name)) {
+    } else if lower.ends_with(&format!(".{apex}")) {
         typed.to_string()
     } else {
         format!("{typed}.{}", zone.name)
@@ -105,9 +112,9 @@ fn input(provider: &DnsProvider, zone: &DnsZone, form: &SaveDnsRecord) -> larave
     Ok(dns::RecordInput {
         record_type: form.record_type.clone(),
         name,
-        content: form.content.clone(),
-        ttl: form.ttl.filter(|ttl| *ttl > 0),
-        proxied: form.proxied.unwrap_or(false),
+        content: form.content.trim().to_string(),
+        ttl,
+        proxied,
     })
 }
 

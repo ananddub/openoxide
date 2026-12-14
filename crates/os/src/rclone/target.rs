@@ -5,6 +5,13 @@ pub enum RcloneTarget {
     Local {
         path: String,
     },
+    /// Client-side encryption over another target, which names the root of the encrypted tree.
+    /// Object names stay readable; rclone stores each one with a `.bin` suffix.
+    Crypt {
+        wrapped: Box<RcloneTarget>,
+        passphrase: String,
+        path: String,
+    },
     S3 {
         provider: String,
         access_key_id: String,
@@ -75,6 +82,21 @@ impl RcloneTarget {
         let mut envs = HashMap::new();
         match self {
             Self::Local { path } => (path.clone(), envs),
+            Self::Crypt {
+                wrapped,
+                passphrase,
+                path,
+            } => {
+                let name = format!("{}_crypt", prefix);
+                let (remote, wrapped_envs) = wrapped.compile(&format!("{}_wrapped", prefix));
+                envs.extend(wrapped_envs);
+                let upper = name.to_uppercase();
+                envs.insert(format!("RCLONE_CONFIG_{upper}_TYPE"), "crypt".to_string());
+                envs.insert(format!("RCLONE_CONFIG_{upper}_REMOTE"), remote);
+                envs.insert(format!("RCLONE_CONFIG_{upper}_PASSWORD"), obscure_secret(passphrase));
+                envs.insert(format!("RCLONE_CONFIG_{upper}_FILENAME_ENCRYPTION"), "off".to_string());
+                (format!("{}:{}", name, path.trim_start_matches('/')), envs)
+            }
             Self::S3 {
                 provider,
                 access_key_id,
@@ -309,4 +331,25 @@ fn obscure_password(password: &str) -> String {
         return obscured.trim().to_string();
     }
     password.to_string()
+}
+
+/// The key `rclone obscure` uses. It only keeps a password from being read at a glance.
+const OBSCURE_KEY: [u8; 32] = [
+    0x9c, 0x93, 0x5b, 0x48, 0x73, 0x0a, 0x55, 0x4d, 0x6b, 0xfd, 0x7c, 0x63, 0xc8, 0x86, 0xa9, 0x2b, 0xd3, 0x90, 0x19,
+    0x8e, 0xb8, 0x12, 0x8a, 0xfb, 0xf4, 0xde, 0x16, 0x2b, 0x8b, 0x95, 0xf6, 0x38,
+];
+
+/// `rclone obscure` without the rclone binary. A passphrase handed over unobscured could be silently
+/// read back as a different key, so there is no plaintext fallback.
+pub fn obscure_secret(secret: &str) -> String {
+    use aes::cipher::{KeyIvInit, StreamCipher};
+    use base64::Engine;
+
+    let mut iv = [0u8; 16];
+    getrandom::fill(&mut iv).expect("the operating system provides randomness");
+    let mut data = secret.as_bytes().to_vec();
+    ctr::Ctr128BE::<aes::Aes256>::new(&OBSCURE_KEY.into(), &iv.into()).apply_keystream(&mut data);
+    let mut obscured = iv.to_vec();
+    obscured.extend(data);
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(obscured)
 }

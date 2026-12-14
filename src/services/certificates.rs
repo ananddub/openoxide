@@ -3,7 +3,6 @@
 use cronexpr::jiff;
 use laravel::time::Timestamp;
 use os::OsCli;
-use os::exec::CommandExecutor;
 use os::file::FileMode;
 use rcgen::{CertificateParams, KeyPair, date_time_ymd};
 use x509_parser::pem::parse_x509_pem;
@@ -88,7 +87,6 @@ pub async fn install(server: &Server, certificate: &Certificate) -> Result<(), S
     let name = name(certificate.id);
     let dir = format!("{TRAEFIK_HOST_DIR}/certs/{name}");
     let dynamic = format!("{TRAEFIK_HOST_DIR}/dynamic");
-    // The key's directory is private because the gRPC host's `tee` cannot set a file mode.
     let private = FileMode::OwnerReadWriteExecute;
     for (path, mode) in [(&dir, Some(private)), (&dynamic, None)] {
         let create = cli.dir_api().dir(path.as_str()).create().with_parents();
@@ -114,31 +112,16 @@ pub async fn install(server: &Server, certificate: &Certificate) -> Result<(), S
         (format!("{dynamic}/{name}.yml"), tls_config(certificate.id), public),
     ];
     for (path, content, mode) in files {
-        write(&executor, &cli, &path, &content, mode)
+        cli.file_api()
+            .file(path.as_str())
+            .write_stdin()
+            .atomic()
+            .mode(mode)
+            .execute(content)
             .await
             .map_err(|error| format!("Could not write {path}: {error}"))?;
     }
     Ok(())
-}
-
-/// Atomic with the file's mode over SSH; the gRPC host allows only a plain `tee`.
-async fn write(
-    executor: &CommandExecutor,
-    cli: &OsCli<'_>,
-    path: &str,
-    content: &str,
-    mode: FileMode,
-) -> Result<(), os::exec::ExecError> {
-    if matches!(executor, CommandExecutor::Agent(_)) {
-        return executor.write_file_bytes(path, content.as_bytes()).await.map(drop);
-    }
-    cli.file_api()
-        .file(path)
-        .write_stdin()
-        .atomic()
-        .mode(mode)
-        .execute(content)
-        .await
 }
 
 pub async fn remove(server: &Server, certificate_id: u64) -> Result<(), String> {

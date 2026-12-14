@@ -13,9 +13,11 @@ import {
     ClipboardList,
     Clock,
     Database,
+    DatabaseBackup,
     FileKey,
     Folder,
     GitBranch,
+    Globe,
     InfoIcon,
     KeyRound,
     Loader2Icon,
@@ -61,6 +63,7 @@ interface SharedProps {
     appVersion?: AppVersion;
     auth?: {
         user?: AccountUser | null;
+        isPanelAdmin?: boolean;
     };
 }
 
@@ -69,6 +72,8 @@ interface NavItem {
     href: string;
     icon: ComponentType<{ className?: string; strokeWidth?: number }>;
     disabled?: boolean;
+    /** Shown only to the installation's owner. */
+    ownerOnly?: boolean;
 }
 
 interface NavGroup {
@@ -94,9 +99,9 @@ const GROUPS: NavGroup[] = [
             { label: 'Traefik File System', href: '/infra', icon: Activity },
             { label: 'Registry', href: '/registries', icon: Package },
             { label: 'Certificates', href: '/certificates', icon: FileKey },
-            // Hidden until DNS management is ready to publish.
-            // { label: 'DNS Providers', href: '/dns-providers', icon: Globe },
+            { label: 'DNS Providers', href: '/dns-providers', icon: Globe },
             { label: 'S3 Destinations', href: '/destinations', icon: Database },
+            { label: 'Panel Backup', href: '/settings/panel-backup', icon: DatabaseBackup, ownerOnly: true },
         ],
     },
     {
@@ -211,26 +216,29 @@ function NavGroupSection({
     onNavigate?: () => void;
     collapsed?: boolean;
 }) {
+    const isPanelAdmin = usePage<SharedProps>().props.auth?.isPanelAdmin;
     return (
         <div className={collapsed ? 'px-2 pt-0 first:pt-3' : 'px-3 pt-5 first:pt-3'}>
             {group.title &&
                 (collapsed ? (
                     <div aria-hidden="true" className="mx-auto my-2 h-px w-6 bg-sidebar-border" />
                 ) : (
-                    <h2 className="mb-1.5 px-2 text-[11px] font-medium tracking-wide text-muted-foreground/60">
+                    <h2 className="mb-1.5 px-2 text-[11px] font-medium tracking-wide text-muted-foreground">
                         {group.title}
                     </h2>
                 ))}
             <div className="space-y-px">
-                {group.items.map((item) => (
-                    <NavLink
-                        key={item.href}
-                        item={item}
-                        active={!item.disabled && isActivePath(currentPath, item.href)}
-                        onNavigate={onNavigate}
-                        collapsed={collapsed}
-                    />
-                ))}
+                {group.items
+                    .filter((item) => !item.ownerOnly || isPanelAdmin)
+                    .map((item) => (
+                        <NavLink
+                            key={item.href}
+                            item={item}
+                            active={!item.disabled && isActivePath(currentPath, item.href)}
+                            onNavigate={onNavigate}
+                            collapsed={collapsed}
+                        />
+                    ))}
             </div>
         </div>
     );
@@ -287,7 +295,7 @@ function SidebarPanel({
                             <Search className="size-4 shrink-0" strokeWidth={1.7} />
                             {!collapsed && <span className="flex-1 text-left">Search</span>}
                             {!collapsed && (
-                                <kbd className="text-[11px] font-normal text-muted-foreground/60 select-none">
+                                <kbd className="text-[11px] font-normal text-muted-foreground select-none">
                                     {shortcut}
                                 </kbd>
                             )}
@@ -462,8 +470,8 @@ export function AppShell({ title, actions, children }: { title?: string; actions
 
             {/* Main content */}
             <div className="relative m-2 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-2xl border border-border/70 bg-background md:ml-0">
-                <header className="grid h-12 shrink-0 grid-cols-[1fr_auto_1fr] items-center border-b border-border bg-background/95 px-6 backdrop-blur">
-                    <div className="col-start-1 flex min-w-0 items-center gap-2">
+                <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-border bg-background/95 px-4 backdrop-blur sm:px-6">
+                    <div className="flex min-w-0 flex-1 items-center gap-2">
                         <button
                             type="button"
                             aria-label="Open navigation"
@@ -481,37 +489,40 @@ export function AppShell({ title, actions, children }: { title?: string; actions
                         >
                             <CollapseIcon className="size-4" strokeWidth={1.7} />
                         </button>
-                        {!pageContext?.breadcrumbs?.length && (
+                        {pageContext?.breadcrumbs?.length ? (
+                            <nav
+                                aria-label="Breadcrumb"
+                                className="flex min-w-0 items-center gap-1.5 text-sm text-muted-foreground sm:gap-2"
+                            >
+                                {pageContext.breadcrumbs.map((crumb, i, all) => (
+                                    <Fragment key={`${i}-${crumb.label}`}>
+                                        {i > 0 && (
+                                            <span aria-hidden="true" className="shrink-0">
+                                                /
+                                            </span>
+                                        )}
+                                        {crumb.href && i < all.length - 1 ? (
+                                            <Link
+                                                prefetch
+                                                href={crumb.href}
+                                                className="truncate transition-colors hover:text-foreground"
+                                            >
+                                                {crumb.label}
+                                            </Link>
+                                        ) : (
+                                            <h1 className="flex min-w-0 items-center gap-1.5 font-medium text-foreground">
+                                                {crumb.icon}
+                                                <span className="truncate">{crumb.label}</span>
+                                            </h1>
+                                        )}
+                                    </Fragment>
+                                ))}
+                            </nav>
+                        ) : (
                             <h1 className="truncate text-sm font-medium text-foreground">{resolvedTitle}</h1>
                         )}
                     </div>
-                    {pageContext?.breadcrumbs?.length ? (
-                        <nav
-                            aria-label="Breadcrumb"
-                            className="col-start-2 flex min-w-0 items-center justify-center gap-2 text-sm text-muted-foreground"
-                        >
-                            {pageContext.breadcrumbs.map((crumb, i, all) => (
-                                <Fragment key={`${i}-${crumb.label}`}>
-                                    {i > 0 && <span>/</span>}
-                                    {crumb.href && i < all.length - 1 ? (
-                                        <Link
-                                            prefetch
-                                            href={crumb.href}
-                                            className="truncate transition-colors hover:text-foreground"
-                                        >
-                                            {crumb.label}
-                                        </Link>
-                                    ) : (
-                                        <h1 className="flex min-w-0 items-center gap-1.5 font-medium text-foreground">
-                                            {crumb.icon}
-                                            <span className="truncate">{crumb.label}</span>
-                                        </h1>
-                                    )}
-                                </Fragment>
-                            ))}
-                        </nav>
-                    ) : null}
-                    <div className="col-start-3 flex items-center justify-end gap-2">
+                    <div className="flex shrink-0 items-center justify-end gap-2">
                         {actions}
                         <div className="flex shrink-0 items-center gap-1">
                             {onlineCount !== undefined && (

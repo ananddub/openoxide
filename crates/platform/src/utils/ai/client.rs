@@ -152,14 +152,25 @@ impl AiClient {
     }
 }
 
+const TOKEN_BUDGET_ENV: &str = "OPENOXIDE_AI_TOKEN_BUDGET";
+// Reasoning models (GLM/DeepSeek "v4"-style) spend part of the budget on
+// hidden thinking; a 3-variant compose JSON can exceed 16k visible tokens.
+const DEFAULT_TOKEN_BUDGET: u64 = 32768;
+
+/// The configured output limit; anything but a positive number means the default.
+fn token_budget(configured: Option<&str>) -> u64 {
+    configured
+        .and_then(|value| value.trim().parse().ok())
+        .filter(|budget| *budget > 0)
+        .unwrap_or(DEFAULT_TOKEN_BUDGET)
+}
+
 async fn complete_with_model<M: CompletionModel>(
     model: M,
     prompt: String,
     additional_params: Option<Value>,
 ) -> Result<String, String> {
-    // Reasoning models (GLM/DeepSeek "v4"-style) spend part of the budget on
-    // hidden thinking; a 3-variant compose JSON can exceed 16k visible tokens.
-    const TOKEN_BUDGET: u64 = 32768;
+    let budget = token_budget(std::env::var(TOKEN_BUDGET_ENV).ok().as_deref());
 
     // Build a request using the chosen token-limit parameter. Newer OpenAI
     // reasoning models reject `max_tokens` and require `max_completion_tokens`;
@@ -172,14 +183,14 @@ async fn complete_with_model<M: CompletionModel>(
             request = request.temperature(0.2);
         }
         request = if use_completion_tokens {
-            let extra = json!({ "max_completion_tokens": TOKEN_BUDGET });
+            let extra = json!({ "max_completion_tokens": budget });
             let merged = match &additional_params {
                 Some(existing) => merge_json(existing.clone(), extra),
                 None => extra,
             };
             request.additional_params(merged)
         } else {
-            let request = request.max_tokens(TOKEN_BUDGET);
+            let request = request.max_tokens(budget);
             match &additional_params {
                 Some(params) => request.additional_params(params.clone()),
                 None => request,

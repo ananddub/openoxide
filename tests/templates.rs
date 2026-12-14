@@ -1,5 +1,6 @@
 use app::models::{Project, Server, Service, ServiceDomain, ServiceKind, ServiceMount, SshKey, User};
 use app::services::templates::{ResolveOptions, resolve_template_toml, resolve_template_toml_with};
+use laravel::db::DatabaseManager;
 use laravel::http::client;
 use laravel::model::create;
 use laravel::testing::prelude::*;
@@ -427,4 +428,138 @@ env = ["DB=${db_name}"]
     assert!(env.contains("DB=custom_db"));
 
     Ok(())
+}
+
+async fn project_owner(email: &str) -> laravel::Result<(User, Project)> {
+    let user = create!(User {
+        name: "Template Owner",
+        email: email,
+        password: "password123",
+    })
+    .await?;
+    let project = create!(Project {
+        user_id: user.id,
+        name: "shop",
+        slug: "shop",
+        description: None::<String>,
+    })
+    .await?;
+    Ok((user, project))
+}
+
+fn install_request(toml: &str) -> serde_json::Value {
+    serde_json::json!({
+        "template_id": "custom",
+        "name": "custom",
+        "compose_yaml": "services:\n  web:\n    image: nginx\n",
+        "template_toml": toml,
+        "deploy": false
+    })
+}
+
+#[laravel::test]
+async fn a_template_that_mounts_a_file_twice_is_not_installed(app: Application) -> laravel::Result<()> {
+    let (user, project) = project_owner("templates-twice@example.com").await?;
+    let toml = r#"
+[[config.mounts]]
+filePath = "./conf/app.conf"
+content = "a"
+
+[[config.mounts]]
+filePath = "conf//app.conf"
+content = "b"
+"#;
+
+    app.post(format!("/projects/{}/services/template", project.id))
+        .acting_as(&user)
+        .json(install_request(toml))
+        .await
+        .assert_invalid(&["template_toml"]);
+
+    assert!(!Service::query().exists().await?);
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_template_domain_must_name_a_compose_service(app: Application) -> laravel::Result<()> {
+    let (user, project) = project_owner("templates-unknown@example.com").await?;
+    let toml = "[[config.domains]]\nserviceName = \"api\"\nport = 80\nhost = \"a.example.com\"\n";
+
+    app.post(format!("/projects/{}/services/template", project.id))
+        .acting_as(&user)
+        .json(install_request(toml))
+        .await
+        .assert_invalid(&["template_toml"]);
+    assert!(!Service::query().exists().await?);
+
+    // An included file may declare the service.
+    let mut request = install_request(toml);
+    request["compose_yaml"] = "include:\n  - api.yml\n".into();
+    app.post(format!("/projects/{}/services/template", project.id))
+        .acting_as(&user)
+        .json(request)
+        .await
+        .assert_redirect_to(format!("/projects/{}", project.id));
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_failed_template_install_leaves_nothing_behind(app: Application) -> laravel::Result<()> {
+    let (user, project) = project_owner("templates-rollback@example.com").await?;
+    let toml = r#"
+[[config.domains]]
+serviceName = "web"
+port = 80
+host = "a.example.com"
+
+[[config.mounts]]
+filePath = "app.conf"
+content = "a"
+"#;
+    // The mount is written last, so losing its table fails the install part way through.
+    app.resolve::<DatabaseManager>()
+        .await
+        .default_connection()?
+        .schema()
+        .drop("service_mounts")
+        .await?;
+
+    app.post(format!("/projects/{}/services/template", project.id))
+        .acting_as(&user)
+        .json(install_request(toml))
+        .await
+        .assert_server_error();
+
+    assert!(!Service::query().exists().await?);
+    assert!(!ServiceDomain::query().exists().await?);
+    Ok(())
+}
+
+#[test]
+fn template_environment_defaults_to_production_and_internal_paths_are_cleaned() {
+    let toml = r#"
+[[config.domains]]
+serviceName = "web"
+port = 80
+host = "${project_name}-${environment}.example.com"
+internalPath = "api//v1/"
+
+[[config.domains]]
+serviceName = "web"
+port = 80
+host = "b.example.com"
+internalPath = "//"
+"#;
+    for environment in [None, Some(" ")] {
+        let options = ResolveOptions {
+            project_name: Some("shop"),
+            environment,
+            ..Default::default()
+        };
+        let resolved = resolve_template_toml_with(toml, &options).expect("should resolve");
+
+        assert_eq!(resolved.domains[0].host, "shop-production.example.com");
+        assert_eq!(resolved.domains[0].internal_path.as_deref(), Some("/api/v1"));
+        assert_eq!(resolved.domains[1].internal_path, None);
+    }
 }

@@ -12,11 +12,19 @@ function suggestionsFor(value: string): Preset[] {
     return CRON_PRESETS.filter((preset) => preset.label.toLowerCase().includes(query) || preset.expr.includes(query));
 }
 
-export function CronScheduleInput({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+export function CronScheduleInput({
+    value,
+    onChange,
+    timezone = 'UTC',
+}: {
+    value: string;
+    onChange: (value: string) => void;
+    timezone?: string;
+}) {
     const [open, setOpen] = useState(false);
     const suggestions = suggestionsFor(value);
     const error = cronError(value);
-    const description = describeCron(value);
+    const description = describeCron(value, timezone);
 
     return (
         <div className="flex flex-col gap-1.5">
@@ -64,8 +72,8 @@ export function CronScheduleInput({ value, onChange }: { value: string; onChange
             <p aria-live="polite" className={cn('text-[11px]', error ? 'text-destructive' : 'text-muted-foreground')}>
                 {error ??
                     (description
-                        ? `${description}${description.endsWith('UTC') ? '' : ' (UTC)'}`
-                        : 'Custom schedule (UTC)')}
+                        ? `${description}${description.endsWith(timezone) ? '' : ` (${timezone})`}`
+                        : `Custom schedule (${timezone})`)}
             </p>
         </div>
     );

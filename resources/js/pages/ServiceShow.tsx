@@ -32,6 +32,7 @@ import {
     type ScheduleItem,
     type ServerItem,
     type ServiceBackupItem,
+    type ServiceBackupRunItem,
     type ServiceDetail,
     type ServiceDomainItem,
     type ServiceMountItem,
@@ -63,6 +64,7 @@ interface ServiceShowProps {
     redirects: ServiceRedirectItem[];
     securities: ServiceSecurityItem[];
     backups: ServiceBackupItem[];
+    backupRuns: ServiceBackupRunItem[];
     deployments: DeploymentItem[];
     schedules: ScheduleItem[];
 }
@@ -103,6 +105,7 @@ export default function ServiceShow({
     redirects,
     securities,
     backups,
+    backupRuns,
     deployments,
     schedules,
 }: ServiceShowProps) {
@@ -241,6 +244,7 @@ export default function ServiceShow({
                                     service={service}
                                     mounts={mounts}
                                     backups={backups}
+                                    runs={backupRuns}
                                     destinations={destinations}
                                 />
                             )}

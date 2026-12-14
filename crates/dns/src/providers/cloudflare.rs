@@ -66,9 +66,15 @@ impl Cloudflare {
                 });
             }
             "CAA" => {
-                let mut parts = content.splitn(3, char::is_whitespace);
-                let flags = parts.next().and_then(|flags| flags.parse::<u8>().ok());
-                let (Some(flags), Some(tag), Some(value)) = (flags, parts.next(), parts.next()) else {
+                let next = |text: &'_ str| {
+                    text.split_once(char::is_whitespace)
+                        .map(|(head, rest)| (head.to_string(), rest.trim_start().to_string()))
+                };
+                let parts = next(content).and_then(|(flags, rest)| {
+                    let (tag, value) = next(&rest)?;
+                    Some((flags.parse::<u8>().ok()?, tag, value))
+                });
+                let Some((flags, tag, value)) = parts else {
                     return Err(self.api.error("a CAA value must be `flags tag \"value\"`"));
                 };
                 body["data"] = json!({ "flags": flags, "tag": tag, "value": value.trim().trim_matches('"') });

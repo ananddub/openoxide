@@ -6,8 +6,19 @@ use laravel::model::{create, update};
 use crate::models::{DnsProvider, DnsRecord, DnsZone};
 
 /// Mirrors the provider's zones locally and returns how many there are.
-pub async fn sync_zones(provider: &DnsProvider, client: &dyn dns::Provider) -> laravel::Result<Result<usize, String>> {
-    let remote = match client.list_zones().await {
+pub async fn sync_zones(
+    provider: &mut DnsProvider,
+    client: &dyn dns::Provider,
+) -> laravel::Result<Result<usize, String>> {
+    let listed = client.list_zones().await;
+    // Listing zones needs working credentials, so it doubles as a connection test.
+    let status = if listed.is_ok() { "succeeded" } else { "failed" };
+    update!(provider {
+        last_test_status: Some(status.to_string()),
+        last_tested_at: Some(laravel::now()),
+    })
+    .await?;
+    let remote = match listed {
         Ok(zones) => zones,
         Err(error) => return Ok(Err(error.to_string())),
     };

@@ -54,8 +54,8 @@ export function cronError(cron: string): string | null {
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
-/** Plain words for the common expressions, or `null` for anything else. Schedules run in UTC. */
-export function describeCron(cron: string): string | null {
+/** Plain words for the common expressions, or `null` for anything else, naming the zone times are read in. */
+export function describeCron(cron: string, timezone = 'UTC'): string | null {
     if (cronError(cron)) return null;
     const [minute, hour, day, month, weekday] = cron.trim().split(/\s+/);
     const pad = (value: string) => value.padStart(2, '0');
@@ -85,7 +85,7 @@ export function describeCron(cron: string): string | null {
     const time = `${hour
         .split(',')
         .map((h) => `${pad(h)}:${pad(minute)}`)
-        .join(', ')} UTC`;
+        .join(', ')} ${timezone}`;
     if (everyDay) return `Daily at ${time}`;
     if (month === '*' && day === '*') {
         if (weekday === '1-5') return `Weekdays at ${time}`;

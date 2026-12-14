@@ -41,7 +41,7 @@ pub async fn index(Authenticated(user): Authenticated<User>, Query(query): Query
                 s.proxy_http_redirect,
             )
         })
-        .unwrap_or_else(|| render_traefik_config(None, true, true));
+        .unwrap_or_else(|| render_traefik_config(None, true, false));
 
     Ok(inertia::render(
         "Infra",

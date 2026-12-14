@@ -48,7 +48,7 @@ const PAGE_SCOPES: Record<string, PageScopes> = {
         registries: ['registries'],
         certificates: ['domains'],
         schedules: ['schedules'],
-        backups: ['backups', 'destinations'],
+        backups: ['backups', 'backupRuns', 'destinations'],
     },
     Deployments: { deployments: ['deployments'], services: ['deployments'], projects: ['deployments'] },
     DeploymentShow: { deployments: ['deployment', 'done'], services: ['deployment'] },

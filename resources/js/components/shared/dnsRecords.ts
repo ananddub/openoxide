@@ -48,6 +48,15 @@ export const formatTtl = (ttl: number) => {
     return `${ttl}s`;
 };
 
+export const CONTENT_HINTS: Record<string, string> = {
+    A: 'IPv4 address of the target server.',
+    AAAA: 'IPv6 address of the target server.',
+    CNAME: 'Target hostname to alias.',
+    TXT: 'Text is stored exactly as you type it. Quote parts you want preserved.',
+    NS: 'A name server hostname. Wrong NS data can delegate your zone away.',
+    PTR: 'Canonical hostname for reverse DNS lookup.',
+};
+
 type Part = { label: string; placeholder: string; numeric?: boolean };
 
 /** Values made of several space-separated parts, edited one field per part. */
@@ -71,15 +80,20 @@ export const PARTS: Record<string, Part[]> = {
 
 /** Null when a stored value does not fit the usual shape (e.g. several lines) and is edited raw. */
 export function splitParts(type: string, content: string): string[] | null {
-    const count = PARTS[type]?.length;
-    if (!count || content.includes('\n')) return null;
-    const pieces = content.split(' ');
+    const fields = PARTS[type];
+    if (!fields || content.includes('\n')) return null;
+    if (!content.trim()) return fields.map(() => '');
+
     if (type === 'CAA') {
-        const value = pieces.slice(2).join(' ').replace(/^"|"$/g, '');
-        return [pieces[0] ?? '', pieces[1] ?? '', value];
+        // The first form is what `joinParts` writes, where a slot may still be empty.
+        const match = /^(\d*) ([^ "]*) "(.*)"$/.exec(content) ?? /^\s*(\d+)\s+(\S+)\s+"?(.*?)"?\s*$/.exec(content);
+        return match ? match.slice(1) : null;
     }
-    if (pieces.length > count) return null;
-    return Array.from({ length: count }, (_, index) => pieces[index] ?? '');
+
+    const slots = content.split(' ');
+    const pieces = slots.length === fields.length ? slots : content.trim().split(/\s+/);
+    const fits = pieces.length === fields.length && fields.every((f, i) => !f.numeric || /^\d*$/.test(pieces[i]));
+    return fits ? pieces : null;
 }
 
 export function joinParts(type: string, parts: string[]): string {
@@ -88,13 +102,25 @@ export function joinParts(type: string, parts: string[]): string {
     return parts.join(' ');
 }
 
+/** The value as it is saved: trimmed, and with a CAA value quoted. */
+export function normalizeContent(type: string, content: string): string {
+    const parts = splitParts(type, content);
+    return parts
+        ? joinParts(
+              type,
+              parts.map((part) => part.trim()),
+          )
+        : content.trim();
+}
+
 /** Client-side checks run on submit; the server repeats the TTL bounds. */
 export function recordIssues(
     provider: string,
-    data: { record_type: string; content: string; ttl: string },
+    data: { record_type: string; name: string; content: string; ttl: string },
     autoTtl: boolean,
-): Partial<Record<'content' | 'ttl', string>> {
-    const issues: Partial<Record<'content' | 'ttl', string>> = {};
+): Partial<Record<'name' | 'content' | 'ttl', string>> {
+    const issues: Partial<Record<'name' | 'content' | 'ttl', string>> = {};
+    if (!data.name.trim()) issues.name = 'Record name is required (use @ for the zone itself).';
     const parts = splitParts(data.record_type, data.content);
     if (!data.content.trim()) issues.content = 'Record content is required.';
     else if (parts?.some((part) => !part.trim())) issues.content = `Fill in every ${data.record_type} field.`;
