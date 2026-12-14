@@ -1,6 +1,18 @@
 import { RowMenu } from '../ListKit';
 import { router } from '@inertiajs/react';
-import { ArrowRight, FileText, HardDrive, History, Pause, Play, Plus, Power, RefreshCw, RotateCcw, Search } from 'lucide-react';
+import {
+    ArrowRight,
+    FileText,
+    HardDrive,
+    History,
+    Pause,
+    Play,
+    Plus,
+    Power,
+    RefreshCw,
+    RotateCcw,
+    Search,
+} from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { describeCron } from '../../lib/cron';
 import { cn } from '../../lib/utils';
