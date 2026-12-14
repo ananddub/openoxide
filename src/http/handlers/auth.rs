@@ -1,7 +1,6 @@
 use laravel::auth::Auth;
 use laravel::http::StatusCode;
 use laravel::inertia::{self, Inertia, Page, props};
-use laravel::model::create;
 use laravel::prelude::*;
 use laravel::rate_limit::{self, Limit};
 use laravel::validation::ValidRequest;
@@ -38,7 +37,7 @@ pub async fn login(auth: Auth<User>, form: ValidRequest<LoginForm>) -> laravel::
 
 /// Public registration only bootstraps the first account.
 async fn registration_open() -> laravel::Result<bool> {
-    Ok(User::query().count().await? == 0)
+    Ok(!User::has_account().await?)
 }
 
 pub async fn show_register() -> laravel::Result<Response> {
@@ -58,12 +57,7 @@ pub async fn register(auth: Auth<User>, Valid(form): Valid<RegisterForm>) -> lar
         ));
     }
 
-    let user = create!(User {
-        name: &form.name,
-        email: &form.email,
-        password: &form.password,
-    })
-    .await?;
+    let user = User::register(&form.name, &form.email, &form.password).await?;
 
     auth.login(&user).await?;
 

@@ -1,6 +1,7 @@
 use laravel::auth::{Authenticatable, RememberToken};
-use laravel::hash::PasswordHash;
-use laravel::model::{Faker, IntoCreate, create, factory, model};
+use laravel::hash::{Password, PasswordHash};
+use laravel::model::{Faker, IntoCreate, create, factory, model, update};
+use laravel::str;
 use laravel::time::Timestamp;
 
 use crate::config::servers::Servers;
@@ -21,7 +22,56 @@ pub struct User {
     pub updated_at: Timestamp,
 }
 
+/// The installer's stand-in for the owner, so this machine can be set up before anyone signs up.
+/// `.invalid` is reserved, so it never belongs to a real person.
+pub const RESERVED_OWNER_EMAIL: &str = "installer@openoxide.invalid";
+
 impl User {
+    pub async fn has_account() -> laravel::Result<bool> {
+        User::query()
+            .filter(User::email.ne(RESERVED_OWNER_EMAIL))
+            .exists()
+            .await
+    }
+
+    /// Creates the stand-in on a panel without any users. Nobody knows its password.
+    pub async fn reserve_owner() -> laravel::Result<()> {
+        if User::query().exists().await? {
+            return Ok(());
+        }
+        create!(User {
+            name: "Installer",
+            email: RESERVED_OWNER_EMAIL,
+            password: str::password(40),
+        })
+        .await?;
+        Ok(())
+    }
+
+    /// The first account takes over the stand-in, and with it everything the installer set up.
+    pub async fn register(name: &str, email: &str, password: &Password) -> laravel::Result<User> {
+        let reserved = User::query()
+            .filter(User::email.eq(RESERVED_OWNER_EMAIL))
+            .first()
+            .await?;
+        let Some(mut user) = reserved else {
+            return create!(User {
+                name: name,
+                email: email,
+                password: password,
+            })
+            .await;
+        };
+        update!(user {
+            name: name,
+            email: email,
+            password: password,
+            created_at: laravel::now(),
+        })
+        .await?;
+        Ok(user)
+    }
+
     /// Only the instance owner may change the installation: the configured Host owner, else the
     /// first account registered.
     pub async fn is_panel_admin(&self) -> laravel::Result<bool> {

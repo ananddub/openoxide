@@ -413,12 +413,12 @@ verify_local_host() {
     fi
 }
 
-# Fresh installs have no account yet, and the panel sets the host up itself after registration. On re-runs this
-# (re)queues the setup for a local host agent that never connected. Takes the command that runs `host:local`.
+# Sets the local Host up (Docker, agent, Traefik) and waits for it, so it is already online when the first account
+# registers. On re-runs this retries a local host agent that never connected. Takes the command that runs `host:local`.
 setup_local_agent() {
     local_host_configured || return 0
     "$@" host:local </dev/null \
-        || echo "warning: could not queue the local host setup; open Servers and run Setup Server." >&2
+        || echo "warning: the local Host setup did not complete; after registering, open Servers and run Setup Server." >&2
 }
 
 # Public addresses are often blocked by a cloud firewall, or unreachable from the LAN behind NAT.
@@ -532,7 +532,7 @@ ENV
         die "the panel did not start or become healthy (see the logs above), then re-run this installer"
     fi
     verify_local_host
-    setup_local_agent "${d[@]}" compose -f compose.yml run --rm --no-deps -T panel
+    setup_local_agent "${d[@]}" compose -f compose.yml exec -T panel openoxide-entrypoint
 
     local url
     url="$(env_get .env APP_URL)"

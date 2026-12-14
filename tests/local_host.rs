@@ -63,15 +63,10 @@ async fn only_the_panel_machine_dials_the_tunnel_over_loopback(_app: Application
 #[laravel::test(app = app_as_installed)]
 async fn the_installer_sets_up_the_owners_host_and_retries_until_it_connects(_app: Application) -> laravel::Result<()> {
     let queue = queue::fake();
-    assert_eq!(local_server::provision().await?, 0, "no account yet");
 
-    let owner = User::factory().create().await?;
     // The first run creates the server, which queues its setup on the way.
     local_server::provision().await?;
-    let mut server = Server::query()
-        .filter(Server::user_id.eq(owner.id))
-        .first_or_fail()
-        .await?;
+    let mut server = Server::query().first_or_fail().await?;
     queue.assert_pushed_times::<SetupServer>(1);
     assert_eq!(local_server::provision().await?, 0, "a setup is already queued");
 
@@ -92,6 +87,56 @@ async fn the_installer_sets_up_the_owners_host_and_retries_until_it_connects(_ap
     })
     .await?;
     assert_eq!(local_server::provision().await?, 0);
+    Ok(())
+}
+
+#[laravel::test(app = app_as_installed)]
+async fn the_first_account_takes_over_the_host_set_up_at_install(app: Application) -> laravel::Result<()> {
+    let queue = queue::fake();
+    local_server::provision().await?;
+    assert_eq!(local_server::pending_setups().await?.len(), 1);
+    app.get("/register").await.assert_ok();
+
+    let registered = app
+        .post("/register")
+        .json(serde_json::json!({
+            "name": "First",
+            "email": "first@example.com",
+            "password": "password123",
+            "password_confirmation": "password123",
+        }))
+        .await;
+    registered.assert_redirect_to("/projects");
+    let owner = User::query().first_or_fail().await?;
+    assert_eq!((owner.id, owner.email.as_str()), (1, "first@example.com"));
+    assert_eq!(User::query().count().await?, 1);
+    assert!(owner.is_panel_admin().await?);
+
+    app.get("/servers")
+        .with_cookies_from(&registered)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("servers.0.name", "localhost");
+    assert_eq!(Server::query().count().await?, 1);
+    queue.assert_pushed_times::<SetupServer>(1);
+
+    app.get("/register").await.assert_redirect_to("/login");
+    app.post("/login")
+        .json(serde_json::json!({ "email": "first@example.com", "password": "password123" }))
+        .await
+        .assert_redirect_to("/projects");
+    Ok(())
+}
+
+#[laravel::test(app = app_as_installed)]
+async fn provisioning_an_existing_panel_reserves_no_owner(_app: Application) -> laravel::Result<()> {
+    let _queue = queue::fake();
+    User::factory().create().await?;
+
+    local_server::provision().await?;
+
+    assert_eq!(User::query().count().await?, 1);
     Ok(())
 }
 
