@@ -1,6 +1,7 @@
 import { router } from '@inertiajs/react';
 import { Ban, Loader2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { useRetained } from '../../hooks/useRetained';
 import { formatDuration, formatWhen, fullDate } from '../../lib/deployment-format';
 import { LogViewer } from '../services/LogViewer';
 import { Button } from '../ui/button';
@@ -45,6 +46,7 @@ export function ScheduleHistorySheet({
     const [older, setOlder] = useState<ScheduleRun[]>([]);
     const [error, setError] = useState('');
     const id = schedule?.id;
+    const shown = useRetained(schedule);
     const active = runs?.some((run) => isScheduleActive(run.status)) || isScheduleActive(schedule?.last_status ?? null);
 
     useEffect(() => {
@@ -52,7 +54,7 @@ export function ScheduleHistorySheet({
         setOlder([]);
         setNextToken(null);
         setError('');
-    }, [id]);
+    }, [shown?.id]);
 
     const fetchPage = async (token?: string) => {
         const query = token ? `?page_token=${encodeURIComponent(token)}` : '';
@@ -61,7 +63,10 @@ export function ScheduleHistorySheet({
             cache: 'no-store',
         });
         if (!response.ok) throw new Error();
-        return (await response.json()) as { results: ScheduleRun[]; next_page_token: string | null };
+        return (await response.json()) as {
+            results: ScheduleRun[];
+            next_page_token: string | null;
+        };
     };
 
     useEffect(() => {
@@ -103,7 +108,7 @@ export function ScheduleHistorySheet({
         <Sheet open={!!schedule} onOpenChange={(open) => !open && onClose()}>
             <SheetContent side="right" className="sm:data-[side=right]:max-w-[760px]">
                 <SheetHeader>
-                    <SheetTitle>Run history — {schedule?.name}</SheetTitle>
+                    <SheetTitle>Run history — {shown?.name}</SheetTitle>
                     <SheetDescription>The last 100 runs are kept.</SheetDescription>
                 </SheetHeader>
                 <div className="flex-1 space-y-3 overflow-y-auto px-6 py-4">

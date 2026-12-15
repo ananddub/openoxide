@@ -6,124 +6,109 @@ use lettre::transport::smtp::authentication::Credentials;
 use lettre::transport::smtp::client::{Tls, TlsParameters};
 use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 use serde_json::json;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::net::TcpStream;
 
 use crate::services::notifications::NotificationChannelConfig;
 
-async fn read_smtp_response(reader: &mut BufReader<tokio::net::tcp::OwnedReadHalf>) -> Result<(u16, String), String> {
-    let mut full = String::new();
-    let mut code = 0u16;
-
-    loop {
-        let mut line = String::new();
-        let n = tokio::time::timeout(Duration::from_secs(8), reader.read_line(&mut line))
-            .await
-            .map_err(|_| "SMTP server timed out waiting for response.".to_string())?
-            .map_err(|e| format!("SMTP read error: {e}"))?;
-
-        if n == 0 {
-            return Err("SMTP server closed connection unexpectedly.".to_string());
-        }
-
-        let trimmed = line.trim_end_matches(&['\r', '\n'][..]);
-        full.push_str(trimmed);
-        full.push('\n');
-
-        if trimmed.len() >= 3
-            && let Ok(parsed) = trimmed[..3].parse::<u16>()
-        {
-            code = parsed;
-            if trimmed.as_bytes().get(3) == Some(&b' ') || trimmed.len() == 3 {
-                break;
-            }
-        } else {
-            break;
-        }
-    }
-
-    Ok((code, full.trim().to_string()))
+fn filled(value: &Option<String>) -> &str {
+    value.as_deref().unwrap_or_default().trim()
 }
 
-pub async fn probe_smtp(host: &str, port: i32, _username: &str, _password: &str) -> Result<String, String> {
-    let host = host.trim();
+/// `address` with the display name alerts are sent under, if there is one.
+pub fn sender(address: &str, name: Option<&str>) -> Result<Mailbox, String> {
+    let mut mailbox = mailbox(address)?;
+    if let Some(name) = name.map(str::trim).filter(|name| !name.is_empty()) {
+        mailbox.name = Some(name.to_string());
+    }
+
+    Ok(mailbox)
+}
+
+fn mailbox(address: &str) -> Result<Mailbox, String> {
+    address
+        .trim()
+        .parse()
+        .map_err(|e| format!("Invalid email address \"{address}\": {e}"))
+}
+
+/// TLS is required unless encryption is explicitly `none`, so credentials never fall back to plaintext.
+fn smtp_transport(cfg: &NotificationChannelConfig) -> Result<AsyncSmtpTransport<Tokio1Executor>, String> {
+    let host = filled(&cfg.smtp_host);
     if host.is_empty() {
         return Err("SMTP host is required.".to_string());
     }
-    let port_u16 = u16::try_from(port).map_err(|_| "Invalid SMTP port.".to_string())?;
-    let addr = format!("{host}:{port_u16}");
+    let port = u16::try_from(cfg.smtp_port.unwrap_or(587)).map_err(|_| "Invalid SMTP port.".to_string())?;
 
-    let stream = tokio::time::timeout(Duration::from_secs(10), TcpStream::connect(&addr))
-        .await
-        .map_err(|_| format!("Connection to {addr} timed out."))?
-        .map_err(|e| format!("Could not connect to {addr}: {e}"))?;
-
-    let (read_half, mut write_half) = stream.into_split();
-    let mut reader = BufReader::new(read_half);
-
-    let (banner_code, banner) = read_smtp_response(&mut reader).await?;
-    if banner_code != 220 {
-        return Err(format!("Unexpected SMTP greeting ({banner_code}): {banner}"));
+    let parameters = || TlsParameters::new(host.to_string()).map_err(|e| format!("SMTP TLS setup failed: {e}"));
+    let tls = match filled(&cfg.encryption) {
+        "none" => Tls::None,
+        "tls" => Tls::Wrapper(parameters()?),
+        // Port 465 speaks TLS from the first byte, so there is nothing to upgrade...
+        _ if port == 465 => Tls::Wrapper(parameters()?),
+        _ => Tls::Required(parameters()?),
+    };
+    let mut transport = AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(host)
+        .tls(tls)
+        .port(port)
+        .timeout(Some(Duration::from_secs(10)));
+    let username = filled(&cfg.username);
+    if !username.is_empty() {
+        let password = filled(&cfg.password);
+        transport = transport.credentials(Credentials::new(username.to_string(), password.to_string()));
     }
 
-    write_half
-        .write_all(b"EHLO openoxide.local\r\n")
-        .await
-        .map_err(|e| format!("SMTP write failed: {e}"))?;
+    Ok(transport.build())
+}
 
-    let (ehlo_code, ehlo) = read_smtp_response(&mut reader).await?;
-    let _ = write_half.write_all(b"QUIT\r\n").await;
+/// Signs in and sends a test message; without recipients it stops after signing in.
+pub async fn probe_smtp(cfg: &NotificationChannelConfig) -> Result<String, String> {
+    let server = format!("{}:{}", filled(&cfg.smtp_host), cfg.smtp_port.unwrap_or(587));
+    let recipients = filled(&cfg.to_addresses);
+    if !recipients.is_empty() {
+        send_smtp(
+            cfg,
+            "OpenOxide — SMTP Connection Test",
+            "Your SMTP connection is working.",
+        )
+        .await?;
 
-    if ehlo_code != 250 {
-        return Err(format!("SMTP EHLO failed ({ehlo_code}): {ehlo}"));
+        return Ok(format!("Test email sent via {server} to {recipients}."));
     }
 
-    let first_line = banner.lines().next().unwrap_or("SMTP ready");
-    Ok(format!("Connected to {addr} — {first_line}"))
+    let connected = smtp_transport(cfg)?
+        .test_connection()
+        .await
+        .map_err(|e| format!("SMTP connection to {server} failed: {e}"))?;
+    if !connected {
+        return Err(format!("SMTP server {server} stopped responding."));
+    }
+    let done = if filled(&cfg.username).is_empty() {
+        "Connected to"
+    } else {
+        "Signed in to"
+    };
+
+    Ok(format!("{done} {server}. No test email was sent without a To address."))
 }
 
 /// The framework has no SMTP transport, so alerts for an SMTP channel are sent with `lettre`.
 pub async fn send_smtp(cfg: &NotificationChannelConfig, subject: &str, body: &str) -> Result<(), String> {
-    let field = |value: &Option<String>| value.as_deref().unwrap_or_default().trim().to_string();
-    let host = field(&cfg.smtp_host);
-    let from = field(&cfg.from_address);
-    let recipients = field(&cfg.to_addresses);
-    if host.is_empty() || from.is_empty() || recipients.is_empty() {
+    let from = filled(&cfg.from_address);
+    let recipients = filled(&cfg.to_addresses);
+    if filled(&cfg.smtp_host).is_empty() || from.is_empty() || recipients.is_empty() {
         return Err("SMTP alert requires smtp_host, from_address, and to_addresses.".to_string());
     }
-    let port = u16::try_from(cfg.smtp_port.unwrap_or(587)).map_err(|_| "Invalid SMTP port.".to_string())?;
 
-    let address = |value: &str| {
-        value
-            .parse::<Mailbox>()
-            .map_err(|e| format!("Invalid email address \"{value}\": {e}"))
-    };
-    let mut message = Message::builder().from(address(&from)?).subject(subject);
+    let mut message = Message::builder()
+        .from(sender(from, cfg.from_name.as_deref())?)
+        .subject(subject);
     for recipient in recipients.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-        message = message.to(address(recipient)?);
+        message = message.to(mailbox(recipient)?);
     }
     let message = message
         .body(body.to_string())
         .map_err(|e| format!("Could not build the email: {e}"))?;
 
-    let tls = |e| format!("SMTP TLS setup failed: {e}");
-    let mut transport = match field(&cfg.encryption).as_str() {
-        "none" => AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(&host),
-        "tls" => AsyncSmtpTransport::<Tokio1Executor>::relay(&host).map_err(tls)?,
-        // Implicit TLS has its own port; everywhere else the connection is upgraded when offered.
-        _ if port == 465 => AsyncSmtpTransport::<Tokio1Executor>::relay(&host).map_err(tls)?,
-        _ => AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(&host)
-            .tls(Tls::Opportunistic(TlsParameters::new(host.clone()).map_err(tls)?)),
-    }
-    .port(port)
-    .timeout(Some(Duration::from_secs(10)));
-    let username = field(&cfg.username);
-    if !username.is_empty() {
-        transport = transport.credentials(Credentials::new(username, field(&cfg.password)));
-    }
-
-    transport
-        .build()
+    smtp_transport(cfg)?
         .send(message)
         .await
         .map(drop)
@@ -190,12 +175,16 @@ pub async fn probe_mail_provider(probe: MailProbe<'_>) -> Result<String, String>
     match probe.kind {
         "resend" => probe_resend(probe.api_key.unwrap_or(""), probe.from_address, probe.to_addresses).await,
         _ => {
-            probe_smtp(
-                probe.smtp_host.unwrap_or(""),
-                probe.smtp_port,
-                probe.username.unwrap_or(""),
-                probe.password.unwrap_or(""),
-            )
+            let owned = |value: Option<&str>| value.map(str::to_string);
+            probe_smtp(&NotificationChannelConfig {
+                smtp_host: owned(probe.smtp_host),
+                smtp_port: Some(probe.smtp_port),
+                username: owned(probe.username),
+                password: owned(probe.password),
+                from_address: owned(Some(probe.from_address)),
+                to_addresses: owned(probe.to_addresses),
+                ..Default::default()
+            })
             .await
         }
     }

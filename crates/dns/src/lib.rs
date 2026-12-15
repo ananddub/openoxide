@@ -139,6 +139,8 @@ pub struct Record {
     pub content: String,
     pub ttl: u32,
     pub proxied: Option<bool>,
+    /// Set when the record can only be changed in the provider's console, and says what it is.
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Clone)]

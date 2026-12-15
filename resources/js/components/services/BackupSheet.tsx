@@ -50,7 +50,10 @@ export function BackupSheet({
     open,
     onOpenChange,
     ...form
-}: Omit<BackupFormProps, 'onClose'> & { open: boolean; onOpenChange: (open: boolean) => void }) {
+}: Omit<BackupFormProps, 'onClose'> & {
+    open: boolean;
+    onOpenChange: (open: boolean) => void;
+}) {
     return (
         <Sheet open={open} onOpenChange={onOpenChange}>
             <SheetContent side="right" className="gap-0 p-0">

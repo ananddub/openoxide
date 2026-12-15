@@ -1,4 +1,5 @@
 import { RotateCcw } from 'lucide-react';
+import { useRetained } from '../../hooks/useRetained';
 import { formatBytes } from '../shared/serviceStats';
 import { formatDuration, formatWhen, fullDate } from '../../lib/deployment-format';
 import { Button } from '../ui/button';
@@ -25,13 +26,14 @@ export function BackupHistorySheet({
     onRestore: (run: ServiceBackupRunItem) => void;
     onClose: () => void;
 }) {
-    const rows = runs.filter((run) => run.service_backup_id === backup?.id);
+    const shown = useRetained(backup);
+    const rows = runs.filter((run) => run.service_backup_id === shown?.id);
 
     return (
         <Sheet open={!!backup} onOpenChange={(open) => !open && onClose()}>
             <SheetContent side="right" className="sm:data-[side=right]:max-w-[760px]">
                 <SheetHeader>
-                    <SheetTitle>Run history — {backup?.name}</SheetTitle>
+                    <SheetTitle>Run history — {shown?.name}</SheetTitle>
                     <SheetDescription>Backups and restores of this rule, newest first.</SheetDescription>
                 </SheetHeader>
                 <div className="flex-1 space-y-3 overflow-y-auto px-6 py-4">

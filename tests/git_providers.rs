@@ -1,4 +1,4 @@
-use app::models::{GitProvider, SshKey, User};
+use app::models::{AuditLog, GitProvider, Project, Service, ServiceKind, SshKey, User};
 use app::services::deploy::{RepositoryAuth, clone_auth};
 use laravel::http::client;
 use laravel::model::create;
@@ -479,5 +479,116 @@ async fn the_create_form_payload_saves_every_kind_and_reports_a_taken_name(app: 
         4
     );
 
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_provider_a_service_uses_is_not_deleted(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    app.post("/git-providers")
+        .acting_as(&user)
+        .form([("name", "in-use"), ("provider_type", "gitea")])
+        .await
+        .assert_redirect_to("/git-providers");
+    let provider = GitProvider::query()
+        .filter(GitProvider::user_id.eq(user.id))
+        .first_or_fail()
+        .await?;
+    let project = create!(Project {
+        user_id: user.id,
+        name: "shop",
+        slug: "shop",
+    })
+    .await?;
+    create!(Service {
+        project_id: project.id,
+        name: "web",
+        kind: ServiceKind::App,
+        branch: "main",
+        port: 3000,
+        git_provider_id: Some(provider.id),
+    })
+    .await?;
+
+    app.delete(format!("/git-providers/{}", provider.id))
+        .acting_as(&user)
+        .await
+        .assert_redirect_to("/git-providers");
+
+    assert!(GitProvider::find(provider.id).await?.is_some());
+    Ok(())
+}
+
+#[laravel::test]
+async fn git_provider_changes_are_audited(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    app.post("/git-providers")
+        .acting_as(&user)
+        .form([("name", "audited"), ("provider_type", "github")])
+        .await;
+    let provider = GitProvider::query()
+        .filter(GitProvider::user_id.eq(user.id))
+        .first_or_fail()
+        .await?;
+    app.patch(format!("/git-providers/{}", provider.id))
+        .acting_as(&user)
+        .form([("name", "audited-2")])
+        .await;
+    app.delete(format!("/git-providers/{}", provider.id))
+        .acting_as(&user)
+        .await;
+
+    let actions: Vec<String> = AuditLog::query()
+        .filter(AuditLog::user_id.eq(user.id) & AuditLog::resource_type.eq("git_provider"))
+        .order_by(AuditLog::id.asc())
+        .get()
+        .await?
+        .into_iter()
+        .map(|log| log.action)
+        .collect();
+    assert_eq!(
+        actions,
+        ["git_provider.created", "git_provider.updated", "git_provider.deleted"]
+    );
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_github_providers_installation_and_token_can_be_edited(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    app.post("/git-providers")
+        .acting_as(&user)
+        .form([
+            ("name", "gh"),
+            ("provider_type", "github"),
+            ("config_json", r#"{"app_id":"1","private_key":"pem"}"#),
+        ])
+        .await;
+    let provider = GitProvider::query()
+        .filter(GitProvider::user_id.eq(user.id))
+        .first_or_fail()
+        .await?;
+
+    app.patch(format!("/git-providers/{}", provider.id))
+        .acting_as(&user)
+        .form([(
+            "config_json",
+            r#"{"installation_id":"42","access_token":"github_pat_abc"}"#,
+        )])
+        .await
+        .assert_redirect_to("/git-providers");
+
+    app.get("/git-providers")
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_dont_see("github_pat_abc")
+        .assert_inertia()
+        .equals("providers.0.installation_id", "42");
+    let saved = GitProvider::find_or_fail(provider.id).await?;
+    assert_eq!(
+        saved.config_json.get("access_token").map(String::as_str),
+        Some("github_pat_abc")
+    );
     Ok(())
 }

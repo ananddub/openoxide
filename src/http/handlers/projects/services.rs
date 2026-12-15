@@ -36,6 +36,7 @@ use crate::services::public_ip;
 use crate::services::server_executor::ServerExecutor;
 use crate::services::templates::{self, ResolveOptions, TemplateDefaults};
 use crate::services::terminal;
+use crate::services::vault;
 use os::docker::DockerCli;
 use os::docker::query::filter::ContainerFilter;
 
@@ -347,8 +348,17 @@ pub async fn store(
     if let Some(error) = form.compose_yaml.as_deref().and_then(compose_error) {
         invalid!(compose_yaml => error);
     }
+    if let Some(env_vars) = form.env_vars.as_deref()
+        && let Err(error) = vault::check_references(user.id, env_vars).await
+    {
+        invalid!(env_vars => error);
+    }
 
     let branch = form.branch.as_deref().unwrap_or("main");
+    let build_type = form
+        .build_type
+        .as_deref()
+        .or((form.kind == ServiceKind::App).then_some("RAILPACK"));
     let compose_type = form
         .compose_type
         .as_deref()
@@ -365,6 +375,7 @@ pub async fn store(
         repo_url: form.repo_url.as_deref(),
         branch: branch,
         dockerfile_path: form.dockerfile_path.as_deref(),
+        build_type: build_type,
         compose_yaml: form.compose_yaml.as_deref(),
         compose_type: compose_type,
         cpu_limit: form.cpu_limit.as_deref(),
@@ -583,6 +594,11 @@ pub async fn update(
         }
     }
     validate_runtime(&form)?;
+    if let Some(env_vars) = form.env_vars.present().and_then(|value| value.as_deref())
+        && let Err(error) = vault::check_references(user.id, env_vars).await
+    {
+        invalid!(env_vars => error);
+    }
     validate_definition(&service, &form)?;
     if form.clear_external_port == Some(true) {
         form.external_port = Sometimes::Present(None);

@@ -31,6 +31,7 @@ pub async fn update(
 ) -> laravel::Result<Redirect> {
     let mut zone = DnsZone::find_or_fail(dns_record.dns_zone_id).await?;
     let (provider, client) = client(&user, &zone, &gateway).await?;
+    ensure_editable(&dns_record)?;
     let record = input(&provider, &zone, &form)?;
 
     let updated = client
@@ -50,6 +51,7 @@ pub async fn destroy(
 ) -> laravel::Result<Redirect> {
     let mut zone = DnsZone::find_or_fail(dns_record.dns_zone_id).await?;
     let (_, client) = client(&user, &zone, &gateway).await?;
+    ensure_editable(&dns_record)?;
 
     if let Err(error) = client
         .delete_record(&zone.zone_id, &dns_record.provider_record_id)
@@ -60,6 +62,14 @@ pub async fn destroy(
     dns_record.delete().await?;
 
     refreshed(&mut zone, client.as_ref(), "DNS record deleted.").await
+}
+
+fn ensure_editable(record: &DnsRecord) -> laravel::Result<()> {
+    if record.note.is_some() {
+        invalid!(content => "This record can only be changed in the provider's console.");
+    }
+
+    Ok(())
 }
 
 pub(crate) async fn client(

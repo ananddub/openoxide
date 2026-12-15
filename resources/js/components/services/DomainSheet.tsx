@@ -149,7 +149,10 @@ export function DomainSheet({
     open,
     onOpenChange,
     ...form
-}: Omit<DomainFormProps, 'onClose'> & { open: boolean; onOpenChange: (open: boolean) => void }) {
+}: Omit<DomainFormProps, 'onClose'> & {
+    open: boolean;
+    onOpenChange: (open: boolean) => void;
+}) {
     return (
         <Sheet open={open} onOpenChange={onOpenChange}>
             <SheetContent side="right" className="gap-0 p-0">
@@ -240,12 +243,20 @@ function DomainForm({ service, servers, domain, defaultServiceName, onClose }: D
                     'X-Requested-With': 'XMLHttpRequest',
                     'X-XSRF-TOKEN': csrfToken(),
                 },
-                body: JSON.stringify({ host: host.trim(), server_id: service.server_id }),
+                body: JSON.stringify({
+                    host: host.trim(),
+                    server_id: service.server_id,
+                }),
             });
             if (!response.ok) {
                 const body = await response.json().catch(() => null);
                 const error = body?.errors?.host?.[0] ?? body?.message ?? 'Could not validate the domain.';
-                setValidation({ valid: false, resolved_ips: [], expected_ip: null, message: String(error) });
+                setValidation({
+                    valid: false,
+                    resolved_ips: [],
+                    expected_ip: null,
+                    message: String(error),
+                });
                 return;
             }
             setValidation((await response.json()) as DomainValidation);
@@ -319,7 +330,11 @@ function DomainForm({ service, servers, domain, defaultServiceName, onClose }: D
                                             icon: (
                                                 <ServiceIcon
                                                     key={s.name}
-                                                    service={{ kind: 'compose', name: s.name, image: s.image }}
+                                                    service={{
+                                                        kind: 'compose',
+                                                        name: s.name,
+                                                        image: s.image,
+                                                    }}
                                                     className="size-4"
                                                 />
                                             ),

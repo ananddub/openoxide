@@ -2,7 +2,12 @@ use std::time::Duration;
 
 use laravel::http::client;
 
+use crate::models::Server;
+use crate::services::deploy::{RegistryLogin, docker_login};
+use crate::services::server_executor::ServerExecutor;
+
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+const LOGIN_TIMEOUT: Duration = Duration::from_secs(30);
 
 fn v2_url(raw: &str) -> String {
     let trimmed = raw.trim().trim_start_matches("https://").trim_start_matches("http://");
@@ -43,6 +48,25 @@ pub async fn probe_registry(registry_url: &str, username: &str, password: &str) 
             None => Err("Registry rejected the credentials (HTTP 401).".to_string()),
         },
         status => Err(format!("Registry returned HTTP {status}.")),
+    }
+}
+
+/// Runs `docker login` on the server, as a deployment there would.
+pub async fn sign_in_from(server: &Server, registry: &RegistryLogin) -> Result<String, String> {
+    let name = &server.name;
+    let attempt = async {
+        let executor = ServerExecutor::new(server)?.command_executor().await?;
+        docker_login(registry, &executor).await
+    };
+    match tokio::time::timeout(LOGIN_TIMEOUT, attempt).await {
+        Ok(Ok(())) => Ok(format!("docker login succeeded on {name}.")),
+        Ok(Err(error)) => {
+            Err(format!("Could not sign in from {name}: {error}").replace(&registry.password, "********"))
+        }
+        Err(_) => Err(format!(
+            "docker login on {name} timed out after {}s.",
+            LOGIN_TIMEOUT.as_secs()
+        )),
     }
 }
 

@@ -4720,6 +4720,7 @@ dependencies = [
  "platform",
  "proptest",
  "rcgen 0.14.12",
+ "rustls",
  "serde",
  "serde_json",
  "serde_yaml_ng",

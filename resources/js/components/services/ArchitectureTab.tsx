@@ -36,7 +36,11 @@ interface ArchitectureTabProps {
 
 type Panel =
     | { type: 'service'; node: Extract<CanvasNode, { type: 'service' }> }
-    | { type: 'domain'; domain: ServiceDomainItem | null; composeService?: string }
+    | {
+          type: 'domain';
+          domain: ServiceDomainItem | null;
+          composeService?: string;
+      }
     | { type: 'cron'; schedule: ScheduleItem | null; composeService?: string }
     | { type: 'backup'; backup: ServiceBackupItem | null }
     | { type: 'config'; sheet: ConfigSheet }
@@ -77,7 +81,9 @@ export function ArchitectureTab({
     const [panel, setPanel] = useState<Panel | null>(null);
     const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
     // The last panel of each kind stays rendered while its sheet animates closed.
-    const [shown, setShown] = useState<{ [K in Panel['type']]?: Extract<Panel, { type: K }> }>({});
+    const [shown, setShown] = useState<{
+        [K in Panel['type']]?: Extract<Panel, { type: K }>;
+    }>({});
     const show = (next: Panel) => {
         setShown((current) => ({ ...current, [next.type]: next }));
         setPanel(next);
@@ -137,14 +143,23 @@ export function ArchitectureTab({
     const nodeActions = (composeService: string | null): NodeAction[] => {
         const target = composeService ?? undefined;
         const actions: NodeAction[] = [];
-        if (server) actions.push({ icon: 'terminal', label: 'Open Terminal', onClick: () => openTerminal(target) });
+        if (server)
+            actions.push({
+                icon: 'terminal',
+                label: 'Open Terminal',
+                onClick: () => openTerminal(target),
+            });
         actions.push({
             icon: 'logs',
             label: service.kind === 'compose' ? 'Stack Logs' : 'View Logs',
             onClick: onOpenLogs,
         });
         const config = (icon: 'env' | 'source' | 'build', label: string) =>
-            actions.push({ icon, label, onClick: () => show({ type: 'config', sheet: icon }) });
+            actions.push({
+                icon,
+                label,
+                onClick: () => show({ type: 'config', sheet: icon }),
+            });
         config('env', 'Environment');
         config(
             'source',
@@ -152,8 +167,16 @@ export function ArchitectureTab({
         );
         if (service.kind === 'app') config('build', 'Build');
         if (service.kind !== 'database') {
-            actions.push({ icon: 'domain', label: 'New Domain', onClick: () => addDomain(target) });
-            actions.push({ icon: 'schedule', label: 'New Schedule', onClick: () => addSchedule(target) });
+            actions.push({
+                icon: 'domain',
+                label: 'New Domain',
+                onClick: () => addDomain(target),
+            });
+            actions.push({
+                icon: 'schedule',
+                label: 'New Schedule',
+                onClick: () => addSchedule(target),
+            });
         }
         actions.push({ icon: 'backup', label: 'New Backup', onClick: addBackup });
         return actions;
@@ -186,17 +209,15 @@ export function ArchitectureTab({
                 onOpenTerminal={server ? openTerminal : undefined}
             />
 
-            {shown.service && (
-                <ServiceNodeSheet
-                    name={shown.service.node.name}
-                    image={shown.service.node.image}
-                    composeService={shown.service.node.composeService}
-                    stackStatus={service.status}
-                    actions={nodeActions(shown.service.node.composeService)}
-                    open={panel?.type === 'service'}
-                    onOpenChange={onOpenChange}
-                />
-            )}
+            <ServiceNodeSheet
+                name={shown.service?.node.name ?? ''}
+                image={shown.service?.node.image}
+                composeService={shown.service?.node.composeService ?? null}
+                stackStatus={service.status}
+                actions={nodeActions(shown.service?.node.composeService ?? null)}
+                open={panel?.type === 'service'}
+                onOpenChange={onOpenChange}
+            />
             <DomainSheet
                 service={service}
                 servers={servers}

@@ -31,14 +31,20 @@ export function runSchedule(serviceId: number, id: number) {
 
 export function deleteSchedule(serviceId: number, id: number, onSuccess?: () => void) {
     if (!confirm('Delete this cron job? This cannot be undone.')) return;
-    router.delete(`/services/${serviceId}/schedules/${id}`, { preserveScroll: true, onSuccess });
+    router.delete(`/services/${serviceId}/schedules/${id}`, {
+        preserveScroll: true,
+        onSuccess,
+    });
 }
 
 export function ScheduleSheet({
     open,
     onOpenChange,
     ...form
-}: Omit<ScheduleFormProps, 'onClose'> & { open: boolean; onOpenChange: (open: boolean) => void }) {
+}: Omit<ScheduleFormProps, 'onClose'> & {
+    open: boolean;
+    onOpenChange: (open: boolean) => void;
+}) {
     return (
         <Sheet open={open} onOpenChange={onOpenChange}>
             <SheetContent side="right" className="gap-0 p-0">

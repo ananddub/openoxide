@@ -33,12 +33,16 @@ pub struct UpdateRegistry {
 #[laravel::input]
 #[validate(authenticated)]
 pub struct TestRegistryInput {
+    /// The saved registry being edited, whose password stands in for a blank one.
+    pub id: Option<u64>,
     #[validate(required, max_length(255))]
     pub registry_url: String,
     #[validate(required, max_length(120))]
     pub username: String,
-    #[validate(required, max_length(2000))]
-    pub password: String,
+    #[validate(max_length(2000))]
+    pub password: Option<String>,
+    /// Where to run `docker login`; without one the panel checks the registry over HTTP.
+    pub server_id: Option<u64>,
 }
 
 unique_name_per_user!(

@@ -54,19 +54,16 @@ pub async fn regenerate(mut certificate: Certificate) -> laravel::Result<()> {
     queue_install(certificate_id).await
 }
 
-/// The daily pass over `auto_renew` certificates: self-signed ones close to expiry are renewed,
-/// uploaded ones raise a warning, and a failed installation is tried again.
+/// The daily pass: self-signed `auto_renew` certificates close to expiry are renewed, any other
+/// expiring one raises a warning, and a failed installation of an `auto_renew` one is tried again.
 pub async fn renew_due() -> laravel::Result<()> {
     let soon: Timestamp = (laravel::now() + (RENEW_WITHIN_DAYS * 24).hours()).into();
-    let tracked = Certificate::query()
-        .filter(Certificate::auto_renew.eq(true))
-        .get()
-        .await?;
+    let certificates = Certificate::query().get().await?;
 
-    for certificate in tracked {
+    for certificate in certificates {
         let certificate_id = certificate.id;
         let expiring = certificate.expires_at.is_some_and(|at| at <= soon);
-        let result = if expiring && certificate.is_self_signed() {
+        let result = if expiring && certificate.auto_renew && certificate.is_self_signed() {
             let (user_id, name) = (certificate.user_id, certificate.name.clone());
             match regenerate(certificate).await {
                 Ok(()) => {
@@ -86,13 +83,15 @@ pub async fn renew_due() -> laravel::Result<()> {
                 Err(error) => Err(error),
             }
         } else {
-            if expiring {
-                warn_expiring(&certificate).await;
-            }
-            if certificate.install_status.as_deref() == Some("failed") {
-                queue_install(certificate_id).await
+            let retry = certificate.auto_renew && certificate.install_status.as_deref() == Some("failed");
+            let warned = if expiring && certificate.expiry_warned_for != certificate.expires_at {
+                warn_expiring(certificate).await
             } else {
                 Ok(())
+            };
+            match warned {
+                Ok(()) if retry => queue_install(certificate_id).await,
+                other => other,
             }
         };
         // One certificate that cannot be renewed must not hold back the rest.
@@ -104,9 +103,13 @@ pub async fn renew_due() -> laravel::Result<()> {
     Ok(())
 }
 
-async fn warn_expiring(certificate: &Certificate) {
+async fn warn_expiring(mut certificate: Certificate) -> laravel::Result<()> {
     let title = format!("Certificate {} is expiring", certificate.name);
-    let detail = "Uploaded certificates cannot be renewed automatically. Replace it with a new PEM pair.";
+    let detail = if certificate.is_self_signed() {
+        "Automatic renewal is off. Turn it on or replace the certificate."
+    } else {
+        "Uploaded certificates cannot be renewed automatically. Replace it with a new PEM pair."
+    };
     InAppNotification::push(
         certificate.user_id,
         NotificationLevel::Warning,
@@ -116,6 +119,14 @@ async fn warn_expiring(certificate: &Certificate) {
     )
     .await;
     notify_certificate(certificate.user_id, &title, detail).await;
+
+    let expires_at = certificate.expires_at;
+    update!(certificate {
+        expiry_warned_for: expires_at,
+    })
+    .await?;
+
+    Ok(())
 }
 
 pub async fn notify_certificate(user_id: u64, title: &str, detail: &str) {

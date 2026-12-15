@@ -54,6 +54,7 @@ pub struct StoreService {
     pub repo_url: Option<String>,
     pub branch: Option<String>,
     pub dockerfile_path: Option<String>,
+    pub build_type: Option<String>,
     pub compose_yaml: Option<String>,
     pub compose_type: Option<String>,
     pub cpu_limit: Option<String>,

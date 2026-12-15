@@ -117,7 +117,14 @@ export function SchedulesTab({ service, schedules }: { service: ServiceDetail; s
     );
 
     const createButton = (
-        <Button type="button" onClick={() => setSheetOpen(true)} className="h-9 gap-1.5">
+        <Button
+            type="button"
+            onClick={() => {
+                setEditing(null);
+                setSheetOpen(true);
+            }}
+            className="h-9 gap-1.5"
+        >
             <Plus className="size-3.5" /> New Cron Job
         </Button>
     );
@@ -271,16 +278,7 @@ export function SchedulesTab({ service, schedules }: { service: ServiceDetail; s
                 schedule={schedules.find((s) => s.id === historyId) ?? null}
                 onClose={() => setHistoryId(null)}
             />
-            <ScheduleSheet
-                key={editing?.id ?? 'new'}
-                service={service}
-                schedule={editing}
-                open={sheetOpen}
-                onOpenChange={(open) => {
-                    setSheetOpen(open);
-                    if (!open) setEditing(null);
-                }}
-            />
+            <ScheduleSheet service={service} schedule={editing} open={sheetOpen} onOpenChange={setSheetOpen} />
         </div>
     );
 }

@@ -101,7 +101,7 @@ pub(crate) async fn authorized_key(user: &User, server: &Server) -> laravel::Res
         return Ok(None);
     };
     let key = SshKey::query().find_or_fail(key_id).await?;
-    user.authorize(SshKeyPolicy::view, &key).await?;
+    user.authorize(SshKeyPolicy::connect, &key).await?;
 
     Ok(Some(key))
 }

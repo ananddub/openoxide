@@ -73,6 +73,10 @@ interface ServerOption {
     os_info?: string | null;
 }
 
+const PANEL = 'panel';
+
+const serverId = (value: string) => (value && value !== PANEL ? Number(value) : null);
+
 function KebabMenu({ onTest, onEdit, onDelete }: { onTest: () => void; onEdit: () => void; onDelete: () => void }) {
     return (
         <DropdownMenu>
@@ -126,10 +130,14 @@ export default function Registry({ registries, servers }: { registries: Registry
     });
 
     const testHttp = useHttp<{
+        id: number | null;
+        server_id: number | null;
         registry_url: string;
         username: string;
         password: string;
     }>({
+        id: null,
+        server_id: null,
         registry_url: '',
         username: '',
         password: '',
@@ -150,13 +158,13 @@ export default function Registry({ registries, servers }: { registries: Registry
         const q = search.trim().toLowerCase();
         return registries.filter(
             (r) =>
-                (serverFilter === 'all' || String(r.server_id ?? hostId) === serverFilter) &&
+                (serverFilter === 'all' || String(r.server_id) === serverFilter) &&
                 (testFilter === 'all' || testOutcome(r.last_test_status) === testFilter) &&
                 (r.name.toLowerCase().includes(q) ||
                     r.registry_url.toLowerCase().includes(q) ||
                     r.username.toLowerCase().includes(q)),
         );
-    }, [registries, hostId, search, serverFilter, testFilter]);
+    }, [registries, search, serverFilter, testFilter]);
 
     const pagination = usePagination(filtered, 'registries');
 
@@ -169,7 +177,7 @@ export default function Registry({ registries, servers }: { registries: Registry
             registry_url: '',
             username: '',
             password: '',
-            server_id: hostId,
+            server_id: hostId || PANEL,
         });
         setShowPassword(false);
         setFormTestStatus(undefined);
@@ -184,7 +192,7 @@ export default function Registry({ registries, servers }: { registries: Registry
             registry_url: r.registry_url,
             username: r.username,
             password: '',
-            server_id: r.server_id ? String(r.server_id) : hostId,
+            server_id: r.server_id ? String(r.server_id) : PANEL,
         });
         setShowPassword(false);
         setFormTestStatus(undefined);
@@ -195,13 +203,11 @@ export default function Registry({ registries, servers }: { registries: Registry
         e.preventDefault();
         transform((form) => ({
             ...form,
-            server_id: form.server_id ? Number(form.server_id) : null,
+            server_id: serverId(form.server_id),
         }));
         const options = {
             preserveScroll: true,
             onSuccess: () => {
-                reset();
-                setEditing(null);
                 setSheetOpen(false);
             },
         };
@@ -213,12 +219,14 @@ export default function Registry({ registries, servers }: { registries: Registry
     };
 
     const testFormConnection = () => {
-        if (!data.registry_url.trim() || !data.username.trim() || !data.password.trim()) {
+        if (!data.registry_url.trim() || !data.username.trim() || (!editing && !data.password.trim())) {
             toast.error('Registry URL, Username, and Password are required to test.');
             return;
         }
         setFormTestStatus('testing');
         testHttp.setData({
+            id: editing?.id ?? null,
+            server_id: serverId(data.server_id),
             registry_url: data.registry_url,
             username: data.username,
             password: data.password,
@@ -228,7 +236,6 @@ export default function Registry({ registries, servers }: { registries: Registry
             connectionTestFeedback({
                 successMessage: 'Registry authentication test passed!',
                 failureMessage: 'Registry connection test failed.',
-                fixedSuccessMessage: true,
                 onResult: ({ ok }) => setFormTestStatus(ok ? 'success' : 'failed'),
             }),
         );
@@ -241,7 +248,6 @@ export default function Registry({ registries, servers }: { registries: Registry
             connectionTestFeedback({
                 successMessage: 'Registry connection test passed',
                 failureMessage: 'Registry connection test failed.',
-                fixedSuccessMessage: true,
                 onResult: ({ ok }) =>
                     setCardTestStatus((prev) => ({
                         ...prev,
@@ -269,7 +275,7 @@ export default function Registry({ registries, servers }: { registries: Registry
             <Head title="Registries" />
             <SectionHeader
                 title="Registries"
-                description="Container registries for pushing and pulling service images."
+                description="Container registries your services pull their images from."
                 action={
                     <Button onClick={openCreate} className="h-9 gap-1.5">
                         <Plus className="size-3.5" />
@@ -347,9 +353,9 @@ export default function Registry({ registries, servers }: { registries: Registry
                     <ViewGrid>
                         {filtered.map((r) => {
                             const status = cardTestStatus[r.id] ?? savedStatusToTestStatus(r.last_test_status);
-                            const serverLabel =
-                                (r.server_id ? serverMap.get(r.server_id)?.name : host?.name) ??
-                                (r.server_id ? `Server #${r.server_id}` : 'localhost');
+                            const serverLabel = r.server_id
+                                ? (serverMap.get(r.server_id)?.name ?? `Server #${r.server_id}`)
+                                : 'Panel';
                             return (
                                 <ViewCard key={r.id}>
                                     <CardHeader
@@ -418,11 +424,13 @@ export default function Registry({ registries, servers }: { registries: Registry
                                         {r.username}
                                     </Td>
                                     <Td muted className="max-md:hidden">
-                                        <ServerRef server={(r.server_id ? serverMap.get(r.server_id) : host) ?? null}>
-                                            {r.server_id
-                                                ? (serverMap.get(r.server_id)?.name ?? `Server #${r.server_id}`)
-                                                : 'localhost'}
-                                        </ServerRef>
+                                        {r.server_id ? (
+                                            <ServerRef server={serverMap.get(r.server_id) ?? null}>
+                                                {serverMap.get(r.server_id)?.name ?? `Server #${r.server_id}`}
+                                            </ServerRef>
+                                        ) : (
+                                            'Panel'
+                                        )}
                                     </Td>
                                     <Td>
                                         <TestBadge status={status} />
@@ -452,8 +460,8 @@ export default function Registry({ registries, servers }: { registries: Registry
 
             <Sheet
                 open={sheetOpen}
-                onOpenChange={(open) => {
-                    setSheetOpen(open);
+                onOpenChange={setSheetOpen}
+                onOpenChangeComplete={(open) => {
                     if (!open) {
                         reset();
                         setEditing(null);
@@ -464,9 +472,7 @@ export default function Registry({ registries, servers }: { registries: Registry
                 <SheetContent side="right">
                     <SheetHeader>
                         <SheetTitle>{editing ? 'Edit Registry' : 'New Registry'}</SheetTitle>
-                        <SheetDescription>
-                            Container registries for pushing and pulling service images.
-                        </SheetDescription>
+                        <SheetDescription>Container registries your services pull their images from.</SheetDescription>
                     </SheetHeader>
 
                     <form
@@ -561,17 +567,20 @@ export default function Registry({ registries, servers }: { registries: Registry
                                 </WizardField>
 
                                 <WizardField
-                                    label="Server"
+                                    label="Test from"
                                     optional
-                                    hint="Where `docker login` is configured — the Host or a specific remote server."
+                                    hint="Connection tests run `docker login` on this server, or check over HTTP from the panel. Deployments always sign in on the server the service runs on."
                                 >
                                     <SearchSelect
-                                        aria-label="Server"
+                                        aria-label="Test from"
                                         searchPlaceholder="Search servers…"
                                         value={data.server_id}
                                         onValueChange={(v) => setData('server_id', v)}
                                         searchable
-                                        options={servers.map(serverOption)}
+                                        options={[
+                                            { value: PANEL, label: 'Panel (HTTP check)' },
+                                            ...servers.map(serverOption),
+                                        ]}
                                     />
                                 </WizardField>
                             </div>

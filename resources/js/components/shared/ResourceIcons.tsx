@@ -7,25 +7,13 @@ import { ServerOptionIcon } from '../OsLogo';
 import { DestinationIcon } from './DestinationIcon';
 import type { SearchSelectOption } from '../ui/search-select';
 
-const KEY_COLORS = [
-    'bg-sky-500/10 text-sky-600 dark:text-sky-400',
-    'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400',
-    'bg-amber-500/10 text-amber-600 dark:text-amber-400',
-    'bg-purple-500/10 text-purple-600 dark:text-purple-400',
-    'bg-rose-500/10 text-rose-600 dark:text-rose-400',
-    'bg-teal-500/10 text-teal-600 dark:text-teal-400',
-    'bg-indigo-500/10 text-indigo-600 dark:text-indigo-400',
-    'bg-orange-500/10 text-orange-600 dark:text-orange-400',
-];
-
-/** A key's coloured tile, stable per key id. `sm` is for dropdown options and inline references. */
-export function SshKeyIcon({ id, size = 'md' }: { id: number; size?: 'sm' | 'md' }) {
+/** A key's theme-tinted tile. `sm` is for dropdown options and inline references. */
+export function SshKeyIcon({ size = 'md' }: { size?: 'sm' | 'md' }) {
     return (
         <span
             className={cn(
-                'flex shrink-0 items-center justify-center',
+                'flex shrink-0 items-center justify-center bg-primary/10 text-primary',
                 size === 'sm' ? 'size-5 rounded-md' : 'size-9 rounded-lg',
-                KEY_COLORS[id % KEY_COLORS.length],
             )}
         >
             <Key className={size === 'sm' ? 'size-3' : 'size-4'} />
@@ -45,7 +33,7 @@ export const serverOption = (s: Named & { host?: string; os_info?: string | null
 export const sshKeyOption = (k: Named): SearchSelectOption => ({
     value: String(k.id),
     label: k.name,
-    icon: <SshKeyIcon id={k.id} size="sm" />,
+    icon: <SshKeyIcon size="sm" />,
 });
 
 export const registryOption = (r: Named & { registry_url?: string | null }): SearchSelectOption => ({

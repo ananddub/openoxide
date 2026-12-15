@@ -108,6 +108,13 @@ const PROVIDERS = [
         endpointHint: 'Required for Wasabi buckets.',
     },
     {
+        id: 'backblaze',
+        name: 'Backblaze B2',
+        defaultRegion: 'us-west-004',
+        endpointPlaceholder: 'https://s3.us-west-004.backblazeb2.com',
+        endpointHint: 'Use the S3 endpoint shown on the bucket; its region must match the one above.',
+    },
+    {
         id: 'custom',
         name: 'Custom S3 Compatible',
         defaultRegion: 'us-east-1',
@@ -205,6 +212,7 @@ export default function Destinations({ destinations, keyedIds }: { destinations:
     });
 
     const testHttp = useHttp<{
+        id: number | null;
         provider: string;
         bucket: string;
         region: string;
@@ -212,6 +220,7 @@ export default function Destinations({ destinations, keyedIds }: { destinations:
         access_key: string;
         secret_access_key: string;
     }>({
+        id: null,
         provider: 'aws',
         bucket: '',
         region: 'us-east-1',
@@ -293,7 +302,7 @@ export default function Destinations({ destinations, keyedIds }: { destinations:
             ...prev,
             provider: providerId,
             region:
-                !prev.region || prev.region === 'us-east-1' || prev.region === 'auto' || prev.region === 'nyc3'
+                !prev.region || PROVIDERS.some((p) => p.defaultRegion === prev.region)
                     ? (meta?.defaultRegion ?? 'us-east-1')
                     : prev.region,
         }));
@@ -304,15 +313,12 @@ export default function Destinations({ destinations, keyedIds }: { destinations:
         if (editing) {
             patch(`/destinations/${editing.id}`, {
                 onSuccess: () => {
-                    reset();
-                    setEditing(null);
                     setSheetOpen(false);
                 },
             });
         } else {
             post('/destinations', {
                 onSuccess: () => {
-                    reset();
                     setSheetOpen(false);
                 },
             });
@@ -320,12 +326,13 @@ export default function Destinations({ destinations, keyedIds }: { destinations:
     };
 
     const testFormConnection = () => {
-        if (!data.bucket.trim() || !data.access_key.trim() || !data.secret_access_key.trim()) {
+        if (!data.bucket.trim() || !data.access_key.trim() || (!editing && !data.secret_access_key.trim())) {
             toast.error('Fill Bucket, Access Key ID, and Secret Access Key first.');
             return;
         }
         setFormTestStatus('testing');
         testHttp.setData({
+            id: editing?.id ?? null,
             provider: data.provider,
             bucket: data.bucket,
             region: data.region || 'us-east-1',
@@ -569,8 +576,8 @@ export default function Destinations({ destinations, keyedIds }: { destinations:
 
             <Sheet
                 open={sheetOpen}
-                onOpenChange={(open) => {
-                    setSheetOpen(open);
+                onOpenChange={setSheetOpen}
+                onOpenChangeComplete={(open) => {
                     if (!open) {
                         reset();
                         setEditing(null);

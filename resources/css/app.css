@@ -91,3 +91,255 @@ html.dark:not([data-palette]) {
     --table-foot: #111113;
     --table-hover: #19191b;
 }
+
+/* Brand wordmark shader/shimmer sweep on sidebar home link hover. */
+:root {
+    --brand-shimmer-base: var(--sidebar-foreground);
+    --brand-shimmer-sheen: color-mix(
+        in oklch,
+        var(--primary) 22%,
+        color-mix(in oklch, var(--muted-foreground) 42%, var(--background))
+    );
+}
+
+.dark {
+    --brand-shimmer-base: color-mix(in oklch, var(--sidebar-foreground) 72%, var(--muted-foreground));
+    --brand-shimmer-sheen: #ffffff;
+}
+
+@keyframes brand-shimmer-sweep {
+    0% {
+        background-position: 100% 0;
+    }
+    70%,
+    100% {
+        background-position: 0% 0;
+    }
+}
+
+.group:hover .brand-shimmer {
+    background-image: linear-gradient(
+        110deg,
+        var(--brand-shimmer-base) 0%,
+        var(--brand-shimmer-base) 40%,
+        var(--brand-shimmer-sheen) 50%,
+        var(--brand-shimmer-base) 60%,
+        var(--brand-shimmer-base) 100%
+    );
+    background-size: 250% 100%;
+    background-position: 100% 0;
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    -webkit-text-fill-color: transparent;
+    animation: brand-shimmer-sweep 2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .group:hover .brand-shimmer {
+        animation: none;
+        background-image: none;
+        -webkit-background-clip: border-box;
+        background-clip: border-box;
+        color: inherit;
+        -webkit-text-fill-color: currentColor;
+    }
+}
+
+/* Sonner toasts: compact flat card (Sonner/Vercel/Linear style). Bare coloured icon, one-line title with muted description, close pill floats on the top-left corner on hover so it never collides with actions. Sonner's stack/swipe transforms are left untouched. */
+[data-sonner-toaster] {
+    --width: 360px;
+    --offset: 20px;
+    --border-radius: 10px;
+}
+
+[data-sonner-toaster] [data-sonner-toast].app-toast {
+    --toast-accent: var(--muted-foreground);
+    --toast-shadow: 0 1px 2px rgb(0 0 0 / 0.06), 0 8px 24px -8px rgb(0 0 0 / 0.18);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: var(--width);
+    padding: 12px 14px;
+    background: var(--popover);
+    color: var(--foreground);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    box-shadow: var(--toast-shadow);
+    font-size: 13px;
+}
+
+.dark [data-sonner-toaster] [data-sonner-toast].app-toast,
+[data-sonner-toaster][data-sonner-theme='dark'] [data-sonner-toast].app-toast {
+    --toast-shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 12px 32px -8px rgb(0 0 0 / 0.6);
+    border-color: color-mix(in oklab, var(--foreground) 12%, var(--popover));
+}
+
+[data-sonner-toast].app-toast[data-type='success'] {
+    --toast-accent: var(--color-emerald-500, #10b981);
+}
+[data-sonner-toast].app-toast[data-type='error'] {
+    --toast-accent: var(--destructive);
+}
+[data-sonner-toast].app-toast[data-type='warning'] {
+    --toast-accent: var(--color-amber-500, #f59e0b);
+}
+[data-sonner-toast].app-toast[data-type='info'] {
+    --toast-accent: var(--primary);
+}
+
+/* Bare status icon, vertically centred with the text block */
+[data-sonner-toaster] [data-sonner-toast].app-toast[data-styled] [data-icon] {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    margin: 0;
+    color: var(--toast-accent);
+}
+
+[data-sonner-toaster] [data-sonner-toast].app-toast[data-styled] [data-icon] > svg {
+    width: 18px;
+    height: 18px;
+    color: inherit;
+}
+
+[data-sonner-toaster] [data-sonner-toast].app-toast[data-styled] [data-content] {
+    flex: 1;
+    min-width: 0;
+    gap: 2px;
+}
+
+[data-sonner-toaster] [data-sonner-toast].app-toast[data-styled] [data-title] {
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1.4;
+    text-wrap: pretty;
+    color: var(--foreground);
+}
+
+[data-sonner-toaster] [data-sonner-toast].app-toast[data-styled] [data-description] {
+    font-size: 12.5px;
+    font-weight: 400;
+    line-height: 1.4;
+    color: var(--muted-foreground);
+}
+
+/* Actions */
+[data-sonner-toaster] [data-sonner-toast].app-toast[data-styled] [data-button] {
+    flex: none;
+    height: 26px;
+    margin: 0;
+    padding: 0 10px;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 500;
+    transition:
+        background-color 150ms ease,
+        color 150ms ease,
+        opacity 150ms ease;
+}
+
+[data-sonner-toaster] [data-sonner-toast].app-toast[data-styled] [data-button].app-toast-action {
+    background: var(--foreground);
+    color: var(--background);
+}
+
+[data-sonner-toaster] [data-sonner-toast].app-toast[data-styled] [data-button].app-toast-action:hover {
+    opacity: 0.85;
+}
+
+[data-sonner-toaster] [data-sonner-toast].app-toast[data-styled] [data-button].app-toast-cancel {
+    background: transparent;
+    color: var(--muted-foreground);
+}
+
+[data-sonner-toaster] [data-sonner-toast].app-toast[data-styled] [data-button].app-toast-cancel:hover {
+    background: var(--accent);
+    color: var(--foreground);
+}
+
+[data-sonner-toaster] [data-sonner-toast].app-toast[data-styled] [data-button]:focus-visible,
+[data-sonner-toaster] [data-sonner-toast].app-toast[data-styled] [data-close-button]:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+}
+
+/* Close: small round chip on the card's top-left corner, revealed on hover/focus */
+[data-sonner-toaster] [data-sonner-toast].app-toast[data-styled] [data-close-button] {
+    top: 0;
+    left: 0;
+    right: auto;
+    width: 20px;
+    height: 20px;
+    background: var(--popover);
+    color: var(--muted-foreground);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    box-shadow: 0 1px 2px rgb(0 0 0 / 0.12);
+    opacity: 0;
+    transition:
+        opacity 150ms ease,
+        background-color 150ms ease,
+        color 150ms ease;
+}
+
+[data-sonner-toaster] [data-sonner-toast].app-toast[data-styled]:hover [data-close-button],
+[data-sonner-toaster] [data-sonner-toast].app-toast[data-styled] [data-close-button]:focus-visible {
+    opacity: 1;
+}
+
+[data-sonner-toaster] [data-sonner-toast].app-toast[data-styled] [data-close-button]:hover {
+    background: var(--accent);
+    color: var(--foreground);
+    border-color: var(--border);
+}
+
+[data-sonner-toaster] [data-sonner-toast].app-toast[data-styled] [data-close-button] > svg {
+    width: 10px;
+    height: 10px;
+}
+
+@media (hover: none) {
+    [data-sonner-toaster] [data-sonner-toast].app-toast[data-styled] [data-close-button] {
+        opacity: 1;
+    }
+}
+
+/* Sidebar context swap: short directional slide + fade (forward = into a context, back = out of it). */
+@keyframes sidebar-in-forward {
+    from {
+        opacity: 0;
+        transform: translateX(14px);
+    }
+}
+@keyframes sidebar-in-back {
+    from {
+        opacity: 0;
+        transform: translateX(-14px);
+    }
+}
+.sidebar-swap[data-direction='forward'] {
+    animation: sidebar-in-forward 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.sidebar-swap[data-direction='back'] {
+    animation: sidebar-in-back 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.sidebar-pill {
+    transition:
+        transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+        width 220ms cubic-bezier(0.22, 1, 0.36, 1),
+        height 220ms cubic-bezier(0.22, 1, 0.36, 1),
+        opacity 150ms ease;
+    will-change: transform;
+}
+@media (prefers-reduced-motion: reduce) {
+    .sidebar-swap[data-direction] {
+        animation: none;
+    }
+    .sidebar-pill {
+        transition: none !important;
+    }
+}

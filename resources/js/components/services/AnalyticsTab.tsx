@@ -359,7 +359,9 @@ function AnalyticsDashboard({
                 headers: { Accept: 'application/json', 'X-XSRF-TOKEN': csrfToken() },
             });
             if (!res.ok) {
-                const body = (await res.json().catch(() => null)) as { message?: string } | null;
+                const body = (await res.json().catch(() => null)) as {
+                    message?: string;
+                } | null;
                 failure = body?.message ?? 'The access log could not be read.';
             }
         } catch {

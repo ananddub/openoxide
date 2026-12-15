@@ -52,6 +52,8 @@ pub struct DnsRecord {
     pub ttl: i64,
     #[default]
     pub proxied: bool,
+    /// Why the record is read-only here, such as a Route 53 alias.
+    pub note: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }

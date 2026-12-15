@@ -1,5 +1,6 @@
 import { ServerRef, serverOption } from '../components/shared/ResourceIcons';
 import { Head, router, useForm, useHttp } from '@inertiajs/react';
+import { useRetained } from '../hooks/useRetained';
 import { toast } from '../lib/toast';
 import { DataTable, TableFooter, Td, Th, Tr, usePagination } from '../components/ui/table';
 import {
@@ -224,6 +225,7 @@ export default function Certificates({
     const [sheetOpen, setSheetOpen] = useState(false);
     const [editing, setEditing] = useState<CertificateItem | null>(null);
     const [historyTarget, setHistoryTarget] = useState<CertificateItem | null>(null);
+    const shownHistory = useRetained(historyTarget);
     const [deleteTarget, setDeleteTarget] = useState<CertificateItem | null>(null);
 
     const [renewals, setRenewals] = useState<CertificateRenewal[]>([]);
@@ -377,8 +379,12 @@ export default function Certificates({
                 toast.success('Certificate replaced successfully');
                 router.reload({ only: ['certificates'] });
             },
-            onError: () => {
-                toast.error('Failed to replace certificate. Check PEM chain and private key.');
+            onError: (errors) => {
+                toast.error(
+                    errors.private_key ??
+                        errors.certificate_data ??
+                        'Failed to replace certificate. Check PEM chain and private key.',
+                );
             },
         });
     };
@@ -803,8 +809,8 @@ export default function Certificates({
                     <SheetHeader className="border-b border-border px-6 py-4">
                         <SheetTitle>Replace certificate &amp; history</SheetTitle>
                         <SheetDescription>
-                            {historyTarget
-                                ? `Save a renewed PEM pair for ${historyTarget.name} and review past replacements.`
+                            {shownHistory
+                                ? `Save a renewed PEM pair for ${shownHistory.name} and review past replacements.`
                                 : ''}
                         </SheetDescription>
                     </SheetHeader>
@@ -907,13 +913,13 @@ export default function Certificates({
                                     ))}
                                 </DataTable>
                             )}
-                            {historyTarget && renewalsPageToken && (
+                            {shownHistory && renewalsPageToken && (
                                 <Button
                                     type="button"
                                     variant="outline"
                                     size="sm"
                                     disabled={renewalsHttp.processing}
-                                    onClick={() => loadRenewals(historyTarget.id, renewalsPageToken)}
+                                    onClick={() => loadRenewals(shownHistory.id, renewalsPageToken)}
                                 >
                                     Load older renewals
                                 </Button>

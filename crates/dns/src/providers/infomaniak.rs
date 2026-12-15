@@ -92,6 +92,7 @@ impl Provider for Infomaniak {
                 content: unquote_txt(&text(&row["target"])),
                 ttl: row["ttl"].as_u64().unwrap_or(300) as u32,
                 proxied: None,
+                note: None,
             })
             .collect())
     }

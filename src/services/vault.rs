@@ -9,9 +9,27 @@ use base64::engine::general_purpose::STANDARD;
 use laravel::http::client::{self, PendingRequest};
 use serde_json::{Value, json};
 
-use crate::models::VaultProvider;
+use crate::models::{Environment, Project, Service, VaultProvider};
 
 const PREFIX: &str = "${{vault.";
+
+pub const PROVIDER_TYPES: [&str; 8] = [
+    "HASHICORP",
+    "DOPPLER",
+    "INFISICAL",
+    "AWS",
+    "AWS_PARAMETER_STORE",
+    "AZURE",
+    "SCALEWAY",
+    "PHASE",
+];
+
+pub const PROVIDER_NAME_MESSAGE: &str = "Use only letters, numbers, hyphens and underscores.";
+
+/// A name that can sit inside a `${{vault.<name>.<secret>}}` reference.
+pub fn is_provider_name(name: &str) -> bool {
+    !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
 
 /// Replaces every `${{vault.<provider>.<secret>}}` in the values of `env_text`, returning the
 /// new text and the secrets it now holds. `dotenv` quotes them for a file Docker Compose parses.
@@ -26,11 +44,6 @@ pub async fn resolve_references(user_id: u64, env_text: &str, dotenv: bool) -> R
         .map_err(|e| format!("Could not load vault providers: {e}"))?;
 
     let lines: Vec<&str> = env_text.lines().collect();
-    let key_of = |line: &str| {
-        let line = line.trim();
-        let (key, _) = line.split_once('=').filter(|_| !line.starts_with('#'))?;
-        Some(key.trim().to_string())
-    };
     let mut resolved = Vec::with_capacity(lines.len());
     let mut secrets = Vec::new();
     let mut stores = HashMap::new();
@@ -40,10 +53,7 @@ pub async fn resolve_references(user_id: u64, env_text: &str, dotenv: bool) -> R
             continue;
         };
         // An overridden line never reaches the container, so a stale reference in it must not fail.
-        if lines[index + 1..]
-            .iter()
-            .any(|later| key_of(later).as_ref() == Some(&key))
-        {
+        if overridden(&lines, index, key) {
             continue;
         }
         let mut value = line.split_once('=').map_or("", |(_, value)| value.trim()).to_string();
@@ -51,13 +61,8 @@ pub async fn resolve_references(user_id: u64, env_text: &str, dotenv: bool) -> R
             value = unquote(&value).to_string();
         }
         let mut from = 0;
-        while let Some(start) = value[from..].find(PREFIX).map(|at| at + from) {
-            let inner = start + PREFIX.len();
-            let end = value[inner..]
-                .find("}}")
-                .map(|at| at + inner)
-                .ok_or_else(|| format!("{key}: unterminated vault reference."))?;
-            let secret = read_reference(&providers, &mut stores, &value[inner..end])
+        while let Some((start, end)) = next_reference(&value, from).map_err(|error| format!("{key}: {error}"))? {
+            let secret = read_reference(&providers, &mut stores, &value[start + PREFIX.len()..end])
                 .await
                 .map_err(|error| format!("{key}: {error}"))?;
             if secret.contains(['\n', '\r']) {
@@ -78,6 +83,132 @@ pub async fn resolve_references(user_id: u64, env_text: &str, dotenv: bool) -> R
     Ok((resolved.join("\n"), secrets))
 }
 
+fn key_of(line: &str) -> Option<&str> {
+    let line = line.trim();
+    let (key, _) = line.split_once('=').filter(|_| !line.starts_with('#'))?;
+    Some(key.trim())
+}
+
+fn overridden(lines: &[&str], index: usize, key: &str) -> bool {
+    lines[index + 1..].iter().any(|later| key_of(later) == Some(key))
+}
+
+/// Where the next reference at or after `from` starts, and where its closing braces do.
+fn next_reference(value: &str, from: usize) -> Result<Option<(usize, usize)>, &'static str> {
+    let Some(start) = value[from..].find(PREFIX).map(|at| at + from) else {
+        return Ok(None);
+    };
+    let inner = start + PREFIX.len();
+    let end = value[inner..].find("}}").ok_or("unterminated vault reference.")?;
+    Ok(Some((start, inner + end)))
+}
+
+/// The provider a reference names and the secret after it. The longest name wins, so
+/// `prod.eu.x` reads from `prod.eu` even when `prod` exists too.
+fn split_reference<'a, 'r>(providers: &'a [VaultProvider], reference: &'r str) -> Option<(&'a VaultProvider, &'r str)> {
+    providers
+        .iter()
+        .filter_map(|provider| {
+            let secret = reference.strip_prefix(&provider.name)?.strip_prefix('.')?;
+            Some((provider, secret))
+        })
+        .max_by_key(|(provider, _)| provider.name.len())
+}
+
+/// Each reference that would be resolved from `env_text`, with the variable holding it.
+fn references(env_text: &str) -> Result<Vec<(&str, &str)>, String> {
+    let lines: Vec<&str> = env_text.lines().collect();
+    let mut found = Vec::new();
+    for (index, line) in lines.iter().enumerate() {
+        let Some(key) = key_of(line).filter(|key| !overridden(&lines, index, key)) else {
+            continue;
+        };
+        let value = line.split_once('=').map_or("", |(_, value)| value);
+        let mut from = 0;
+        while let Some((start, end)) = next_reference(value, from).map_err(|error| format!("{key}: {error}"))? {
+            found.push((key, &value[start + PREFIX.len()..end]));
+            from = end + 2;
+        }
+    }
+    Ok(found)
+}
+
+/// Rejects malformed references and unknown providers before `env_text` is saved.
+pub async fn check_references(user_id: u64, env_text: &str) -> Result<(), String> {
+    if !env_text.contains(PREFIX) {
+        return Ok(());
+    }
+    let found = references(env_text)?;
+    let providers = VaultProvider::query()
+        .filter(VaultProvider::user_id.eq(user_id))
+        .get()
+        .await
+        .map_err(|e| format!("Could not load vault providers: {e}"))?;
+    for (key, reference) in found {
+        if split_reference(&providers, reference).is_none_or(|(_, secret)| secret.is_empty()) {
+            return Err(format!(
+                "{key}: \"{reference}\" is not <provider>.<secret> for any of your vault providers."
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The environments and services whose variables read from each provider, by provider id.
+pub async fn provider_usage(user_id: u64) -> laravel::Result<HashMap<u64, Vec<String>>> {
+    let providers = VaultProvider::query()
+        .filter(VaultProvider::user_id.eq(user_id))
+        .get()
+        .await?;
+    let mut usage: HashMap<u64, Vec<String>> = HashMap::new();
+    if providers.is_empty() {
+        return Ok(usage);
+    }
+
+    let projects: HashMap<u64, String> = Project::query()
+        .filter(Project::user_id.eq(user_id))
+        .get()
+        .await?
+        .into_iter()
+        .map(|project| (project.id, project.name))
+        .collect();
+    let ids: Vec<u64> = projects.keys().copied().collect();
+    let environments = Environment::query()
+        .filter(Environment::project_id.is_in(ids.clone()))
+        .get()
+        .await?;
+    let services = Service::query().filter(Service::project_id.is_in(ids)).get().await?;
+
+    let holders = environments
+        .iter()
+        .map(|environment| {
+            let project = &projects[&environment.project_id];
+            let label = format!("environment {project}/{}", environment.name);
+            (label, &environment.env_vars_encrypted)
+        })
+        .chain(services.iter().map(|service| {
+            let project = &projects[&service.project_id];
+            let label = format!("service {project}/{}", service.name);
+            (label, &service.env_vars_encrypted)
+        }));
+    for (label, env_vars) in holders {
+        let Some(env_text) = env_vars else { continue };
+        for line in env_text.lines().filter(|line| key_of(line).is_some()) {
+            // Matched without parsing, so one malformed reference cannot hide the others.
+            for reference in line.split(PREFIX).skip(1) {
+                let reference = reference.split("}}").next().unwrap_or_default();
+                if let Some((provider, _)) = split_reference(&providers, reference) {
+                    let labels = usage.entry(provider.id).or_default();
+                    if !labels.contains(&label) {
+                        labels.push(label.clone());
+                    }
+                }
+            }
+        }
+    }
+    Ok(usage)
+}
+
 fn unquote(value: &str) -> &str {
     ['"', '\'']
         .iter()
@@ -90,15 +221,8 @@ async fn read_reference(
     stores: &mut HashMap<u64, Store>,
     reference: &str,
 ) -> Result<String, String> {
-    // The longest name wins, so `prod.eu.x` reads from `prod.eu` even when `prod` exists too.
-    let (provider, secret) = providers
-        .iter()
-        .filter_map(|provider| {
-            let secret = reference.strip_prefix(&provider.name)?.strip_prefix('.')?;
-            Some((provider, secret))
-        })
-        .max_by_key(|(provider, _)| provider.name.len())
-        .ok_or_else(|| format!("no vault provider matches \"{reference}\"."))?;
+    let (provider, secret) =
+        split_reference(providers, reference).ok_or_else(|| format!("no vault provider matches \"{reference}\"."))?;
     let store = stores.entry(provider.id).or_insert_with(|| {
         Store::new(
             &provider.name,
@@ -241,11 +365,7 @@ impl Store {
             }
             "AWS_PARAMETER_STORE" => {
                 let mut body = json!({"MaxResults": 1});
-                if let Some(path) = self.setting("parameterPath") {
-                    let path = match path.trim_end_matches('/') {
-                        "" => "/",
-                        path => path,
-                    };
+                if let Some(path) = self.parameter_path() {
                     body["ParameterFilters"] = json!([{"Key": "Path", "Option": "Recursive", "Values": [path]}]);
                 }
                 self.aws("ssm", "AmazonSSM.DescribeParameters", body, "the parameter list")
@@ -303,8 +423,9 @@ impl Store {
             "INFISICAL" => self.read_infisical(secret).await,
             "AWS" => self.read_aws_secret(secret).await,
             "AWS_PARAMETER_STORE" => {
-                let what = format!("parameter \"{secret}\"");
-                let body = json!({"Name": secret, "WithDecryption": true});
+                let name = self.parameter_name(secret);
+                let what = format!("parameter \"{name}\"");
+                let body = json!({"Name": name, "WithDecryption": true});
                 let response = self.aws("ssm", "AmazonSSM.GetParameter", body, &what).await?;
                 text(&response["Parameter"]["Value"]).ok_or_else(|| format!("{what} has no value."))
             }
@@ -321,6 +442,22 @@ impl Store {
                     .ok_or_else(|| format!("{} has no secret \"{secret}\".", self.name))
             }
             kind => Err(format!("unsupported vault provider type {kind}.")),
+        }
+    }
+
+    /// The configured Path Prefix, with one leading slash and no trailing one (`/` for the root).
+    fn parameter_path(&self) -> Option<String> {
+        let path = self.setting("parameterPath")?;
+        Some(format!("/{}", path.trim_matches('/')))
+    }
+
+    /// Names starting with `/` (and ARNs) are complete; others live under the Path Prefix.
+    fn parameter_name(&self, secret: &str) -> String {
+        match self.parameter_path() {
+            Some(path) if path != "/" && !secret.starts_with('/') && !secret.starts_with("arn:") => {
+                format!("{path}/{secret}")
+            }
+            _ => secret.to_string(),
         }
     }
 

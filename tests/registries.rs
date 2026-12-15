@@ -4,7 +4,7 @@ use app::services::registry::probe_registry;
 use laravel::model::create;
 use laravel::testing::prelude::*;
 use serde_json::json;
-use wiremock::matchers::path;
+use wiremock::matchers::{basic_auth, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 #[laravel::test]
@@ -232,6 +232,116 @@ async fn bare_image_names_are_pulled_from_the_registry_prefix(_app: Application)
     assert_eq!(login.host, "ghcr.io");
     assert_eq!(login.qualify("web:1"), "ghcr.io/acme/web:1");
     assert_eq!(login.qualify("ghcr.io/other/web:1"), "ghcr.io/other/web:1");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_edit_form_tests_with_the_stored_password_when_left_blank(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let other = User::factory().create().await?;
+    let server = MockServer::start().await;
+    Mock::given(path("/v2/"))
+        .and(basic_auth("octocat", "stored-token"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let registry = create!(Registry {
+        user_id: user.id,
+        name: "mine",
+        registry_url: server.uri(),
+        username: "octocat",
+        password: "stored-token",
+    })
+    .await?;
+    let data = json!({
+        "id": registry.id,
+        "registry_url": server.uri(),
+        "username": "octocat",
+        "password": "",
+    });
+
+    app.post("/registries/test")
+        .acting_as(&other)
+        .json(data.clone())
+        .await
+        .assert_not_found();
+    app.post("/registries/test")
+        .acting_as(&user)
+        .json(data)
+        .await
+        .assert_ok()
+        .assert_json_path("ok", true);
+    app.post("/registries/test")
+        .acting_as(&user)
+        .json(json!({ "registry_url": server.uri(), "username": "octocat" }))
+        .await
+        .assert_unprocessable()
+        .assert_invalid(&["password"]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_registry_with_a_server_is_tested_from_that_server(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let other = User::factory().create().await?;
+    let panel = MockServer::start().await;
+    // Nothing may be checked from the panel when the registry names a server.
+    Mock::given(path("/v2/"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount(&panel)
+        .await;
+    let edge = create!(Server {
+        user_id: user.id,
+        name: "edge-without-key",
+        host: "edge.example.com",
+    })
+    .await?;
+    let registry = create!(Registry {
+        user_id: user.id,
+        server_id: Some(edge.id),
+        name: "mine",
+        registry_url: panel.uri(),
+        username: "octocat",
+        password: "secret",
+    })
+    .await?;
+
+    let saved = app
+        .post(format!("/registries/{}/test", registry.id))
+        .acting_as(&user)
+        .await;
+    saved
+        .assert_ok()
+        .assert_json_path("ok", false)
+        .assert_see("edge-without-key");
+    assert_eq!(
+        Registry::find_or_fail(registry.id).await?.last_test_status.as_deref(),
+        Some("failed")
+    );
+
+    let form = json!({
+        "registry_url": panel.uri(),
+        "username": "octocat",
+        "password": "secret",
+        "server_id": edge.id,
+    });
+    app.post("/registries/test")
+        .acting_as(&user)
+        .json(form.clone())
+        .await
+        .assert_ok()
+        .assert_json_path("ok", false)
+        .assert_see("edge-without-key");
+    app.post("/registries/test")
+        .acting_as(&other)
+        .json(form)
+        .await
+        .assert_unprocessable()
+        .assert_invalid(&["server_id"]);
 
     Ok(())
 }

@@ -28,6 +28,10 @@ string_enum! {
 /// bucket and say how to read it back.
 pub const ENCRYPTED_SUFFIX: &str = ".bin";
 
+/// How every client of a destination addresses its bucket (`endpoint/bucket/key`). The connection
+/// test uses it too, so that it cannot pass for an address backups do not use.
+pub const FORCE_PATH_STYLE: bool = true;
+
 #[derive(Debug, Clone)]
 pub struct S3Destination {
     pub access_key: String,
@@ -85,7 +89,7 @@ impl S3Destination {
             region: self.region.clone(),
             endpoint: self.endpoint.clone(),
             path: path.to_string(),
-            force_path_style: true,
+            force_path_style: FORCE_PATH_STYLE,
             no_check_bucket: true,
         }
     }

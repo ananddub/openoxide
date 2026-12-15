@@ -143,3 +143,17 @@ async fn services_with_auto_deploy_off_are_left_alone(app: Application) -> larav
     queue.assert_nothing_pushed();
     Ok(())
 }
+
+#[laravel::test]
+async fn pull_request_events_are_acknowledged_without_deploying(app: Application) -> laravel::Result<()> {
+    tracked_service(true).await?;
+    let queue = laravel::queue::fake();
+    let body = r#"{"action":"opened","number":1}"#;
+
+    deliver(&app, "/api/webhooks/github", "pull_request", body, &sign(SECRET, body))
+        .await
+        .assert_status(202);
+
+    queue.assert_nothing_pushed();
+    Ok(())
+}

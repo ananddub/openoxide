@@ -13,7 +13,6 @@ import {
     ClipboardList,
     Clock,
     Database,
-    DatabaseBackup,
     FileKey,
     Folder,
     GitBranch,
@@ -30,13 +29,12 @@ import {
     OctagonXIcon,
     Package,
     Rocket,
-    Search,
     Server,
     Tags,
     TriangleAlertIcon,
     User,
 } from 'lucide-react';
-import { type ComponentType, Fragment, type ReactNode, useEffect, useRef, useState } from 'react';
+import { type ComponentType, Fragment, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Toaster } from 'sonner';
 import { useDashboardPresence } from '../hooks/useDashboardPresence';
 import { DashboardRealtimeConnected, useDashboardRealtime } from '../hooks/useDashboardRealtime';
@@ -101,7 +99,6 @@ const GROUPS: NavGroup[] = [
             { label: 'Certificates', href: '/certificates', icon: FileKey },
             { label: 'DNS Providers', href: '/dns-providers', icon: Globe },
             { label: 'S3 Destinations', href: '/destinations', icon: Database },
-            { label: 'Panel Backup', href: '/settings/panel-backup', icon: DatabaseBackup, ownerOnly: true },
         ],
     },
     {
@@ -130,13 +127,6 @@ const isActivePath = (currentPath: string, href: string) => currentPath === href
 const SIDEBAR_KEY = 'openoxide.sidebarCollapsed';
 
 const SEARCH_SELECTOR = 'input[data-page-search]';
-
-// Ctrl+K and Cmd+K both land here; false on the server and first client render so hydration matches.
-function useShortcutLabel() {
-    const [mac, setMac] = useState(false);
-    useEffect(() => setMac(/Mac|iPhone|iPad/i.test(navigator.platform)), []);
-    return mac ? '⌘K' : 'Ctrl K';
-}
 
 function focusPageSearch() {
     document.querySelector<HTMLInputElement>(SEARCH_SELECTOR)?.focus();
@@ -192,7 +182,7 @@ function NavLink({
             aria-label={collapsed ? item.label : undefined}
             className={`${ITEM_BASE} ${collapsed ? COLLAPSED_ITEM : ''} ${
                 active
-                    ? 'bg-sidebar-accent font-medium text-foreground'
+                    ? 'font-medium text-foreground'
                     : 'text-muted-foreground hover:bg-sidebar-accent/50 hover:text-foreground'
             }`}
         >
@@ -244,6 +234,37 @@ function NavGroupSection({
     );
 }
 
+// One pill slides between active items; it snaps (no transition) when the sidebar swaps context.
+function useActivePill(contextKey: string, depKey: string, collapsed: boolean) {
+    const ref = useRef<HTMLDivElement>(null);
+    const pill = useRef<HTMLDivElement>(null);
+    const lastContext = useRef(contextKey);
+    useLayoutEffect(() => {
+        const box = ref.current;
+        const el = pill.current;
+        if (!box || !el) return;
+        const active = box.querySelector<HTMLElement>('[aria-current="page"]');
+        if (!active) {
+            el.style.opacity = '0';
+            return;
+        }
+        const b = box.getBoundingClientRect();
+        const a = active.getBoundingClientRect();
+        const snap = lastContext.current !== contextKey || el.style.opacity !== '1';
+        lastContext.current = contextKey;
+        el.style.transition = snap ? 'none' : '';
+        el.style.transform = `translate(${a.left - b.left}px, ${a.top - b.top}px)`;
+        el.style.width = `${a.width}px`;
+        el.style.height = `${a.height}px`;
+        el.style.opacity = '1';
+        if (snap) {
+            void el.offsetWidth;
+            el.style.transition = '';
+        }
+    }, [contextKey, depKey, collapsed]);
+    return { ref, pill };
+}
+
 function SidebarPanel({
     currentPath,
     sidebarContext,
@@ -259,7 +280,13 @@ function SidebarPanel({
     version?: AppVersion;
     onOpenUpdates: () => void;
 }) {
-    const shortcut = useShortcutLabel();
+    const contextKey = sidebarContext ? 'context' : 'main';
+    const { ref, pill } = useActivePill(contextKey, `${currentPath}|${sidebarContext?.active ?? ''}`, collapsed);
+    const prevKey = useRef(contextKey);
+    const direction = prevKey.current === contextKey ? 'none' : sidebarContext ? 'forward' : 'back';
+    useEffect(() => {
+        prevKey.current = contextKey;
+    });
     return (
         <>
             <div className={`flex h-12 shrink-0 items-center ${collapsed ? 'justify-center px-2' : 'px-3'}`}>
@@ -268,11 +295,11 @@ function SidebarPanel({
                     href="/projects"
                     onClick={onNavigate}
                     aria-label="OpenOxide home"
-                    className={`group flex min-w-0 items-center rounded-lg p-1 outline-none transition-colors hover:bg-sidebar-accent/60 focus-visible:ring-2 focus-visible:ring-ring/40 ${collapsed ? 'justify-center' : 'flex-1 gap-2.5'}`}
+                    className={`group flex min-w-0 items-center rounded-lg p-1 outline-none focus-visible:ring-2 focus-visible:ring-ring/40 ${collapsed ? 'justify-center' : 'flex-1 gap-2.5'}`}
                 >
-                    <Logo className="size-5 shrink-0 text-foreground" />
+                    <Logo className="size-5 shrink-0 text-foreground transition-opacity duration-200 group-hover:opacity-80" />
                     {!collapsed && (
-                        <span className="truncate text-[15px] leading-none font-semibold tracking-[-0.03em] text-sidebar-foreground">
+                        <span className="brand-shimmer truncate text-[15px] leading-none font-semibold tracking-[-0.03em] text-sidebar-foreground">
                             Open<span className="text-muted-foreground">Oxide</span>
                         </span>
                     )}
@@ -284,85 +311,76 @@ function SidebarPanel({
                     aria-label="Main"
                     className={`h-full overflow-y-auto overscroll-contain pt-3 pb-6 ${collapsed ? 'no-scrollbar' : ''}`}
                 >
-                    <div className={collapsed ? 'px-2 pb-1' : 'px-3 pb-1'}>
-                        <button
-                            type="button"
-                            title={`Search (${shortcut})`}
-                            onClick={focusPageSearch}
-                            aria-label="Search"
-                            className={`flex h-8 w-full cursor-pointer items-center text-[13px] text-muted-foreground transition-colors hover:text-foreground ${collapsed ? 'justify-center rounded-md px-0 hover:bg-sidebar-accent/50' : 'gap-2.5 rounded-lg border border-border/70 bg-background/60 px-2.5 shadow-xs hover:border-foreground/25'}`}
-                        >
-                            <Search className="size-4 shrink-0" strokeWidth={1.7} />
-                            {!collapsed && <span className="flex-1 text-left">Search</span>}
-                            {!collapsed && (
-                                <kbd className="text-[11px] font-normal text-muted-foreground select-none">
-                                    {shortcut}
-                                </kbd>
-                            )}
-                        </button>
-                    </div>
-
-                    {sidebarContext ? (
-                        <div className={`animate-in pt-3 duration-200 fade-in-0 ${collapsed ? 'px-2' : 'px-3'}`}>
-                            <Link
-                                prefetch
-                                href={sidebarContext.backHref}
-                                onClick={onNavigate}
-                                aria-label={`Back — ${sidebarContext.label}`}
-                                title={collapsed ? `Back — ${sidebarContext.label}` : undefined}
-                                className={`mb-2 flex h-8 w-full items-center rounded-md text-[13px] font-semibold text-foreground outline-none transition-colors hover:bg-sidebar-accent/50 focus-visible:ring-2 focus-visible:ring-ring/40 ${collapsed ? 'justify-center px-0' : 'gap-2.5 px-2'}`}
-                            >
-                                <ChevronLeft className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.7} />
-                                {!collapsed && (
-                                    <>
-                                        <span className="min-w-0 flex-1 truncate text-center">
-                                            {sidebarContext.label}
-                                        </span>
-                                        <span aria-hidden className="size-4 shrink-0" />
-                                    </>
-                                )}
-                            </Link>
-                            <div className="space-y-px">
-                                {sidebarContext.items.map((item) => {
-                                    const Icon = item.icon;
-                                    const active = item.id === sidebarContext.active;
-                                    return (
-                                        <button
-                                            key={item.id}
-                                            type="button"
-                                            aria-current={active ? 'page' : undefined}
-                                            title={collapsed ? item.label : undefined}
-                                            aria-label={collapsed ? item.label : undefined}
-                                            onClick={() => {
-                                                sidebarContext.onSelect(item.id);
-                                                onNavigate?.();
-                                            }}
-                                            className={`${ITEM_BASE} w-full cursor-pointer ${collapsed ? COLLAPSED_ITEM : ''} ${
-                                                active
-                                                    ? 'bg-sidebar-accent font-medium text-foreground'
-                                                    : 'text-muted-foreground hover:bg-sidebar-accent/50 hover:text-foreground'
-                                            }`}
-                                        >
-                                            <Icon className="size-4 shrink-0" strokeWidth={1.7} />
-                                            {!collapsed && (
-                                                <span className="min-w-0 flex-1 truncate text-left">{item.label}</span>
-                                            )}
-                                        </button>
-                                    );
-                                })}
+                    <div ref={ref} key={contextKey} data-direction={direction} className="sidebar-swap relative">
+                        <div
+                            ref={pill}
+                            aria-hidden="true"
+                            className="sidebar-pill pointer-events-none absolute top-0 left-0 rounded-md bg-sidebar-accent opacity-0"
+                        />
+                        {sidebarContext ? (
+                            <div className={`pt-3 ${collapsed ? 'px-2' : 'px-3'}`}>
+                                <Link
+                                    prefetch
+                                    href={sidebarContext.backHref}
+                                    onClick={onNavigate}
+                                    aria-label={`Back — ${sidebarContext.label}`}
+                                    title={collapsed ? `Back — ${sidebarContext.label}` : undefined}
+                                    className={`mb-2 flex h-8 w-full items-center rounded-md text-[13px] font-semibold text-foreground outline-none transition-colors hover:bg-sidebar-accent/50 focus-visible:ring-2 focus-visible:ring-ring/40 ${collapsed ? 'justify-center px-0' : 'gap-2.5 px-2'}`}
+                                >
+                                    <ChevronLeft className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.7} />
+                                    {!collapsed && (
+                                        <>
+                                            <span className="min-w-0 flex-1 truncate text-center">
+                                                {sidebarContext.label}
+                                            </span>
+                                            <span aria-hidden className="size-4 shrink-0" />
+                                        </>
+                                    )}
+                                </Link>
+                                <div className="space-y-px">
+                                    {sidebarContext.items.map((item) => {
+                                        const Icon = item.icon;
+                                        const active = item.id === sidebarContext.active;
+                                        return (
+                                            <button
+                                                key={item.id}
+                                                type="button"
+                                                aria-current={active ? 'page' : undefined}
+                                                title={collapsed ? item.label : undefined}
+                                                aria-label={collapsed ? item.label : undefined}
+                                                onClick={() => {
+                                                    sidebarContext.onSelect(item.id);
+                                                    onNavigate?.();
+                                                }}
+                                                className={`${ITEM_BASE} w-full cursor-pointer ${collapsed ? COLLAPSED_ITEM : ''} ${
+                                                    active
+                                                        ? 'font-medium text-foreground'
+                                                        : 'text-muted-foreground hover:bg-sidebar-accent/50 hover:text-foreground'
+                                                }`}
+                                            >
+                                                <Icon className="size-4 shrink-0" strokeWidth={1.7} />
+                                                {!collapsed && (
+                                                    <span className="min-w-0 flex-1 truncate text-left">
+                                                        {item.label}
+                                                    </span>
+                                                )}
+                                            </button>
+                                        );
+                                    })}
+                                </div>
                             </div>
-                        </div>
-                    ) : (
-                        GROUPS.map((group) => (
-                            <NavGroupSection
-                                key={group.id}
-                                group={group}
-                                currentPath={currentPath}
-                                onNavigate={onNavigate}
-                                collapsed={collapsed}
-                            />
-                        ))
-                    )}
+                        ) : (
+                            GROUPS.map((group) => (
+                                <NavGroupSection
+                                    key={group.id}
+                                    group={group}
+                                    currentPath={currentPath}
+                                    onNavigate={onNavigate}
+                                    collapsed={collapsed}
+                                />
+                            ))
+                        )}
+                    </div>
                 </nav>
                 <div className="pointer-events-none absolute inset-x-0 bottom-0 h-6 bg-gradient-to-t from-sidebar to-transparent" />
             </div>
@@ -627,20 +645,24 @@ export function AppShell({ title, actions, children }: { title?: string; actions
                 <Toaster
                     position="bottom-right"
                     theme={dark ? 'dark' : 'light'}
-                    richColors
+                    closeButton
+                    gap={8}
+                    duration={5000}
                     icons={{
-                        success: <CircleCheckIcon className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />,
-                        info: <InfoIcon className="size-4 shrink-0 text-sky-600 dark:text-sky-400" />,
-                        warning: <TriangleAlertIcon className="size-4 shrink-0 text-amber-600 dark:text-amber-400" />,
-                        error: <OctagonXIcon className="size-4 shrink-0 text-rose-600 dark:text-rose-400" />,
-                        loading: <Loader2Icon className="size-4 shrink-0 animate-spin text-primary" />,
+                        success: <CircleCheckIcon className="size-4 shrink-0" />,
+                        info: <InfoIcon className="size-4 shrink-0" />,
+                        warning: <TriangleAlertIcon className="size-4 shrink-0" />,
+                        error: <OctagonXIcon className="size-4 shrink-0" />,
+                        loading: <Loader2Icon className="size-4 shrink-0 animate-spin" />,
                     }}
                     toastOptions={{
-                        style: {
-                            borderRadius: '10px',
-                            fontSize: '12px',
-                            fontWeight: '600',
-                            padding: '12px 14px',
+                        classNames: {
+                            toast: 'app-toast',
+                            title: 'app-toast-title',
+                            description: 'app-toast-description',
+                            actionButton: 'app-toast-action',
+                            cancelButton: 'app-toast-cancel',
+                            closeButton: 'app-toast-close',
                         },
                     }}
                 />

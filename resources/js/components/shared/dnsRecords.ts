@@ -10,8 +10,6 @@ export const RECORD_TYPES: { value: string; label: string; detail: string }[] = 
     ['PTR', 'Reverse DNS pointer'],
 ].map(([value, detail]) => ({ value, label: value, detail }));
 
-export const isEditable = (type: string) => RECORD_TYPES.some((option) => option.value === type);
-
 export const isProxiable = (provider: string, type: string) =>
     provider === 'CLOUDFLARE' && ['A', 'AAAA', 'CNAME'].includes(type);
 

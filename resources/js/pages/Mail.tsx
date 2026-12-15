@@ -1,5 +1,5 @@
 import { RowMenu } from '../components/ListKit';
-import { Head, router, useForm, useHttp } from '@inertiajs/react';
+import { Head, Link, router, useForm, useHttp } from '@inertiajs/react';
 import { Check, Eye, EyeOff, Mail as MailIcon, Mails, Plus, RefreshCw, X } from 'lucide-react';
 import { type FormEvent, useMemo, useState } from 'react';
 import {
@@ -253,7 +253,7 @@ export default function Mail({ providers }: { providers: MailProviderItem[] }) {
             <div data-slot="page-inset" className="mx-auto flex w-full max-w-[1600px] flex-col gap-5 px-6 pt-5 pb-10">
                 <SectionHeader
                     title="Mail / SMTP"
-                    description="Connect SMTP servers or Resend API keys to send deployment alerts and transactional emails."
+                    description="Legacy SMTP and Resend connections. Nothing sends through these."
                     action={
                         <Button onClick={openCreate} className="h-9 gap-1.5 px-3.5 text-xs font-semibold">
                             <Plus className="size-3.5" />
@@ -261,6 +261,12 @@ export default function Mail({ providers }: { providers: MailProviderItem[] }) {
                         </Button>
                     }
                 />
+                <p className="rounded-lg border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+                    Email alerts are sent by notification channels, which hold their own SMTP and Resend settings.{' '}
+                    <Link href="/notification-channels" className="font-medium text-foreground underline">
+                        Open Notifications
+                    </Link>
+                </p>
 
                 <Toolbar>
                     <ToolbarSearch value={search} onChange={setSearch} placeholder="Search mail providers..." />

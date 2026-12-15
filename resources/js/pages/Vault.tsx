@@ -166,7 +166,7 @@ const VAULT_FIELD_DEFINITIONS: Record<string, Array<[string, string, string]>> =
     AWS_PARAMETER_STORE: [
         ['region', 'Region', 'us-east-1'],
         ['accessKeyId', 'Access Key ID', 'AKIA...'],
-        ['parameterPath', 'Path Prefix (optional)', '/myapp — parameter discovery root'],
+        ['parameterPath', 'Path Prefix (optional)', '/myapp, prepended to names without a leading /'],
         ['endpoint', 'Endpoint (optional)', 'https://...'],
     ],
     DOPPLER: [
@@ -218,7 +218,14 @@ function vaultReferenceSyntax(name: string, type: string): string {
     return `\${{vault.${name || '<name>'}.${getProvider(type).reference}}}`;
 }
 
-export default function Vault({ providers }: { providers: VaultProvider[] }) {
+export default function Vault({
+    providers,
+    usage,
+}: {
+    providers: VaultProvider[];
+    /** Environments and services that reference each provider, by provider id. */
+    usage: Record<number, string[]>;
+}) {
     const [search, setSearch] = useState('');
     const [typeFilter, setTypeFilter] = useState('All');
     const [testFilter, setTestFilter] = useState('all');
@@ -243,12 +250,14 @@ export default function Vault({ providers }: { providers: VaultProvider[] }) {
     });
 
     const testHttp = useHttp<{
+        id: number | null;
         provider_type: string;
         api_url: string;
         auth_token: string;
         namespace: string;
         config_json: string;
     }>({
+        id: null,
         provider_type: 'HASHICORP',
         api_url: '',
         auth_token: '',
@@ -336,15 +345,12 @@ export default function Vault({ providers }: { providers: VaultProvider[] }) {
         if (editing) {
             patch(`/vault-providers/${editing.id}`, {
                 onSuccess: () => {
-                    reset();
-                    setEditing(null);
                     setSheetOpen(false);
                 },
             });
         } else {
             post('/vault-providers', {
                 onSuccess: () => {
-                    reset();
                     setSheetOpen(false);
                 },
             });
@@ -354,6 +360,7 @@ export default function Vault({ providers }: { providers: VaultProvider[] }) {
     const testFormConnection = () => {
         setFormTestStatus('testing');
         testHttp.setData({
+            id: editing?.id ?? null,
             provider_type: data.provider_type,
             api_url: data.api_url,
             auth_token: data.auth_token,
@@ -644,8 +651,8 @@ export default function Vault({ providers }: { providers: VaultProvider[] }) {
 
             <Sheet
                 open={sheetOpen}
-                onOpenChange={(open) => {
-                    setSheetOpen(open);
+                onOpenChange={setSheetOpen}
+                onOpenChangeComplete={(open) => {
                     if (!open) {
                         reset();
                         setEditing(null);
@@ -669,8 +676,13 @@ export default function Vault({ providers }: { providers: VaultProvider[] }) {
                     >
                         <div className="flex-1 overflow-y-auto px-6 py-6">
                             <div className="flex flex-col gap-5">
-                                <WizardField label="Provider Type" required>
+                                <WizardField
+                                    label="Provider Type"
+                                    required
+                                    hint={editing ? 'The type cannot be changed after creation.' : undefined}
+                                >
                                     <SearchSelect
+                                        disabled={!!editing}
                                         aria-label="Provider Type"
                                         searchPlaceholder="Search providers…"
                                         value={data.provider_type}
@@ -702,11 +714,19 @@ export default function Vault({ providers }: { providers: VaultProvider[] }) {
                                         value={data.name}
                                         onChange={(e) => setData('name', e.target.value)}
                                         placeholder="prod-vault"
+                                        title="Letters, numbers, hyphens and underscores"
                                         className="h-9 w-full rounded-md border border-input bg-card px-3 text-sm text-foreground focus:border-ring focus:outline-none"
                                         required
                                         autoFocus
                                     />
                                 </WizardField>
+
+                                {editing && usage[editing.id] && (
+                                    <p className="rounded-lg bg-muted/30 p-2.5 text-[11px] text-muted-foreground">
+                                        Referenced by {usage[editing.id].join(', ')}. Remove those references before
+                                        renaming this provider.
+                                    </p>
+                                )}
 
                                 {data.provider_type === 'HASHICORP' && (
                                     <>
@@ -849,7 +869,9 @@ export default function Vault({ providers }: { providers: VaultProvider[] }) {
                 title="Delete Vault Provider"
                 description={
                     deleteTarget
-                        ? `Delete vault provider "${deleteTarget.name}"? Deployments referencing it will fail to resolve secrets.`
+                        ? usage[deleteTarget.id]
+                            ? `"${deleteTarget.name}" is referenced by ${usage[deleteTarget.id].join(', ')}. Remove those references before deleting it.`
+                            : `Delete vault provider "${deleteTarget.name}"? No variables reference it.`
                         : ''
                 }
                 confirmLabel="Delete"

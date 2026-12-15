@@ -5,7 +5,11 @@ use laravel::time::Timestamp;
 use os::OsCli;
 use os::file::FileMode;
 use rcgen::{CertificateParams, KeyPair, date_time_ymd};
+use rustls::crypto::ring::sign::any_supported_type;
+use rustls::pki_types::pem::PemObject;
+use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use x509_parser::pem::parse_x509_pem;
+use x509_parser::prelude::{FromDer, SubjectPublicKeyInfo, X509Certificate};
 
 use crate::models::{Certificate, Server};
 use crate::services::agent::types::{TRAEFIK_CONTAINER_DIR, TRAEFIK_HOST_DIR};
@@ -24,6 +28,40 @@ pub fn expiry(certificate_pem: &str) -> Option<Timestamp> {
     let (_, pem) = parse_x509_pem(certificate_pem.as_bytes()).ok()?;
     let seconds = pem.parse_x509().ok()?.validity().not_after.timestamp();
     Timestamp::from_second(seconds).ok()
+}
+
+/// Why an uploaded pair cannot be served; the variant names the input at fault.
+pub enum PairError {
+    Certificate(&'static str),
+    PrivateKey(&'static str),
+}
+
+/// Checks that both PEMs parse and that the key belongs to the first (leaf) certificate.
+pub fn check_pair(certificate_pem: &str, private_key_pem: &str) -> Result<(), PairError> {
+    const BAD_CERTIFICATE: PairError = PairError::Certificate("Certificate chain must be a valid PEM certificate.");
+    const BAD_KEY: PairError = PairError::PrivateKey(
+        "Private key must be an unencrypted PEM key: RSA (2048 bits or more), ECDSA P-256 or P-384, or Ed25519.",
+    );
+
+    let chain = CertificateDer::pem_slice_iter(certificate_pem.as_bytes())
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| BAD_CERTIFICATE)?;
+    let mut parsed = chain.iter().map(|der| X509Certificate::from_der(der));
+    let (_, leaf) = parsed.next().and_then(Result::ok).ok_or(BAD_CERTIFICATE)?;
+    if parsed.any(|certificate| certificate.is_err()) {
+        return Err(BAD_CERTIFICATE);
+    }
+
+    let key = PrivateKeyDer::from_pem_slice(private_key_pem.as_bytes()).map_err(|_| BAD_KEY)?;
+    let public_der = any_supported_type(&key)
+        .ok()
+        .and_then(|signer| signer.public_key().map(|public| public.to_vec()))
+        .ok_or(BAD_KEY)?;
+    let (_, public) = SubjectPublicKeyInfo::from_der(&public_der).map_err(|_| BAD_KEY)?;
+    if public.subject_public_key.data != leaf.public_key().subject_public_key.data {
+        return Err(PairError::PrivateKey("The private key does not match the certificate."));
+    }
+    Ok(())
 }
 
 /// Splits a comma or space separated list of host names, allowing a leading `*.`.
@@ -66,9 +104,21 @@ fn name(certificate_id: u64) -> String {
     format!("openoxide-cert-{certificate_id}")
 }
 
+/// The pair's directory under Traefik's `certs`: the chosen directory inside one owned by this
+/// certificate, so removal takes everything and two certificates never share files.
+pub fn certificate_dir(certificate_id: u64, certificate_path: &str) -> Result<String, String> {
+    let safe = !certificate_path.is_empty() && certificate_path.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+    if !safe {
+        return Err(format!(
+            "The certificate directory \"{certificate_path}\" may hold only letters, numbers and hyphens."
+        ));
+    }
+    Ok(format!("{}/{certificate_path}", name(certificate_id)))
+}
+
 /// The Traefik file-provider entry for an installed pair, as the proxy container sees its paths.
-pub fn tls_config(certificate_id: u64) -> String {
-    let dir = format!("{TRAEFIK_CONTAINER_DIR}/certs/{}", name(certificate_id));
+pub fn tls_config(certificate_dir: &str) -> String {
+    let dir = format!("{TRAEFIK_CONTAINER_DIR}/certs/{certificate_dir}");
     format!("tls:\n  certificates:\n    - certFile: {dir}/fullchain.pem\n      keyFile: {dir}/privkey.pem\n")
 }
 
@@ -85,7 +135,8 @@ pub async fn install(server: &Server, certificate: &Certificate) -> Result<(), S
         .map_err(|error| format!("The certificate was rejected: {error}"))?;
 
     let name = name(certificate.id);
-    let dir = format!("{TRAEFIK_HOST_DIR}/certs/{name}");
+    let relative = certificate_dir(certificate.id, &certificate.certificate_path)?;
+    let dir = format!("{TRAEFIK_HOST_DIR}/certs/{relative}");
     let dynamic = format!("{TRAEFIK_HOST_DIR}/dynamic");
     let private = FileMode::OwnerReadWriteExecute;
     for (path, mode) in [(&dir, Some(private)), (&dynamic, None)] {
@@ -109,7 +160,7 @@ pub async fn install(server: &Server, certificate: &Certificate) -> Result<(), S
             FileMode::OwnerReadWrite,
         ),
         // Last, so Traefik is only pointed at files that are already there.
-        (format!("{dynamic}/{name}.yml"), tls_config(certificate.id), public),
+        (format!("{dynamic}/{name}.yml"), tls_config(&relative), public),
     ];
     for (path, content, mode) in files {
         cli.file_api()

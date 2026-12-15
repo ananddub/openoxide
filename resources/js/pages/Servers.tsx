@@ -2,6 +2,7 @@ import { RowMenu } from '../components/ListKit';
 import { Head, Link, router, useForm, useHttp } from '@inertiajs/react';
 import { connectionTestFeedback } from '../lib/connectionTest';
 import { TestConnectionButton, TestConnectionIcon } from '../components/shared/TestConnectionButton';
+import { useRetained } from '../hooks/useRetained';
 import { toast } from '../lib/toast';
 import { CellTitle, DataTable, PaginationFooter, StatusBadge, Td, Th, Tr, usePagination } from '../components/ui/table';
 import { Bot, CheckCircle2, Loader2, Pencil, Plus, Server, Terminal, Trash2, Wrench, XCircle } from 'lucide-react';
@@ -95,6 +96,7 @@ export default function Servers({ servers, sshKeys }: { servers: Server[]; sshKe
     const [terminalServer, setTerminalServer] = useState<Server | null>(null);
     const [agentServer, setAgentServer] = useState<Server | null>(null);
     const [setupServer, setSetupServer] = useState<Server | null>(null);
+    const shownSetup = useRetained(setupServer);
     const [setupLogs, setSetupLogs] = useState<string>('');
     const [setupState, setSetupState] = useState<'idle' | 'running' | 'success' | 'failed'>('idle');
     const setupTone =
@@ -199,17 +201,13 @@ export default function Servers({ servers, sshKeys }: { servers: Server[]; sshKe
         if (editing) {
             patch(`/servers/${editing.id}`, {
                 onSuccess: () => {
-                    setTestResult(null);
                     setSheetOpen(false);
-                    setEditing(null);
                 },
             });
             return;
         }
         post('/servers', {
             onSuccess: () => {
-                reset('name', 'host', 'bootstrap_password');
-                setTestResult(null);
                 setSheetOpen(false);
             },
         });
@@ -562,8 +560,8 @@ export default function Servers({ servers, sshKeys }: { servers: Server[]; sshKe
 
             <Sheet
                 open={sheetOpen}
-                onOpenChange={(open) => {
-                    setSheetOpen(open);
+                onOpenChange={setSheetOpen}
+                onOpenChangeComplete={(open) => {
                     if (!open) {
                         reset('name', 'host', 'bootstrap_password');
                         setEditing(null);
@@ -665,7 +663,7 @@ export default function Servers({ servers, sshKeys }: { servers: Server[]; sshKe
                                                       {
                                                           value: String(editing.ssh_key_id),
                                                           label: 'Panel-managed key',
-                                                          icon: <SshKeyIcon id={editing.ssh_key_id} size="sm" />,
+                                                          icon: <SshKeyIcon size="sm" />,
                                                       },
                                                   ]
                                                 : []),
@@ -828,11 +826,11 @@ export default function Servers({ servers, sshKeys }: { servers: Server[]; sshKe
                 }}
             >
                 <SheetContent side="right" className="overflow-hidden p-0 sm:data-[side=right]:max-w-[760px]">
-                    {setupServer && (
+                    {shownSetup && (
                         <>
                             <SheetHeader className="gap-2.5 pr-14">
                                 <div className="flex flex-wrap items-center gap-2.5">
-                                    <SheetTitle>Setup — {setupServer.name}</SheetTitle>
+                                    <SheetTitle>Setup — {shownSetup.name}</SheetTitle>
                                     {setupState !== 'idle' && (
                                         <span
                                             className={cn(
@@ -852,7 +850,7 @@ export default function Servers({ servers, sshKeys }: { servers: Server[]; sshKe
                                     )}
                                 </div>
                                 <SheetDescription className="font-mono">
-                                    {setupServer.username}@{setupServer.host}:{setupServer.port}
+                                    {shownSetup.username}@{shownSetup.host}:{shownSetup.port}
                                 </SheetDescription>
                             </SheetHeader>
 

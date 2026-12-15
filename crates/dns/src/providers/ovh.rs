@@ -139,6 +139,7 @@ impl Provider for Ovh {
                 content: unquote_txt(&text(&row["target"])),
                 ttl: row["ttl"].as_u64().filter(|ttl| *ttl > 0).unwrap_or(3600) as u32,
                 proxied: None,
+                note: None,
             })
             .collect())
     }

@@ -46,6 +46,8 @@ unique_name_per_user!(
 #[laravel::input]
 #[validate(authenticated)]
 pub struct TestVaultInput {
+    /// The saved provider being edited, whose stored token stands in for a blank one.
+    pub id: Option<u64>,
     #[validate(max_length(40))]
     pub provider_type: Option<String>,
     #[validate(max_length(255))]

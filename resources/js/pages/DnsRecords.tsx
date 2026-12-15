@@ -17,7 +17,6 @@ import { CopyValue, type DnsProvider, type DnsZone } from '../components/shared/
 import {
     CONTENT_HINTS,
     formatTtl,
-    isEditable,
     isProxiable,
     joinParts,
     normalizeContent,
@@ -47,6 +46,8 @@ interface DnsRecord {
     content: string;
     ttl: number;
     proxied: boolean;
+    /// Why the record is read-only here, such as a Route 53 alias.
+    note: string | null;
 }
 
 const FIELD_CLS = cn(INPUT_CLS, 'font-mono aria-invalid:border-destructive');
@@ -135,7 +136,9 @@ export default function DnsRecords({
     const multiline = ['TXT', 'NS'].includes(type) || form.data.content.includes('\n');
     // Route 53 sets take one value per line.
     const useTextarea = multiline || provider.provider_type === 'ROUTE53';
-    const selectable = pagination.paged.filter((r) => isEditable(r.record_type)).map((r) => r.id);
+    const isEditable = (record: DnsRecord) =>
+        !record.note && recordTypesFor(provider.provider_type).some((option) => option.value === record.record_type);
+    const selectable = pagination.paged.filter(isEditable).map((r) => r.id);
     const allSelected = selectable.length > 0 && selectable.every((id) => selected.includes(id));
     // Ids that a sync removed are not counted.
     const chosen = records.filter((r) => selected.includes(r.id)).map((r) => r.id);
@@ -336,7 +339,7 @@ export default function DnsRecords({
                         footer={<PaginationFooter pagination={pagination} noun="record" />}
                     >
                         {pagination.paged.map((record) => {
-                            const editable = isEditable(record.record_type);
+                            const editable = isEditable(record);
                             return (
                                 <Tr key={record.id} onClick={editable ? () => open(record) : undefined}>
                                     <Td first>
@@ -360,10 +363,15 @@ export default function DnsRecords({
                                         <span className="flex min-w-0 items-center gap-1.5">
                                             <span className="truncate">{record.content}</span>
                                             <CopyValue value={record.content} />
+                                            {record.note && <Chip>{record.note}</Chip>}
                                         </span>
                                     </Td>
                                     <Td muted className="max-md:hidden">
-                                        {record.proxied ? 'Auto' : formatTtl(record.ttl)}
+                                        {record.proxied
+                                            ? 'Auto'
+                                            : record.note && !record.ttl
+                                              ? '—'
+                                              : formatTtl(record.ttl)}
                                     </Td>
                                     {cloudflare && (
                                         <Td muted className="max-md:hidden">
@@ -615,6 +623,8 @@ export default function DnsRecords({
                     deleteTarget &&
                     router.delete(`/dns-records/${deleteTarget.id}`, {
                         preserveScroll: true,
+                        onSuccess: () => setActionErrors({}),
+                        onError: setActionErrors,
                         onFinish: () => setDeleteTarget(null),
                     })
                 }

@@ -213,6 +213,27 @@ async fn aws_parameter_store(_app: Application) -> laravel::Result<()> {
 }
 
 #[laravel::test]
+async fn aws_parameter_store_resolves_relative_names_under_the_path_prefix(_app: Application) -> laravel::Result<()> {
+    let server = MockServer::start().await;
+    for name in ["/app/db/password", "/shared/key"] {
+        let get = signed("ssm", "AmazonSSM.GetParameter").and(body_json(json!({"Name": name, "WithDecryption": true})));
+        serve(&server, get, json!({"Parameter": {"Value": name}}), 1).await;
+    }
+    let store = Stored::new(
+        "AWS_PARAMETER_STORE",
+        "aws-secret",
+        json!({"region": "eu-west-1", "accessKeyId": "AKID", "endpoint": server.uri(), "parameterPath": "app/"}),
+    );
+
+    assert_eq!(
+        store.resolve(&["db/password", "/shared/key"]).await.unwrap(),
+        ["/app/db/password", "/shared/key"]
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn azure_key_vault(_app: Application) -> laravel::Result<()> {
     let server = MockServer::start().await;
     let login = Mock::given(method("POST"))

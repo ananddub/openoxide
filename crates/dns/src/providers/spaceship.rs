@@ -127,6 +127,7 @@ impl Provider for Spaceship {
                     name: fqdn(&text(&row["name"]), zone_id),
                     ttl: row["ttl"].as_u64().map_or(DEFAULT_TTL, |ttl| ttl as u32),
                     proxied: None,
+                    note: None,
                     record_type,
                 }
             })

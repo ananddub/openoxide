@@ -26,8 +26,6 @@ export interface NotificationEvents {
     app_build_error: boolean;
     database_backup: boolean;
     volume_backup: boolean;
-    docker_cleanup: boolean;
-    server_threshold: boolean;
     server_status: boolean;
     schedule_failure: boolean;
     certificate: boolean;
@@ -180,18 +178,11 @@ export function providerMeta(kind: string) {
 export const EVENTS: {
     key: keyof NotificationEvents;
     label: string;
-    hint?: string;
 }[] = [
     { key: 'app_deploy', label: 'App deployed' },
     { key: 'app_build_error', label: 'Build errors' },
     { key: 'database_backup', label: 'Database backups' },
     { key: 'volume_backup', label: 'Volume backups' },
-    { key: 'docker_cleanup', label: 'Docker cleanup', hint: 'Not emitted yet' },
-    {
-        key: 'server_threshold',
-        label: 'Server threshold',
-        hint: 'Not emitted yet',
-    },
     { key: 'server_status', label: 'Server online / offline' },
     { key: 'schedule_failure', label: 'Schedule failures' },
     { key: 'certificate', label: 'Certificates' },
@@ -202,8 +193,6 @@ export const ALL_EVENTS: NotificationEvents = {
     app_build_error: true,
     database_backup: true,
     volume_backup: true,
-    docker_cleanup: true,
-    server_threshold: true,
     server_status: true,
     schedule_failure: true,
     certificate: true,

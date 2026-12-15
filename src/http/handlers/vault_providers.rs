@@ -3,6 +3,7 @@ use laravel::http::Json;
 use laravel::inertia::{self, Page, props};
 use laravel::model::{create, update};
 use laravel::prelude::*;
+use laravel::validation::invalid;
 
 use crate::events::AuditRecorded;
 use crate::http::dto::connection_test::ConnectionTest;
@@ -10,12 +11,18 @@ use crate::http::dto::vault::{SaveVaultProvider, TestVaultInput, UpdateVaultProv
 use crate::models::{User, VaultProvider, VaultProviderPolicy};
 use crate::services::vault;
 
+async fn used_by(user: &User, provider: &VaultProvider) -> laravel::Result<Option<String>> {
+    let usage = vault::provider_usage(user.id).await?;
+    Ok(usage.get(&provider.id).map(|labels| labels.join(", ")))
+}
+
 pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
     let providers = VaultProvider::query()
         .filter(VaultProvider::user_id.eq(user.id))
         .order_by(VaultProvider::id.desc())
         .get()
         .await?;
+    let usage = vault::provider_usage(user.id).await?;
     let providers: Vec<VaultProvider> = providers
         .into_iter()
         .map(|mut provider| {
@@ -28,6 +35,7 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
         "Vault",
         props! {
             providers => providers,
+            usage => usage,
         },
     ))
 }
@@ -42,6 +50,12 @@ pub async fn store(
         .as_deref()
         .unwrap_or("HASHICORP")
         .to_ascii_uppercase();
+    if !vault::PROVIDER_TYPES.contains(&provider_type.as_str()) {
+        invalid!(provider_type => "Choose a supported provider type.");
+    }
+    if !vault::is_provider_name(name) {
+        invalid!(name => vault::PROVIDER_NAME_MESSAGE);
+    }
     let (config_json, config_secret) = vault::take_secret(&provider_type, form.config_json.as_deref());
     let raw_token = form.auth_token.clone().or(config_secret).unwrap_or_default();
 
@@ -81,6 +95,11 @@ pub async fn update(
         .present()
         .cloned()
         .unwrap_or_else(|| vault_provider.name.clone());
+    if name != vault_provider.name
+        && let Some(used_by) = used_by(&user, &vault_provider).await?
+    {
+        invalid!(name => format!("Rename blocked: variables still reference \"{}\" in {used_by}.", vault_provider.name));
+    }
     let api_url = match form.api_url.present() {
         Some(sent) => sent.clone(),
         None => vault_provider.api_url.clone(),
@@ -93,11 +112,19 @@ pub async fn update(
         Some(sent) => sent.clone(),
         None => vault_provider.config_json.clone(),
     };
-    let provider_type = form
+    // Another vendor must never be sent the stored credential, so the type is fixed.
+    if form
         .provider_type
         .as_deref()
-        .unwrap_or(&vault_provider.provider_type)
-        .to_ascii_uppercase();
+        .is_some_and(|sent| !sent.eq_ignore_ascii_case(&vault_provider.provider_type))
+    {
+        invalid!(provider_type => "The provider type cannot be changed. Create a new provider instead.");
+    }
+    let provider_type = vault_provider.provider_type.clone();
+    // Only a new name is checked, so a provider saved before this rule can still be edited.
+    if name != vault_provider.name && !vault::is_provider_name(&name) {
+        invalid!(name => vault::PROVIDER_NAME_MESSAGE);
+    }
     let (config_json, config_secret) = vault::take_secret(&provider_type, config_json.as_deref());
     let auth_token = form
         .auth_token
@@ -135,6 +162,10 @@ pub async fn destroy(
     vault_provider: VaultProvider,
 ) -> laravel::Result<Redirect> {
     user.authorize(VaultProviderPolicy::delete, &vault_provider).await?;
+    if let Some(used_by) = used_by(&user, &vault_provider).await? {
+        let message = format!("Delete failed: variables still reference this provider in {used_by}.");
+        return Ok(redirect!(index).with("status", message));
+    }
     let name = vault_provider.name.clone();
     vault_provider.delete().await?;
 
@@ -152,13 +183,26 @@ pub async fn destroy(
 }
 
 pub async fn test_raw(
-    Authenticated(_user): Authenticated<User>,
+    Authenticated(user): Authenticated<User>,
     Valid(form): Valid<TestVaultInput>,
 ) -> laravel::Result<Json<ConnectionTest>> {
+    let provider_type = form.provider_type.as_deref().unwrap_or("HASHICORP");
+    let mut auth_token = form.auth_token.clone().unwrap_or_default();
+    // Editing leaves the token blank to keep it, so test with the one already stored.
+    if auth_token.trim().is_empty()
+        && let Some(id) = form.id
+    {
+        let saved = VaultProvider::query().find_or_fail(id).await?;
+        user.authorize(VaultProviderPolicy::update, &saved).await?;
+        // Another vendor must never be sent this credential.
+        if saved.provider_type.eq_ignore_ascii_case(provider_type) {
+            auth_token = saved.auth_token.to_string();
+        }
+    }
     let outcome = vault::test_connection(&vault::Connection {
-        provider_type: form.provider_type.as_deref().unwrap_or("HASHICORP"),
+        provider_type,
         api_url: form.api_url.as_deref(),
-        auth_token: form.auth_token.as_deref().unwrap_or(""),
+        auth_token: &auth_token,
         namespace: form.namespace.as_deref(),
         config_json: form.config_json.as_deref(),
     })

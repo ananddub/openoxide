@@ -140,6 +140,7 @@ impl Provider for Hostinger {
                     name: fqdn(&label, zone_id),
                     ttl: group["ttl"].as_u64().map_or(DEFAULT_TTL, |ttl| ttl as u32),
                     proxied: None,
+                    note: None,
                     content,
                 });
             }

@@ -27,7 +27,11 @@ export function volumeOptions(service: ServiceDetail, mounts: ServiceMountItem[]
                 icon: v.service ? (
                     <ServiceIcon
                         key={v.name}
-                        service={{ kind: 'compose', name: v.service, image: images.get(v.service) }}
+                        service={{
+                            kind: 'compose',
+                            name: v.service,
+                            image: images.get(v.service),
+                        }}
                         className="size-4"
                     />
                 ) : (

@@ -98,15 +98,12 @@ export default function Projects({ projects, tags }: { projects: Project[]; tags
         if (editing) {
             patch(`/projects/${editing.id}`, {
                 onSuccess: () => {
-                    reset();
-                    setEditing(null);
                     setCreateOpen(false);
                 },
             });
         } else {
             post('/projects', {
                 onSuccess: () => {
-                    reset();
                     setCreateOpen(false);
                 },
             });
@@ -255,8 +252,8 @@ export default function Projects({ projects, tags }: { projects: Project[]; tags
 
             <Sheet
                 open={createOpen}
-                onOpenChange={(open) => {
-                    setCreateOpen(open);
+                onOpenChange={setCreateOpen}
+                onOpenChangeComplete={(open) => {
                     if (!open) {
                         reset();
                         setEditing(null);

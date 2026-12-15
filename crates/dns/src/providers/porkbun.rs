@@ -81,6 +81,7 @@ impl Provider for Porkbun {
                     name: text(&row["name"]),
                     ttl: text(&row["ttl"]).parse().unwrap_or(MINIMUM_TTL),
                     proxied: None,
+                    note: None,
                     record_type,
                     content,
                 }

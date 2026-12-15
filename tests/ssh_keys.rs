@@ -1,4 +1,6 @@
-use app::models::{SshKey, User};
+use std::collections::BTreeMap;
+
+use app::models::{GitProvider, SshKey, User};
 use laravel::model::create;
 use laravel::testing::prelude::*;
 
@@ -169,6 +171,134 @@ async fn the_local_host_key_is_never_exposed_in_the_dashboard(app: Application) 
         .assert_not_found();
 
     assert!(SshKey::find(key.id).await?.is_some());
+
+    Ok(())
+}
+
+/// A throwaway key whose passphrase is `secretpass`.
+const ENCRYPTED_KEY: &str = "-----BEGIN OPENSSH PRIVATE KEY-----
+b3BlbnNzaC1rZXktdjEAAAAACmFlczI1Ni1jdHIAAAAGYmNyeXB0AAAAGAAAABDUQF2NtH
+XvrYMkRAXayuGEAAAAIAAAAAEAAAAzAAAAC3NzaC1lZDI1NTE5AAAAIBOiFA1crtn19jxo
+JYSWN2u7GBGVANjbrlQ8nvsNRSM/AAAAkHZCI8BwBcZQWrFJJfo1xPkRhMsqB+apWbtLQf
+/ccxGVjhbeuaNa2uLkbvvfMe2gsfnyh14Lfb3/3dMKh1waK2MwVGS2cMx2ONfmHVQ/cyWs
+VHv0+sgU6CNJBl4akPHkm8uroGisb3XQ6qlZLYB4uimfRL1eny/Y2aoUL6e7O93690Iay8
+F2dpYboAafn1W/Dw==
+-----END OPENSSH PRIVATE KEY-----
+";
+
+#[laravel::test]
+async fn keys_that_could_not_connect_are_rejected(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let pem = "-----BEGIN RSA PRIVATE KEY-----\nMIIBOgIBAAJBAK\n-----END RSA PRIVATE KEY-----\n";
+
+    for (private_key, reason) in [(ENCRYPTED_KEY, "passphrase"), (pem, "only OpenSSH")] {
+        let error = os::ssh::inspect_keypair(private_key, "").expect_err("unusable key");
+        assert!(error.to_string().contains(reason), "{error}");
+
+        app.post("/ssh-keys")
+            .acting_as(&user)
+            .form([("name", "unusable"), ("private_key", private_key)])
+            .await
+            .assert_invalid(&["private_key"]);
+    }
+
+    assert!(!SshKey::query().filter(SshKey::user_id.eq(user.id)).exists().await?);
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_owner_cannot_read_the_local_host_private_key(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    app.get("/servers").acting_as(&user).await.assert_ok();
+    let key = SshKey::query()
+        .filter(SshKey::user_id.eq(user.id) & SshKey::is_local.eq(Some(true)))
+        .first_or_fail()
+        .await?;
+
+    app.get(format!("/ssh-keys/{}", key.id))
+        .acting_as(&user)
+        .await
+        .assert_forbidden();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_key_a_git_provider_uses_is_not_deleted(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    app.post("/ssh-keys")
+        .acting_as(&user)
+        .form([("name", "clone-key"), ("generate", "true")])
+        .await
+        .assert_redirect_to("/ssh-keys");
+    let key = SshKey::query()
+        .filter(SshKey::user_id.eq(user.id))
+        .first_or_fail()
+        .await?;
+    let provider = create!(GitProvider {
+        user_id: user.id,
+        name: "uses-key",
+        provider_type: "gitea",
+        ssh_key_id: Some(key.id),
+        config_json: &BTreeMap::<String, String>::new(),
+        configured: false,
+    })
+    .await?;
+
+    app.delete(format!("/ssh-keys/{}", key.id))
+        .acting_as(&user)
+        .await
+        .assert_redirect_to("/ssh-keys");
+
+    assert!(SshKey::find(key.id).await?.is_some());
+    assert_eq!(GitProvider::find_or_fail(provider.id).await?.ssh_key_id, Some(key.id));
+    Ok(())
+}
+
+#[laravel::test]
+async fn rsa_2048_keys_can_be_generated(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let response = app
+        .post("/ssh-keys/generate")
+        .acting_as(&user)
+        .json(serde_json::json!({ "key_type": "rsa2048" }))
+        .await;
+    response.assert_ok();
+
+    let pair: serde_json::Value = response.json();
+    let public_key = pair["public_key"].as_str().unwrap_or_default();
+    // A 2048-bit public key encodes to about 372 characters.
+    assert!(public_key.starts_with("ssh-rsa "));
+    assert!((360..400).contains(&public_key.len()), "{}", public_key.len());
+    os::ssh::inspect_keypair(pair["private_key"].as_str().unwrap_or_default(), public_key).expect("a usable key");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn generated_keys_default_to_rsa_2048(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+
+    for body in [serde_json::json!({}), serde_json::json!({ "key_type": "rsa4096" })] {
+        let response = app.post("/ssh-keys/generate").acting_as(&user).json(body).await;
+        response.assert_ok();
+
+        let pair: serde_json::Value = response.json();
+        let public_key = pair["public_key"].as_str().unwrap_or_default();
+        assert!(public_key.starts_with("ssh-rsa "));
+        assert!((360..400).contains(&public_key.len()), "{}", public_key.len());
+    }
+
+    app.post("/ssh-keys")
+        .acting_as(&user)
+        .form([("name", "default-key"), ("generate", "true")])
+        .await
+        .assert_redirect_to("/ssh-keys");
+    let key = SshKey::query()
+        .filter(SshKey::user_id.eq(user.id))
+        .first_or_fail()
+        .await?;
+    assert!(key.public_key.starts_with("ssh-rsa "));
 
     Ok(())
 }

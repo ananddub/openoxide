@@ -349,14 +349,23 @@ function DashedEdge({
                 fill="none"
                 strokeWidth={1.5}
                 strokeDasharray="5 4"
-                style={{ stroke: color, opacity, transition: 'stroke .12s, opacity .12s' }}
+                style={{
+                    stroke: color,
+                    opacity,
+                    transition: 'stroke .12s, opacity .12s',
+                }}
                 markerEnd={`url(#ce-mk-${id})`}
             />
         </>
     );
 }
 
-const nodeTypes = { service: ServiceNode, domain: DomainNode, cron: CronNode, backup: BackupNode };
+const nodeTypes = {
+    service: ServiceNode,
+    domain: DomainNode,
+    cron: CronNode,
+    backup: BackupNode,
+};
 const edgeTypes = { dashed: DashedEdge };
 
 /* ── Graph build + dagre layout ───────────────────────────────────── */
@@ -394,7 +403,13 @@ function buildGraph(
         const key = `${source}->${target}`;
         if (edgeKeys.has(key)) return;
         edgeKeys.add(key);
-        edges.push({ id: `e-${key}`, source, target, type: 'dashed', animated: true });
+        edges.push({
+            id: `e-${key}`,
+            source,
+            target,
+            type: 'dashed',
+            animated: true,
+        });
     };
     const attach = (raw?: string | null) => (raw && names.has(raw) ? raw : services[0].name);
 
@@ -429,7 +444,11 @@ function buildGraph(
             id,
             type: 'backup',
             position: { x: 0, y: 0 },
-            data: { name: b.name, volume: b.compose_service ?? b.volume_name, cron: b.cron_expression },
+            data: {
+                name: b.name,
+                volume: b.compose_service ?? b.volume_name,
+                cron: b.cron_expression,
+            },
         });
         link(
             attach(
@@ -450,7 +469,13 @@ function buildGraph(
     });
 
     const g = new dagre.graphlib.Graph();
-    g.setGraph({ rankdir: 'LR', nodesep: 65, ranksep: 160, marginx: 50, marginy: 50 });
+    g.setGraph({
+        rankdir: 'LR',
+        nodesep: 65,
+        ranksep: 160,
+        marginx: 50,
+        marginy: 50,
+    });
     g.setDefaultEdgeLabel(() => ({}));
     const size = (n: Node) => ({
         width: 260,
@@ -465,7 +490,13 @@ function buildGraph(
         nodes: nodes.map((n) => {
             const pos = g.node(n.id);
             const { width, height } = size(n);
-            return { ...n, position: { x: (pos?.x ?? 0) - width / 2, y: (pos?.y ?? 0) - height / 2 } };
+            return {
+                ...n,
+                position: {
+                    x: (pos?.x ?? 0) - width / 2,
+                    y: (pos?.y ?? 0) - height / 2,
+                },
+            };
         }),
     };
 }
@@ -593,7 +624,12 @@ interface ArchitectureCanvasProps {
 }
 
 export type CanvasNode =
-    | { type: 'service'; composeService: string | null; name: string; image?: string }
+    | {
+          type: 'service';
+          composeService: string | null;
+          name: string;
+          image?: string;
+      }
     | { type: 'domain' | 'cron' | 'backup'; id: number };
 
 function canvasNode(node: Node): CanvasNode {
@@ -715,7 +751,11 @@ function CanvasInner({
         const target = canvasNode(node);
         const open = () => onSelectNode?.(target);
         if (target.type !== 'service') {
-            const label = { domain: 'Edit Domain', cron: 'Edit Schedule', backup: 'Edit Backup' }[target.type];
+            const label = {
+                domain: 'Edit Domain',
+                cron: 'Edit Schedule',
+                backup: 'Edit Backup',
+            }[target.type];
             const items: MenuEntry[] = [{ icon: Pencil, label, action: open }];
             if (onDeleteNode) {
                 items.push({
@@ -731,10 +771,23 @@ function CanvasInner({
         const composeService = target.composeService ?? undefined;
         const items: MenuEntry[] = [{ icon: Box, label: 'Details', action: open }];
         if (service.kind !== 'database' && onAddDomain)
-            items.push({ icon: Globe, label: 'New Domain', action: () => onAddDomain(composeService) });
+            items.push({
+                icon: Globe,
+                label: 'New Domain',
+                action: () => onAddDomain(composeService),
+            });
         if (service.kind !== 'database' && onAddSchedule)
-            items.push({ icon: Clock, label: 'New Schedule', action: () => onAddSchedule(composeService) });
-        if (onAddBackup) items.push({ icon: Database, label: 'New Volume Backup', action: onAddBackup });
+            items.push({
+                icon: Clock,
+                label: 'New Schedule',
+                action: () => onAddSchedule(composeService),
+            });
+        if (onAddBackup)
+            items.push({
+                icon: Database,
+                label: 'New Volume Backup',
+                action: onAddBackup,
+            });
         if (onOpenTerminal)
             items.push({
                 icon: SquareTerminal,
@@ -742,7 +795,12 @@ function CanvasInner({
                 action: () => onOpenTerminal(composeService),
                 dividerBefore: true,
             });
-        if (onOpenLogs) items.push({ icon: ScrollText, label: 'Live Container Logs', action: onOpenLogs });
+        if (onOpenLogs)
+            items.push({
+                icon: ScrollText,
+                label: 'Live Container Logs',
+                action: onOpenLogs,
+            });
         return items;
     };
 

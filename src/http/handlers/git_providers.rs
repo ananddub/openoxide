@@ -8,13 +8,14 @@ use laravel::prelude::*;
 use laravel::url;
 use serde::Serialize;
 
+use crate::events::AuditRecorded;
 use crate::http::dto::connection_test::ConnectionTest;
 use crate::http::dto::git_providers::{
     GitProviderView, GithubManifestCallbackQuery, SaveGitProvider, SshKeyOption, TestGitProviderInput,
     UpdateGitProvider,
 };
 use crate::http::handlers::{git_provider_oauth, servers};
-use crate::models::{GitProvider, GitProviderPolicy, SshKey, User};
+use crate::models::{GitProvider, GitProviderPolicy, Service, SshKey, User};
 use crate::services::git::{self, is_github_base_url};
 use crate::services::git_listing::{self, Repository};
 use crate::services::git_oauth;
@@ -76,6 +77,10 @@ fn to_view(p: GitProvider) -> GitProviderView {
 fn github_install_url(url: Option<&str>, slug: &str) -> Option<String> {
     let base = git::base_url("github", url)?;
     Some(format!("{base}/apps/{}/installations/new", urlencoding::encode(slug)))
+}
+
+async fn audit(user: &User, action: &str, name: &str) {
+    AuditRecorded::emit(user, action, "infrastructure", "git_provider", Some(name), None).await;
 }
 
 const MANIFEST_STATE: &str = "github_manifest_state";
@@ -144,6 +149,8 @@ pub async fn store(
         configured: configured,
     })
     .await?;
+
+    audit(&user, "git_provider.created", name).await;
 
     Ok(redirect!(index).with("status", "Git provider added."))
 }
@@ -214,12 +221,25 @@ pub async fn update(
     })
     .await?;
 
+    audit(&user, "git_provider.updated", &name).await;
+
     Ok(redirect!(index).with("status", "Git provider updated."))
 }
 
 pub async fn destroy(Authenticated(user): Authenticated<User>, git_provider: GitProvider) -> laravel::Result<Redirect> {
     user.authorize(GitProviderPolicy::delete, &git_provider).await?;
+    let services = Service::query()
+        .filter(Service::git_provider_id.eq(Some(git_provider.id)))
+        .count()
+        .await?;
+    if services > 0 {
+        let message = format!("Delete failed: {services} service(s) still use this Git provider.");
+        return Ok(redirect!(index).with("status", message));
+    }
+    let name = git_provider.name.clone();
     git_provider.delete().await?;
+
+    audit(&user, "git_provider.deleted", &name).await;
 
     Ok(redirect!(index).with("status", "Git provider deleted."))
 }
@@ -298,6 +318,8 @@ pub async fn github_manifest_callback(
         configured: true,
     })
     .await?;
+
+    audit(&user, "git_provider.created", &name).await;
 
     // A new App can reach no repository until it is installed.
     let install = conv.slug.and_then(|slug| github_install_url(Some(gh_base), &slug));

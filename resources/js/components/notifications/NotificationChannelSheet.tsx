@@ -52,6 +52,13 @@ const DEFAULT_PRIORITY: Partial<Record<ChannelKind, string>> = {
     pushover: '0',
 };
 
+type SlackMode = 'webhook' | 'bot';
+
+const SLACK_MODES = [
+    { value: 'webhook', label: 'Webhook URL' },
+    { value: 'bot', label: 'Bot Token + Channel ID' },
+];
+
 const ENCRYPTIONS = [
     { value: 'starttls', label: 'STARTTLS (587)' },
     { value: 'tls', label: 'TLS / SSL (465)' },
@@ -63,15 +70,23 @@ function numberOrNull(value: string) {
     return value.trim() !== '' && Number.isFinite(parsed) ? parsed : null;
 }
 
-export function NotificationChannelSheet({
-    open,
-    editing,
-    onClose,
-}: {
-    open: boolean;
+type ChannelFormProps = {
     editing: NotificationChannelItem | null;
     onClose: () => void;
-}) {
+};
+
+// The Sheet stays mounted and unkeyed so it can animate; the form mounts with the popup, so it starts fresh per open.
+export function NotificationChannelSheet({ open, ...props }: ChannelFormProps & { open: boolean }) {
+    return (
+        <Sheet open={open} onOpenChange={(o) => !o && props.onClose()}>
+            <SheetContent>
+                <ChannelForm {...props} />
+            </SheetContent>
+        </Sheet>
+    );
+}
+
+function ChannelForm({ editing, onClose }: ChannelFormProps) {
     const [modalTestResult, setModalTestResult] = useState<{
         ok: boolean;
         message: string;
@@ -80,6 +95,11 @@ export function NotificationChannelSheet({
     const modalTestHttp = useHttp();
     const config = editing?.config;
     const saved = editing?.secrets_set ?? [];
+    const [slackMode, setSlackMode] = useState<SlackMode>(
+        saved.includes('bot_token') && !saved.includes('webhook_url') ? 'bot' : 'webhook',
+    );
+    const [cleared, setCleared] = useState<string[]>([]);
+    const [clearedHeaders, setClearedHeaders] = useState<string[]>([]);
 
     const { data, setData, processing, errors, transform, post, patch } = useForm({
         name: editing?.name ?? '',
@@ -125,11 +145,20 @@ export function NotificationChannelSheet({
     // Saved secrets belong to the saved provider; switching provider means entering them again.
     const keeps = (name: string) => !!editing && editing.kind === data.kind && saved.includes(name);
 
+    const isBot = data.kind === 'slack' && slackMode === 'bot';
+    const isWebhook = data.kind === 'slack' && slackMode === 'webhook';
+
+    const clearSecrets = () => {
+        const unused = isBot ? ['webhook_url'] : isWebhook ? ['bot_token'] : [];
+        return [...cleared.filter((name) => !data[name as keyof typeof data]), ...unused];
+    };
+
     const buildConfig = () => ({
+        clear_secrets: clearSecrets(),
         api_key: data.api_key || null,
         password: data.password || null,
-        bot_token: data.bot_token || null,
-        webhook_url: data.webhook_url || null,
+        bot_token: isWebhook ? null : data.bot_token || null,
+        webhook_url: isBot ? null : data.webhook_url || null,
         app_token: data.app_token || null,
         access_token: data.access_token || null,
         api_token: data.api_token || null,
@@ -141,10 +170,10 @@ export function NotificationChannelSheet({
         smtp_port: Number(data.smtp_port) || 587,
         encryption: data.encryption || 'starttls',
         username: data.username || null,
-        channel_id: data.channel_id || null,
+        channel_id: isWebhook ? null : data.channel_id || null,
         from_number: data.from_number || null,
         to_number: data.to_number || null,
-        channel: data.channel || null,
+        channel: isBot ? null : data.channel || null,
         chat_id: data.chat_id || null,
         message_thread_id: data.message_thread_id || null,
         decoration: data.decoration,
@@ -156,7 +185,13 @@ export function NotificationChannelSheet({
         expire: numberOrNull(data.expire),
         headers:
             data.kind === 'custom'
-                ? data.headers.filter((h) => h.key.trim()).map((h) => ({ key: h.key.trim(), value: h.value || null }))
+                ? data.headers
+                      .filter((h) => h.key.trim())
+                      .map((h) => ({
+                          key: h.key.trim(),
+                          value: h.value || null,
+                          clear: !h.value && clearedHeaders.includes(h.key.trim()),
+                      }))
                 : null,
         events: data.events,
     });
@@ -247,7 +282,9 @@ export function NotificationChannelSheet({
         label: string,
         extra: { placeholder?: string; optional?: boolean; hint?: ReactNode } = {},
     ) => {
-        const kept = keeps(name);
+        const stored = keeps(name);
+        const removing = cleared.includes(name);
+        const kept = stored && !removing;
         const visible = shown[name];
         return (
             <WizardField
@@ -274,6 +311,13 @@ export function NotificationChannelSheet({
                         {visible ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
                     </button>
                 </div>
+                {stored && extra.optional && !data[name] && (
+                    <div className="mt-1.5">
+                        {toggle('Remove the saved value', removing, (v) =>
+                            setCleared(v ? [...cleared, name] : cleared.filter((n) => n !== name)),
+                        )}
+                    </div>
+                )}
             </WizardField>
         );
     };
@@ -308,32 +352,47 @@ export function NotificationChannelSheet({
             data.headers.map((row, i) => (i === index ? { ...row, ...patch } : row)),
         );
 
+    const hasSavedValue = (key: string) =>
+        saved.includes('headers') && !!editing?.config.headers?.some((h) => h.key === key.trim());
+
     const webhookHint = 'Treated as a secret; it is never shown again after saving.';
 
     const connectionFields = (
         <div className="flex flex-col gap-4">
             {data.kind === 'slack' && (
                 <>
-                    {secret('webhook_url', 'Webhook URL', {
-                        placeholder: 'https://hooks.slack.com/services/…',
-                        optional: true,
-                        hint: 'Use an incoming webhook, or a bot token and channel ID below.',
-                    })}
-                    {text('channel', 'Channel', {
-                        placeholder: '#ops',
-                        optional: true,
-                        hint: 'Webhook only; leave blank for the webhook default.',
-                    })}
-                    {secret('bot_token', 'Bot Token', {
-                        placeholder: 'xoxb-…',
-                        optional: true,
-                        hint: 'Slack app Bot User OAuth Token.',
-                    })}
-                    {text('channel_id', 'Channel ID', {
-                        placeholder: 'C01234567',
-                        optional: true,
-                        hint: 'Bot token only.',
-                    })}
+                    <WizardField label="Connect with">
+                        <SearchSelect
+                            aria-label="Connect with"
+                            value={slackMode}
+                            onValueChange={(v) => {
+                                setSlackMode(v as SlackMode);
+                                setModalTestResult(null);
+                            }}
+                            options={SLACK_MODES}
+                        />
+                    </WizardField>
+                    {slackMode === 'webhook' ? (
+                        <>
+                            {secret('webhook_url', 'Webhook URL', {
+                                placeholder: 'https://hooks.slack.com/services/…',
+                                hint: webhookHint,
+                            })}
+                            {text('channel', 'Channel', {
+                                placeholder: '#ops',
+                                optional: true,
+                                hint: 'Leave blank for the webhook default.',
+                            })}
+                        </>
+                    ) : (
+                        <>
+                            {secret('bot_token', 'Bot Token', {
+                                placeholder: 'xoxb-…',
+                                hint: 'Slack app Bot User OAuth Token.',
+                            })}
+                            {text('channel_id', 'Channel ID', { placeholder: 'C01234567' })}
+                        </>
+                    )}
                 </>
             )}
 
@@ -393,9 +452,12 @@ export function NotificationChannelSheet({
                     {text('from_address', 'From address', {
                         placeholder: 'alerts@example.com',
                     })}
+                    {text('from_name', 'From name', {
+                        placeholder: 'OpenOxide',
+                        optional: true,
+                    })}
                     {text('to_addresses', 'To addresses', {
                         placeholder: 'a@b.com, c@d.com',
-                        optional: true,
                         hint: 'Separate several recipients with commas.',
                     })}
                 </>
@@ -407,10 +469,13 @@ export function NotificationChannelSheet({
                     {text('from_address', 'From address', {
                         placeholder: 'alerts@example.com',
                     })}
+                    {text('from_name', 'From name', {
+                        placeholder: 'OpenOxide',
+                        optional: true,
+                    })}
                     {text('to_addresses', 'To addresses', {
                         placeholder: 'a@b.com, c@d.com',
-                        optional: true,
-                        hint: 'Separate several recipients with commas. Required to deliver alerts.',
+                        hint: 'Separate several recipients with commas.',
                     })}
                 </>
             )}
@@ -488,43 +553,53 @@ export function NotificationChannelSheet({
                     >
                         <div className="flex flex-col gap-2">
                             {data.headers.map((row, index) => (
-                                <div key={index} className="flex items-center gap-2">
-                                    <input
-                                        aria-label="Header name"
-                                        placeholder="Authorization"
-                                        value={row.key}
-                                        onChange={(e) => setHeader(index, { key: e.target.value })}
-                                        className={`${INPUT_CLS} font-mono`}
-                                    />
-                                    <input
-                                        aria-label="Header value"
-                                        type="password"
-                                        autoComplete="new-password"
-                                        placeholder={
-                                            saved.includes('headers') &&
-                                            editing?.config.headers?.some((h) => h.key === row.key)
-                                                ? '••••••••'
-                                                : 'value'
-                                        }
-                                        value={row.value}
-                                        onChange={(e) => setHeader(index, { value: e.target.value })}
-                                        className={`${INPUT_CLS} font-mono`}
-                                    />
-                                    <Button
-                                        type="button"
-                                        variant="ghost"
-                                        size="icon"
-                                        aria-label="Remove header"
-                                        className="size-8 shrink-0 text-muted-foreground"
-                                        onClick={() =>
-                                            setData(
-                                                'headers',
-                                                data.headers.filter((_, i) => i !== index),
-                                            )
-                                        }
-                                    >
-                                        <Trash2 className="size-3.5" />
-                                    </Button>
+                                <div key={index} className="flex flex-col gap-1.5">
+                                    <div className="flex items-center gap-2">
+                                        <input
+                                            aria-label="Header name"
+                                            placeholder="Authorization"
+                                            value={row.key}
+                                            onChange={(e) => setHeader(index, { key: e.target.value })}
+                                            className={`${INPUT_CLS} font-mono`}
+                                        />
+                                        <input
+                                            aria-label="Header value"
+                                            type="password"
+                                            autoComplete="new-password"
+                                            placeholder={
+                                                hasSavedValue(row.key) && !clearedHeaders.includes(row.key.trim())
+                                                    ? '••••••••'
+                                                    : 'value'
+                                            }
+                                            value={row.value}
+                                            onChange={(e) => setHeader(index, { value: e.target.value })}
+                                            className={`${INPUT_CLS} font-mono`}
+                                        />
+                                        <Button
+                                            type="button"
+                                            variant="ghost"
+                                            size="icon"
+                                            aria-label="Remove header"
+                                            className="size-8 shrink-0 text-muted-foreground"
+                                            onClick={() =>
+                                                setData(
+                                                    'headers',
+                                                    data.headers.filter((_, i) => i !== index),
+                                                )
+                                            }
+                                        >
+                                            <Trash2 className="size-3.5" />
+                                        </Button>
+                                    </div>
+                                    {hasSavedValue(row.key) &&
+                                        !row.value &&
+                                        toggle('Remove the saved value', clearedHeaders.includes(row.key.trim()), (v) =>
+                                            setClearedHeaders(
+                                                v
+                                                    ? [...clearedHeaders, row.key.trim()]
+                                                    : clearedHeaders.filter((k) => k !== row.key.trim()),
+                                            ),
+                                        )}
                                 </div>
                             ))}
                             <Button
@@ -555,108 +630,108 @@ export function NotificationChannelSheet({
     );
 
     return (
-        <Sheet open={open} onOpenChange={(o) => !o && onClose()}>
-            <SheetContent>
-                <SheetHeader>
-                    <SheetTitle>{editing ? `Edit ${editing.name}` : 'New notification channel'}</SheetTitle>
-                    <SheetDescription>
-                        {editing
-                            ? `Update ${provider.label} settings.`
-                            : 'Pick a provider, then choose which events it receives.'}
-                    </SheetDescription>
-                </SheetHeader>
+        <>
+            <SheetHeader>
+                <SheetTitle>{editing ? `Edit ${editing.name}` : 'New notification channel'}</SheetTitle>
+                <SheetDescription>
+                    {editing
+                        ? `Update ${provider.label} settings.`
+                        : 'Pick a provider, then choose which events it receives.'}
+                </SheetDescription>
+            </SheetHeader>
 
-                <form
-                    id="notification-channel-form"
-                    onSubmit={submit}
-                    className="flex-1 space-y-4 overflow-y-auto px-6 py-5"
-                >
-                    <WizardField label="Provider" hint={provider.description}>
-                        <SearchSelect
-                            aria-label="Provider"
-                            searchPlaceholder="Search providers…"
-                            value={data.kind}
-                            onValueChange={(v) => {
-                                setData('kind', v as ChannelKind);
-                                setModalTestResult(null);
-                            }}
-                            searchable
-                            options={PROVIDERS.map((p) => ({
-                                value: p.id,
-                                label: p.label,
-                                icon: <ProviderIcon kind={p.id} className="size-4" />,
-                            }))}
-                        />
-                    </WizardField>
+            <form
+                id="notification-channel-form"
+                onSubmit={submit}
+                className="flex-1 space-y-4 overflow-y-auto px-6 py-5"
+            >
+                <WizardField label="Provider" hint={provider.description}>
+                    <SearchSelect
+                        aria-label="Provider"
+                        searchPlaceholder="Search providers…"
+                        value={data.kind}
+                        onValueChange={(v) => {
+                            setData('kind', v as ChannelKind);
+                            setModalTestResult(null);
+                        }}
+                        searchable
+                        options={PROVIDERS.map((p) => ({
+                            value: p.id,
+                            label: p.label,
+                            icon: <ProviderIcon kind={p.id} className="size-4" />,
+                        }))}
+                    />
+                </WizardField>
 
-                    <WizardField label="Channel Name" required>
-                        <input
-                            autoFocus
-                            required
-                            placeholder="e.g. Ops alerts"
-                            value={data.name}
-                            onChange={(e) => setData('name', e.target.value)}
-                            className={INPUT_CLS}
-                        />
-                    </WizardField>
+                <WizardField label="Channel Name" required>
+                    <input
+                        autoFocus
+                        required
+                        placeholder="e.g. Ops alerts"
+                        value={data.name}
+                        onChange={(e) => setData('name', e.target.value)}
+                        className={INPUT_CLS}
+                    />
+                </WizardField>
 
-                    {connectionFields}
+                {connectionFields}
 
-                    <div className="flex flex-col gap-2.5 border-t pt-4">
-                        <p className="text-xs font-semibold text-foreground">Send alerts for</p>
-                        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                            {EVENTS.map((event) => (
-                                <div key={event.key}>
-                                    {toggle(
-                                        event.label,
-                                        data.events[event.key],
-                                        (v) => setData('events', { ...data.events, [event.key]: v }),
-                                        event.hint,
-                                    )}
-                                </div>
-                            ))}
-                        </div>
+                <div className="flex flex-col gap-2.5 border-t pt-4">
+                    <p className="text-xs font-semibold text-foreground">Send alerts for</p>
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                        {EVENTS.map((event) => (
+                            <div key={event.key}>
+                                {toggle(event.label, data.events[event.key], (v) =>
+                                    setData('events', { ...data.events, [event.key]: v }),
+                                )}
+                            </div>
+                        ))}
                     </div>
+                </div>
 
-                    {modalTestResult && (
-                        <div
-                            className={`flex items-start gap-2 rounded-lg border px-3 py-2 text-xs ${
-                                modalTestResult.ok
-                                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
-                                    : 'border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-400'
-                            }`}
-                        >
-                            {modalTestResult.ok ? (
-                                <Check className="mt-0.5 size-3.5 shrink-0" />
-                            ) : (
-                                <X className="mt-0.5 size-3.5 shrink-0" />
-                            )}
-                            <span>{modalTestResult.message}</span>
-                        </div>
-                    )}
-
-                    <label
-                        onClick={() => setData('is_default', !data.is_default)}
-                        className="flex cursor-pointer items-center gap-2.5 pt-1 text-xs text-foreground select-none"
+                {modalTestResult && (
+                    <div
+                        className={`flex items-start gap-2 rounded-lg border px-3 py-2 text-xs ${
+                            modalTestResult.ok
+                                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
+                                : 'border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-400'
+                        }`}
                     >
-                        <Checkbox checked={data.is_default} onCheckedChange={(v) => setData('is_default', !!v)} />
+                        {modalTestResult.ok ? (
+                            <Check className="mt-0.5 size-3.5 shrink-0" />
+                        ) : (
+                            <X className="mt-0.5 size-3.5 shrink-0" />
+                        )}
+                        <span>{modalTestResult.message}</span>
+                    </div>
+                )}
+
+                <label
+                    onClick={() => setData('is_default', !data.is_default)}
+                    className="flex cursor-pointer items-center gap-2.5 pt-1 text-xs text-foreground select-none"
+                >
+                    <Checkbox checked={data.is_default} onCheckedChange={(v) => setData('is_default', !!v)} />
+                    <span>
                         Set as default notification channel
-                    </label>
-                </form>
+                        <span className="ml-1.5 text-[11px] text-muted-foreground">
+                            Also gets alerts no channel is subscribed to.
+                        </span>
+                    </span>
+                </label>
+            </form>
 
-                <FormErrors errors={errors} />
-                <SheetFooter className="justify-between">
-                    <TestConnectionButton testing={modalTestHttp.processing} onClick={handleTestInSheet} />
-                    <Button
-                        type="submit"
-                        form="notification-channel-form"
-                        disabled={processing || !data.name.trim()}
-                        className="h-10 px-5"
-                    >
-                        {processing ? (editing ? 'Saving…' : 'Creating…') : editing ? 'Save changes' : 'Create'}
-                    </Button>
-                </SheetFooter>
-            </SheetContent>
-        </Sheet>
+            <FormErrors errors={errors} />
+            <SheetFooter className="justify-between">
+                <TestConnectionButton testing={modalTestHttp.processing} onClick={handleTestInSheet} />
+                <Button
+                    type="submit"
+                    form="notification-channel-form"
+                    disabled={processing || !data.name.trim()}
+                    className="h-10 px-5"
+                >
+                    {processing ? (editing ? 'Saving…' : 'Creating…') : editing ? 'Save changes' : 'Create'}
+                </Button>
+            </SheetFooter>
+        </>
     );
 }
