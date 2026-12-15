@@ -15,7 +15,7 @@ use crate::http::dto::certificates::{
 use crate::http::dto::pagination::{PageQuery, ResultList};
 use crate::jobs::RemoveCertificate;
 use crate::models::{Certificate, CertificatePolicy, CertificateRenewal, Server, User};
-use crate::services::certificates::{Pair, expiry, parse_domains, self_signed};
+use crate::services::certificates::{Pair, PairError, check_pair, expiry, parse_domains, self_signed};
 use crate::services::local_server;
 
 fn slugify_path(raw: &str) -> String {
@@ -34,14 +34,6 @@ fn slugify_path(raw: &str) -> String {
         out.pop();
     }
     out
-}
-
-fn is_valid_cert_pem(pem: &str) -> bool {
-    pem.contains("-----BEGIN CERTIFICATE-----") && pem.contains("-----END CERTIFICATE-----")
-}
-
-fn is_valid_key_pem(pem: &str) -> bool {
-    pem.contains("PRIVATE KEY-----") && pem.contains("-----END ")
 }
 
 fn to_view(cert: Certificate) -> CertificateView {
@@ -119,12 +111,7 @@ pub async fn store(
         _ => {
             let certificate_data = form.certificate_data.clone().unwrap_or_default();
             let private_key = form.private_key.clone().unwrap_or_default();
-            if !is_valid_cert_pem(&certificate_data) {
-                invalid!(certificate_data => "Certificate chain must be a valid PEM certificate.");
-            }
-            if !is_valid_key_pem(&private_key) {
-                invalid!(private_key => "Private key must be a valid PEM private key.");
-            }
+            ensure_pair(&certificate_data, &private_key)?;
             let pair = Pair {
                 certificate: certificate_data,
                 private_key,
@@ -182,20 +169,12 @@ pub async fn update(
 
     let name = form.name.present().cloned().unwrap_or_else(|| certificate.name.clone());
     let cert_data = match form.certificate_data.present() {
-        Some(data) if !is_valid_cert_pem(data) => {
-            invalid!(certificate_data => "Certificate chain must be a valid PEM certificate.");
-        }
         Some(data) => data.clone(),
         None => certificate.certificate_data.clone(),
     };
 
     let private_key = match form.private_key.as_deref() {
-        Some(key) => {
-            if !is_valid_key_pem(key) {
-                invalid!(private_key => "Private key must be a valid PEM private key.");
-            }
-            key.to_string()
-        }
+        Some(key) => key.to_string(),
         None => certificate.private_key_encrypted.to_string(),
     };
 
@@ -239,7 +218,14 @@ pub async fn update(
         }
         _ => (certificate.domains.clone(), cert_data, private_key),
     };
+    // An untouched pair is left alone, so a record saved before this check can still be edited.
+    if cert_data.trim() != certificate.certificate_data.trim()
+        || private_key.trim() != certificate.private_key_encrypted.trim()
+    {
+        ensure_pair(&cert_data, &private_key)?;
+    }
     let reinstall = server_id != certificate.server_id
+        || cert_path != certificate.certificate_path
         || cert_data != certificate.certificate_data
         || private_key != *certificate.private_key_encrypted;
     let expires_at = expiry(&cert_data);
@@ -321,14 +307,8 @@ pub async fn store_renewal(
     user.authorize(CertificatePolicy::update, &certificate).await?;
 
     let cert_data = form.certificate_data.as_str();
-    if !is_valid_cert_pem(cert_data) {
-        invalid!(certificate_data => "Certificate chain must be a valid PEM certificate.");
-    }
-
     let private_key = form.private_key.as_str();
-    if !is_valid_key_pem(private_key) {
-        invalid!(private_key => "Private key must be a valid PEM private key.");
-    }
+    ensure_pair(cert_data, private_key)?;
 
     let cert_id = certificate.id;
     let cert_name = certificate.name.clone();
@@ -366,6 +346,14 @@ pub async fn store_renewal(
     .await;
 
     Ok((StatusCode::CREATED, Json(renewal)))
+}
+
+fn ensure_pair(certificate_pem: &str, private_key_pem: &str) -> laravel::Result<()> {
+    match check_pair(certificate_pem, private_key_pem) {
+        Ok(()) => Ok(()),
+        Err(PairError::Certificate(message)) => invalid!(certificate_data => message),
+        Err(PairError::PrivateKey(message)) => invalid!(private_key => message),
+    }
 }
 
 fn domain_list(domains: Option<&str>) -> laravel::Result<String> {

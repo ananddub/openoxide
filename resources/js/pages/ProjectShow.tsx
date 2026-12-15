@@ -28,6 +28,7 @@ import { CreateServiceSheet, RESOURCE_PRESETS } from '../components/projects/Cre
 import { ServiceCard } from '../components/projects/ServiceCard';
 import { liveStatus, sumUsage, useLiveContainers } from '../components/shared/liveContainers';
 import { statsFromService } from '../components/shared/serviceStats';
+import { useRetained } from '../hooks/useRetained';
 import { TemplateGallerySheet } from '../components/projects/TemplateGallerySheet';
 import { WizardField } from '../components/shared/StepTimeline';
 import { ServiceLogViewer } from '../components/services/ServiceLogViewer';
@@ -210,12 +211,15 @@ export default function ProjectShow({
     const [statusFilter, setStatusFilter] = useState('all');
 
     // Create Service Wizard Sheet state
-    const [createKind, setCreateKind] = useState<ServiceKind | null>(null);
+    const [createKind, setCreateKind] = useState<ServiceKind>('app');
     const [createOpen, setCreateOpen] = useState(false);
     const [templateGalleryOpen, setTemplateGalleryOpen] = useState(false);
 
     // Edit Service Sheet state
     const [editingService, setEditingService] = useState<ServiceItem | null>(null);
+    // Outlives editingService so the sheet keeps its content while sliding out.
+    const [shownService, setShownService] = useState<ServiceItem | null>(null);
+    if (editingService && editingService !== shownService) setShownService(editingService);
 
     // Create Environment Sheet state
     const [envSheetOpen, setEnvSheetOpen] = useState(false);
@@ -225,6 +229,7 @@ export default function ProjectShow({
     const [envVarsSheetOpen, setEnvVarsSheetOpen] = useState(false);
 
     const [logsTarget, setLogsTarget] = useState<ServiceItem | null>(null);
+    const shownLogs = useRetained(logsTarget);
 
     const activeEnv = useMemo(
         () => environments.find((e) => e.id === selectedEnvId) ?? environments[0] ?? null,
@@ -487,19 +492,16 @@ export default function ProjectShow({
             </div>
 
             {/* Create Service Sheet */}
-            {createKind && (
-                <CreateServiceSheet
-                    key={`${createKind}-${createOpen ? 'open' : 'closed'}`}
-                    open={createOpen}
-                    kind={createKind}
-                    project={project}
-                    activeEnv={activeEnv}
-                    environments={environments}
-                    servers={servers}
-                    vaultProviders={vaultProviders}
-                    onClose={() => setCreateOpen(false)}
-                />
-            )}
+            <CreateServiceSheet
+                open={createOpen}
+                kind={createKind}
+                project={project}
+                activeEnv={activeEnv}
+                environments={environments}
+                servers={servers}
+                vaultProviders={vaultProviders}
+                onClose={() => setCreateOpen(false)}
+            />
 
             {/* Service Template Gallery Sheet */}
             <TemplateGallerySheet
@@ -512,18 +514,16 @@ export default function ProjectShow({
             />
 
             {/* Edit Service Sheet */}
-            {editingService && (
-                <EditServiceSheet
-                    key={editingService.id}
-                    service={editingService}
-                    environments={environments}
-                    servers={servers}
-                    gitProviders={gitProviders}
-                    registries={registries}
-                    vaultProviders={vaultProviders}
-                    onClose={() => setEditingService(null)}
-                />
-            )}
+            <EditServiceSheet
+                open={editingService !== null}
+                service={shownService}
+                environments={environments}
+                servers={servers}
+                gitProviders={gitProviders}
+                registries={registries}
+                vaultProviders={vaultProviders}
+                onClose={() => setEditingService(null)}
+            />
 
             {/* Create Environment Sheet */}
             <CreateEnvSheet
@@ -537,7 +537,7 @@ export default function ProjectShow({
             />
 
             {/* Environment Variables Sheet (matching openoxide EnvVariablesSheet + EnvRowsCard) */}
-            {envVarsSheetOpen && activeEnv && (
+            {activeEnv && (
                 <EnvVariablesSheet
                     key={activeEnv.id}
                     open={envVarsSheetOpen}
@@ -552,16 +552,16 @@ export default function ProjectShow({
                 <SheetContent side="right" className="overflow-hidden p-0 sm:data-[side=right]:max-w-[760px]">
                     <SheetHeader className="gap-2.5 pr-14">
                         <SheetTitle className="flex items-center gap-2">
-                            {logsTarget && <ServiceIcon service={logsTarget} />}
-                            Container Logs — {logsTarget?.name}
+                            {shownLogs && <ServiceIcon service={shownLogs} />}
+                            Container Logs — {shownLogs?.name}
                         </SheetTitle>
                         <SheetDescription>Recent docker logs fetched via SSH from the target server.</SheetDescription>
                     </SheetHeader>
-                    {logsTarget && (
+                    {shownLogs && (
                         <ServiceLogViewer
-                            key={logsTarget.id}
-                            service={logsTarget}
-                            containers={containersFor(logsTarget)}
+                            key={shownLogs.id}
+                            service={shownLogs}
+                            containers={containersFor(shownLogs)}
                             className="flex-1"
                         />
                     )}
@@ -571,15 +571,7 @@ export default function ProjectShow({
     );
 }
 
-function EditServiceSheet({
-    service,
-    environments,
-    servers,
-    gitProviders,
-    registries,
-    vaultProviders,
-    onClose,
-}: {
+type EditServiceProps = {
     service: ServiceItem;
     environments: EnvironmentItem[];
     servers: ServerItem[];
@@ -587,7 +579,33 @@ function EditServiceSheet({
     registries: RegistryItem[];
     vaultProviders: VaultProviderItem[];
     onClose: () => void;
+};
+
+// The Sheet stays mounted and unkeyed so it can animate; the form mounts with the popup.
+function EditServiceSheet({
+    open,
+    service,
+    ...props
+}: Omit<EditServiceProps, 'service'> & {
+    open: boolean;
+    service: ServiceItem | null;
 }) {
+    return (
+        <Sheet open={open} onOpenChange={(o) => !o && props.onClose()}>
+            <SheetContent>{service && <EditServiceForm key={service.id} service={service} {...props} />}</SheetContent>
+        </Sheet>
+    );
+}
+
+function EditServiceForm({
+    service,
+    environments,
+    servers,
+    gitProviders,
+    registries,
+    vaultProviders,
+    onClose,
+}: EditServiceProps) {
     const initialPlan = detectPlan(service.cpu_limit, service.memory_limit);
     const [plan, setPlan] = useState(initialPlan);
     const [customCpu, setCustomCpu] = useState(service.cpu_limit ?? '');
@@ -666,353 +684,342 @@ function EditServiceSheet({
     };
 
     return (
-        <Sheet open={true} onOpenChange={(o) => !o && onClose()}>
-            <SheetContent>
-                <SheetHeader>
-                    <SheetTitle className="flex items-center gap-2">
-                        <ServiceIcon service={service} />
-                        Configure {service.name}
-                    </SheetTitle>
-                    <SheetDescription>
-                        Update settings, resources, environment, and deployment options.
-                    </SheetDescription>
-                </SheetHeader>
+        <>
+            <SheetHeader>
+                <SheetTitle className="flex items-center gap-2">
+                    <ServiceIcon service={service} />
+                    Configure {service.name}
+                </SheetTitle>
+                <SheetDescription>Update settings, resources, environment, and deployment options.</SheetDescription>
+            </SheetHeader>
 
-                <form
-                    id="edit-service-form"
-                    onSubmit={handleSubmit}
-                    className="flex-1 space-y-4 overflow-y-auto px-6 py-5"
-                >
-                    {Object.keys(form.errors).length > 0 && (
-                        <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-700 dark:text-red-400">
-                            {Object.values(form.errors).join(' · ')}
-                        </div>
-                    )}
-                    <div className="grid grid-cols-2 gap-3">
-                        <WizardField label="Environment">
-                            <SearchSelect
-                                aria-label="Environment"
-                                searchPlaceholder="Search environments…"
-                                value={form.data.environment_id || 'none'}
-                                onValueChange={(v) => form.setData('environment_id', v === 'none' ? '' : v)}
-                                searchable
-                                options={environments.map((ev) => ({
-                                    value: String(ev.id),
-                                    label: ev.name,
-                                }))}
-                            />
-                        </WizardField>
-                        <WizardField label="Server">
-                            <SearchSelect
-                                searchable
-                                aria-label="Server"
-                                searchPlaceholder="Search servers…"
-                                value={form.data.server_id}
-                                onValueChange={(v) => form.setData('server_id', v)}
-                                options={[{ value: 'none', label: 'No server' }, ...servers.map(serverOption)]}
-                            />
-                        </WizardField>
+            <form id="edit-service-form" onSubmit={handleSubmit} className="flex-1 space-y-4 overflow-y-auto px-6 py-5">
+                {Object.keys(form.errors).length > 0 && (
+                    <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-700 dark:text-red-400">
+                        {Object.values(form.errors).join(' · ')}
                     </div>
-
-                    <WizardField label="Name" required>
-                        <input
-                            required
-                            value={form.data.name}
-                            onChange={(e) => form.setData('name', e.target.value)}
-                            className={INPUT_CLS}
+                )}
+                <div className="grid grid-cols-2 gap-3">
+                    <WizardField label="Environment">
+                        <SearchSelect
+                            aria-label="Environment"
+                            searchPlaceholder="Search environments…"
+                            value={form.data.environment_id || 'none'}
+                            onValueChange={(v) => form.setData('environment_id', v === 'none' ? '' : v)}
+                            searchable
+                            options={environments.map((ev) => ({
+                                value: String(ev.id),
+                                label: ev.name,
+                            }))}
                         />
                     </WizardField>
-
-                    <WizardField label="Description" optional>
-                        <textarea
-                            rows={2}
-                            value={form.data.description}
-                            onChange={(e) => form.setData('description', e.target.value)}
-                            className={TEXTAREA_CLS}
+                    <WizardField label="Server">
+                        <SearchSelect
+                            searchable
+                            aria-label="Server"
+                            searchPlaceholder="Search servers…"
+                            value={form.data.server_id}
+                            onValueChange={(v) => form.setData('server_id', v)}
+                            options={[{ value: 'none', label: 'No server' }, ...servers.map(serverOption)]}
                         />
                     </WizardField>
+                </div>
 
-                    <WizardField label="Resources">
-                        <div className="grid grid-cols-3 gap-1.5">
-                            {RESOURCE_PRESETS.map((p) => (
-                                <button
-                                    key={p.id}
-                                    type="button"
-                                    onClick={() => {
-                                        setPlan(p.id);
-                                        form.setData((d) => ({
-                                            ...d,
-                                            cpu_limit: p.cpu,
-                                            memory_limit: p.mem,
-                                        }));
-                                    }}
-                                    className={cn(
-                                        'rounded-lg border px-2.5 py-2 text-left text-xs transition-colors',
-                                        plan === p.id
-                                            ? 'border-primary/40 bg-primary/10 font-medium text-foreground'
-                                            : 'border-border/60 text-muted-foreground hover:border-border',
-                                    )}
-                                >
-                                    <div>{p.label}</div>
-                                    <div className="font-mono text-[10px] opacity-75">
-                                        {p.cpu}c · {p.mem}
-                                    </div>
-                                </button>
-                            ))}
+                <WizardField label="Name" required>
+                    <input
+                        required
+                        value={form.data.name}
+                        onChange={(e) => form.setData('name', e.target.value)}
+                        className={INPUT_CLS}
+                    />
+                </WizardField>
+
+                <WizardField label="Description" optional>
+                    <textarea
+                        rows={2}
+                        value={form.data.description}
+                        onChange={(e) => form.setData('description', e.target.value)}
+                        className={TEXTAREA_CLS}
+                    />
+                </WizardField>
+
+                <WizardField label="Resources">
+                    <div className="grid grid-cols-3 gap-1.5">
+                        {RESOURCE_PRESETS.map((p) => (
                             <button
-                                type="button"
-                                onClick={() => setPlan('custom')}
-                                className={cn(
-                                    'rounded-lg border px-2.5 py-2 text-left text-xs transition-colors',
-                                    plan === 'custom'
-                                        ? 'border-primary/40 bg-primary/10 font-medium text-foreground'
-                                        : 'border-border/60 text-muted-foreground hover:border-border',
-                                )}
-                            >
-                                Custom
-                            </button>
-                            <button
+                                key={p.id}
                                 type="button"
                                 onClick={() => {
-                                    setPlan('default');
+                                    setPlan(p.id);
                                     form.setData((d) => ({
                                         ...d,
-                                        cpu_limit: '',
-                                        memory_limit: '',
+                                        cpu_limit: p.cpu,
+                                        memory_limit: p.mem,
                                     }));
                                 }}
                                 className={cn(
                                     'rounded-lg border px-2.5 py-2 text-left text-xs transition-colors',
-                                    plan === 'default'
+                                    plan === p.id
                                         ? 'border-primary/40 bg-primary/10 font-medium text-foreground'
                                         : 'border-border/60 text-muted-foreground hover:border-border',
                                 )}
                             >
-                                No limits
+                                <div>{p.label}</div>
+                                <div className="font-mono text-[10px] opacity-75">
+                                    {p.cpu}c · {p.mem}
+                                </div>
                             </button>
-                        </div>
-                        {plan === 'custom' && (
-                            <div className="mt-2 grid grid-cols-2 gap-2">
-                                <input
-                                    placeholder="vCPU (e.g. 0.5)"
-                                    value={customCpu}
-                                    onChange={(e) => {
-                                        setCustomCpu(e.target.value);
-                                        form.setData('cpu_limit', e.target.value);
-                                    }}
-                                    className={INPUT_CLS}
-                                />
-                                <input
-                                    placeholder="Memory (e.g. 512m)"
-                                    value={customMem}
-                                    onChange={(e) => {
-                                        setCustomMem(e.target.value);
-                                        form.setData('memory_limit', e.target.value);
-                                    }}
-                                    className={INPUT_CLS}
-                                />
-                            </div>
-                        )}
-                    </WizardField>
-
-                    {service.kind === 'app' && (
-                        <>
-                            <GitSourceFields
-                                providers={gitProviders}
-                                providerId={form.data.git_provider_id}
-                                repoUrl={form.data.git_repo}
-                                branch={form.data.git_branch}
-                                onProviderChange={(id) => form.setData('git_provider_id', id)}
-                                onRepoChange={(url) => form.setData((d) => ({ ...d, git_repo: url }))}
-                                onBranchChange={(branch) => form.setData((d) => ({ ...d, git_branch: branch }))}
-                            />
-                            <div className="grid grid-cols-2 gap-3">
-                                <WizardField label="Registry">
-                                    <SearchSelect
-                                        searchable
-                                        aria-label="Registry"
-                                        searchPlaceholder="Search registries…"
-                                        value={form.data.registry_id || 'none'}
-                                        onValueChange={(v) => form.setData('registry_id', v === 'none' ? '' : v)}
-                                        options={[
-                                            { value: 'none', label: 'Default' },
-                                            ...registries.map(registryOption),
-                                        ]}
-                                    />
-                                </WizardField>
-                                <WizardField label="Dockerfile">
-                                    <input
-                                        value={form.data.dockerfile_path}
-                                        onChange={(e) => form.setData('dockerfile_path', e.target.value)}
-                                        className={cn(INPUT_CLS, 'font-mono')}
-                                    />
-                                </WizardField>
-                            </div>
-                            <div className="grid grid-cols-2 gap-3">
-                                <WizardField label="Build Command">
-                                    <input
-                                        value={form.data.build_command}
-                                        onChange={(e) => form.setData('build_command', e.target.value)}
-                                        className={cn(INPUT_CLS, 'font-mono')}
-                                    />
-                                </WizardField>
-                                <WizardField label="Start Command">
-                                    <input
-                                        value={form.data.start_command}
-                                        onChange={(e) => form.setData('start_command', e.target.value)}
-                                        className={cn(INPUT_CLS, 'font-mono')}
-                                    />
-                                </WizardField>
-                            </div>
-                            <WizardField label="Docker Image">
-                                <input
-                                    value={form.data.docker_image}
-                                    onChange={(e) => form.setData('docker_image', e.target.value)}
-                                    className={cn(INPUT_CLS, 'font-mono')}
-                                />
-                            </WizardField>
-                        </>
-                    )}
-
-                    {service.kind === 'compose' && (
-                        <>
-                            <WizardField label="Compose Type">
-                                <SearchSelect
-                                    aria-label="Compose Type"
-                                    value={form.data.compose_type}
-                                    onValueChange={(v) => form.setData('compose_type', v)}
-                                    options={[
-                                        {
-                                            value: 'DOCKER-COMPOSE',
-                                            label: 'Docker Compose',
-                                            icon: <DockerIcon className="size-4" />,
-                                        },
-                                        {
-                                            value: 'STACK',
-                                            label: 'Docker Stack (Swarm)',
-                                            icon: <Layers className="size-4 text-muted-foreground" />,
-                                        },
-                                    ]}
-                                />
-                            </WizardField>
-                            <WizardField label="Compose YAML">
-                                <textarea
-                                    rows={6}
-                                    value={form.data.compose_yaml}
-                                    onChange={(e) => form.setData('compose_yaml', e.target.value)}
-                                    className={cn(TEXTAREA_CLS, 'font-mono text-xs')}
-                                />
-                            </WizardField>
-                        </>
-                    )}
-
-                    {service.kind === 'database' && (
-                        <>
-                            <div className="grid grid-cols-2 gap-3">
-                                <WizardField label="Database Name">
-                                    <input
-                                        value={form.data.db_name}
-                                        onChange={(e) => form.setData('db_name', e.target.value)}
-                                        className={INPUT_CLS}
-                                    />
-                                </WizardField>
-                                <WizardField label="Database User">
-                                    <input
-                                        value={form.data.db_user}
-                                        onChange={(e) => form.setData('db_user', e.target.value)}
-                                        className={INPUT_CLS}
-                                    />
-                                </WizardField>
-                            </div>
-                            <WizardField label="New Password (leave blank to keep)">
-                                <input
-                                    type="password"
-                                    autoComplete="new-password"
-                                    placeholder="••••••••"
-                                    value={form.data.db_password}
-                                    onChange={(e) => form.setData('db_password', e.target.value)}
-                                    className={INPUT_CLS}
-                                />
-                            </WizardField>
-                            <WizardField label="Docker Image">
-                                <input
-                                    value={form.data.docker_image}
-                                    onChange={(e) => form.setData('docker_image', e.target.value)}
-                                    className={cn(INPUT_CLS, 'font-mono')}
-                                />
-                            </WizardField>
-                        </>
-                    )}
-
-                    <div className="grid grid-cols-2 gap-3">
-                        <WizardField label="Port">
-                            <input
-                                type="number"
-                                value={form.data.port}
-                                onChange={(e) => form.setData('port', e.target.value)}
-                                className={INPUT_CLS}
-                            />
-                        </WizardField>
-                        <WizardField label="Domain">
-                            <input
-                                value={form.data.domain}
-                                onChange={(e) => form.setData('domain', e.target.value)}
-                                className={INPUT_CLS}
-                            />
-                        </WizardField>
+                        ))}
+                        <button
+                            type="button"
+                            onClick={() => setPlan('custom')}
+                            className={cn(
+                                'rounded-lg border px-2.5 py-2 text-left text-xs transition-colors',
+                                plan === 'custom'
+                                    ? 'border-primary/40 bg-primary/10 font-medium text-foreground'
+                                    : 'border-border/60 text-muted-foreground hover:border-border',
+                            )}
+                        >
+                            Custom
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setPlan('default');
+                                form.setData((d) => ({
+                                    ...d,
+                                    cpu_limit: '',
+                                    memory_limit: '',
+                                }));
+                            }}
+                            className={cn(
+                                'rounded-lg border px-2.5 py-2 text-left text-xs transition-colors',
+                                plan === 'default'
+                                    ? 'border-primary/40 bg-primary/10 font-medium text-foreground'
+                                    : 'border-border/60 text-muted-foreground hover:border-border',
+                            )}
+                        >
+                            No limits
+                        </button>
                     </div>
+                    {plan === 'custom' && (
+                        <div className="mt-2 grid grid-cols-2 gap-2">
+                            <input
+                                placeholder="vCPU (e.g. 0.5)"
+                                value={customCpu}
+                                onChange={(e) => {
+                                    setCustomCpu(e.target.value);
+                                    form.setData('cpu_limit', e.target.value);
+                                }}
+                                className={INPUT_CLS}
+                            />
+                            <input
+                                placeholder="Memory (e.g. 512m)"
+                                value={customMem}
+                                onChange={(e) => {
+                                    setCustomMem(e.target.value);
+                                    form.setData('memory_limit', e.target.value);
+                                }}
+                                className={INPUT_CLS}
+                            />
+                        </div>
+                    )}
+                </WizardField>
 
-                    <WizardField
-                        label="Environment Variables"
-                        hint={
-                            vaultProviders.length > 0
-                                ? 'Vault secrets syntax supported: KEY=vault://secret/path'
-                                : undefined
-                        }
-                    >
-                        <EnvRowsCard
-                            rows={envRows}
-                            onRowsChange={updateEnvRows}
-                            fileName={`${service.name}.env`}
-                            isModified={serializeEnv(envRows) !== serializeEnv(parseEnv(service.env_vars ?? ''))}
+                {service.kind === 'app' && (
+                    <>
+                        <GitSourceFields
+                            providers={gitProviders}
+                            providerId={form.data.git_provider_id}
+                            repoUrl={form.data.git_repo}
+                            branch={form.data.git_branch}
+                            onProviderChange={(id) => form.setData('git_provider_id', id)}
+                            onRepoChange={(url) => form.setData((d) => ({ ...d, git_repo: url }))}
+                            onBranchChange={(branch) => form.setData((d) => ({ ...d, git_branch: branch }))}
+                        />
+                        <div className="grid grid-cols-2 gap-3">
+                            <WizardField label="Registry">
+                                <SearchSelect
+                                    searchable
+                                    aria-label="Registry"
+                                    searchPlaceholder="Search registries…"
+                                    value={form.data.registry_id || 'none'}
+                                    onValueChange={(v) => form.setData('registry_id', v === 'none' ? '' : v)}
+                                    options={[{ value: 'none', label: 'Default' }, ...registries.map(registryOption)]}
+                                />
+                            </WizardField>
+                            <WizardField label="Dockerfile">
+                                <input
+                                    value={form.data.dockerfile_path}
+                                    onChange={(e) => form.setData('dockerfile_path', e.target.value)}
+                                    className={cn(INPUT_CLS, 'font-mono')}
+                                />
+                            </WizardField>
+                        </div>
+                        <div className="grid grid-cols-2 gap-3">
+                            <WizardField label="Build Command">
+                                <input
+                                    value={form.data.build_command}
+                                    onChange={(e) => form.setData('build_command', e.target.value)}
+                                    className={cn(INPUT_CLS, 'font-mono')}
+                                />
+                            </WizardField>
+                            <WizardField label="Start Command">
+                                <input
+                                    value={form.data.start_command}
+                                    onChange={(e) => form.setData('start_command', e.target.value)}
+                                    className={cn(INPUT_CLS, 'font-mono')}
+                                />
+                            </WizardField>
+                        </div>
+                        <WizardField label="Docker Image">
+                            <input
+                                value={form.data.docker_image}
+                                onChange={(e) => form.setData('docker_image', e.target.value)}
+                                className={cn(INPUT_CLS, 'font-mono')}
+                            />
+                        </WizardField>
+                    </>
+                )}
+
+                {service.kind === 'compose' && (
+                    <>
+                        <WizardField label="Compose Type">
+                            <SearchSelect
+                                aria-label="Compose Type"
+                                value={form.data.compose_type}
+                                onValueChange={(v) => form.setData('compose_type', v)}
+                                options={[
+                                    {
+                                        value: 'DOCKER-COMPOSE',
+                                        label: 'Docker Compose',
+                                        icon: <DockerIcon className="size-4" />,
+                                    },
+                                    {
+                                        value: 'STACK',
+                                        label: 'Docker Stack (Swarm)',
+                                        icon: <Layers className="size-4 text-muted-foreground" />,
+                                    },
+                                ]}
+                            />
+                        </WizardField>
+                        <WizardField label="Compose YAML">
+                            <textarea
+                                rows={6}
+                                value={form.data.compose_yaml}
+                                onChange={(e) => form.setData('compose_yaml', e.target.value)}
+                                className={cn(TEXTAREA_CLS, 'font-mono text-xs')}
+                            />
+                        </WizardField>
+                    </>
+                )}
+
+                {service.kind === 'database' && (
+                    <>
+                        <div className="grid grid-cols-2 gap-3">
+                            <WizardField label="Database Name">
+                                <input
+                                    value={form.data.db_name}
+                                    onChange={(e) => form.setData('db_name', e.target.value)}
+                                    className={INPUT_CLS}
+                                />
+                            </WizardField>
+                            <WizardField label="Database User">
+                                <input
+                                    value={form.data.db_user}
+                                    onChange={(e) => form.setData('db_user', e.target.value)}
+                                    className={INPUT_CLS}
+                                />
+                            </WizardField>
+                        </div>
+                        <WizardField label="New Password (leave blank to keep)">
+                            <input
+                                type="password"
+                                autoComplete="new-password"
+                                placeholder="••••••••"
+                                value={form.data.db_password}
+                                onChange={(e) => form.setData('db_password', e.target.value)}
+                                className={INPUT_CLS}
+                            />
+                        </WizardField>
+                        <WizardField label="Docker Image">
+                            <input
+                                value={form.data.docker_image}
+                                onChange={(e) => form.setData('docker_image', e.target.value)}
+                                className={cn(INPUT_CLS, 'font-mono')}
+                            />
+                        </WizardField>
+                    </>
+                )}
+
+                <div className="grid grid-cols-2 gap-3">
+                    <WizardField label="Port">
+                        <input
+                            type="number"
+                            value={form.data.port}
+                            onChange={(e) => form.setData('port', e.target.value)}
+                            className={INPUT_CLS}
                         />
                     </WizardField>
-                    <FormErrors errors={form.errors} />
-                </form>
+                    <WizardField label="Domain">
+                        <input
+                            value={form.data.domain}
+                            onChange={(e) => form.setData('domain', e.target.value)}
+                            className={INPUT_CLS}
+                        />
+                    </WizardField>
+                </div>
 
-                <SheetFooter className="justify-between">
-                    <Button
-                        variant="outline"
-                        className="text-red-700 hover:bg-red-500/10 hover:text-red-800 dark:text-red-400 dark:hover:text-red-300"
-                        onClick={() => {
-                            if (confirm(`Delete service "${service.name}"?`)) {
-                                router.delete(`/services/${service.id}`, {
-                                    preserveScroll: true,
-                                    onSuccess: () => onClose(),
-                                });
-                            }
-                        }}
-                    >
-                        Delete
+                <WizardField
+                    label="Environment Variables"
+                    hint={
+                        vaultProviders.length > 0
+                            ? 'Vault secrets syntax supported: KEY=vault://secret/path'
+                            : undefined
+                    }
+                >
+                    <EnvRowsCard
+                        rows={envRows}
+                        onRowsChange={updateEnvRows}
+                        fileName={`${service.name}.env`}
+                        isModified={serializeEnv(envRows) !== serializeEnv(parseEnv(service.env_vars ?? ''))}
+                    />
+                </WizardField>
+                <FormErrors errors={form.errors} />
+            </form>
+
+            <SheetFooter className="justify-between">
+                <Button
+                    variant="outline"
+                    className="text-red-700 hover:bg-red-500/10 hover:text-red-800 dark:text-red-400 dark:hover:text-red-300"
+                    onClick={() => {
+                        if (confirm(`Delete service "${service.name}"?`)) {
+                            router.delete(`/services/${service.id}`, {
+                                preserveScroll: true,
+                                onSuccess: () => onClose(),
+                            });
+                        }
+                    }}
+                >
+                    Delete
+                </Button>
+                <div className="flex items-center gap-2">
+                    <Button variant="outline" onClick={onClose}>
+                        Cancel
                     </Button>
-                    <div className="flex items-center gap-2">
-                        <Button variant="outline" onClick={onClose}>
-                            Cancel
-                        </Button>
-                        <Button type="submit" form="edit-service-form" disabled={form.processing}>
-                            Save Changes
-                        </Button>
-                    </div>
-                </SheetFooter>
-            </SheetContent>
-        </Sheet>
+                    <Button type="submit" form="edit-service-form" disabled={form.processing}>
+                        Save Changes
+                    </Button>
+                </div>
+            </SheetFooter>
+        </>
     );
 }
 
 function CreateEnvSheet({
     open,
     projectId,
-    environment,
+    environment: target,
     onClose,
 }: {
     open: boolean;
@@ -1020,6 +1027,9 @@ function CreateEnvSheet({
     environment: EnvironmentItem | null;
     onClose: () => void;
 }) {
+    // Only follows the target while open, so the title does not flip mid-slide when it is cleared on close.
+    const [environment, setEnvironment] = useState(target);
+    if (open && target !== environment) setEnvironment(target);
     const form = useForm({ name: '', description: '' });
     const { setData, reset } = form;
 
@@ -1100,6 +1110,15 @@ function EnvVariablesSheet({
 }) {
     const [rows, setRows] = useState<EnvRow[]>(() => parseEnv(activeEnv.env_vars ?? ''));
     const form = useForm({ env_vars: activeEnv.env_vars ?? '' });
+    // Stays mounted so it can slide out; re-sync the rows from the saved env on each open.
+    const [wasOpen, setWasOpen] = useState(open);
+    if (open !== wasOpen) {
+        setWasOpen(open);
+        if (open) {
+            setRows(parseEnv(activeEnv.env_vars ?? ''));
+            form.clearErrors();
+        }
+    }
     const isModified = serializeEnv(rows) !== serializeEnv(parseEnv(activeEnv.env_vars ?? ''));
 
     const handleSave = (e: FormEvent) => {

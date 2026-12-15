@@ -1,10 +1,6 @@
-use std::time::Duration;
-
-use laravel::http::client;
 use laravel::notification::{self, ReceivesSlack};
 use laravel::slack::{self, Message, Route, Section};
 use serde::Serialize;
-use serde_json::json;
 
 use crate::models::NotificationChannel;
 use crate::services::{mail, notification_providers};
@@ -16,8 +12,6 @@ pub enum NotificationEvent {
     AppBuildError,
     DatabaseBackup,
     VolumeBackup,
-    DockerCleanup,
-    ServerThreshold,
     ServerStatus,
     ScheduleFailure,
     Certificate,
@@ -30,8 +24,6 @@ impl NotificationEvent {
             Self::AppBuildError => "app_build_error",
             Self::DatabaseBackup => "database_backup",
             Self::VolumeBackup => "volume_backup",
-            Self::DockerCleanup => "docker_cleanup",
-            Self::ServerThreshold => "server_threshold",
             Self::ServerStatus => "server_status",
             Self::ScheduleFailure => "schedule_failure",
             Self::Certificate => "certificate",
@@ -56,10 +48,6 @@ pub struct NotificationEvents {
     #[serde(default = "enabled")]
     pub volume_backup: bool,
     #[serde(default = "enabled")]
-    pub docker_cleanup: bool,
-    #[serde(default = "enabled")]
-    pub server_threshold: bool,
-    #[serde(default = "enabled")]
     pub server_status: bool,
     #[serde(default = "enabled")]
     pub schedule_failure: bool,
@@ -74,8 +62,6 @@ impl Default for NotificationEvents {
             app_build_error: true,
             database_backup: true,
             volume_backup: true,
-            docker_cleanup: true,
-            server_threshold: true,
             server_status: true,
             schedule_failure: true,
             certificate: true,
@@ -90,8 +76,6 @@ impl NotificationEvents {
             NotificationEvent::AppBuildError => self.app_build_error,
             NotificationEvent::DatabaseBackup => self.database_backup,
             NotificationEvent::VolumeBackup => self.volume_backup,
-            NotificationEvent::DockerCleanup => self.docker_cleanup,
-            NotificationEvent::ServerThreshold => self.server_threshold,
             NotificationEvent::ServerStatus => self.server_status,
             NotificationEvent::ScheduleFailure => self.schedule_failure,
             NotificationEvent::Certificate => self.certificate,
@@ -104,6 +88,9 @@ impl NotificationEvents {
 pub struct CustomHeader {
     pub key: String,
     pub value: Option<String>,
+    /// Sent by the edit form to drop the saved value instead of keeping it.
+    #[serde(default, skip_serializing)]
+    pub clear: bool,
 }
 
 /// A message on its way to a channel.
@@ -156,6 +143,9 @@ pub struct NotificationChannelConfig {
     // Custom
     pub headers: Option<Vec<CustomHeader>>,
     pub events: Option<NotificationEvents>,
+    /// Secrets the edit form asks to drop, since a blank one otherwise means "keep". Never stored.
+    #[serde(default, skip_serializing)]
+    pub clear_secrets: Option<Vec<String>>,
 }
 
 impl NotificationChannelConfig {
@@ -203,6 +193,7 @@ impl NotificationChannelConfig {
                     .map(|h| CustomHeader {
                         key: h.key.clone(),
                         value: None,
+                        clear: false,
                     })
                     .collect()
             }),
@@ -210,8 +201,16 @@ impl NotificationChannelConfig {
         }
     }
 
-    /// Fills secrets left blank on an edit from `existing`; a blank secret means "keep".
+    /// Fills secrets left blank on an edit from `existing`; a blank secret means "keep" unless
+    /// it is being cleared. Supplying one side of Slack's webhook-or-bot choice drops the other.
     pub fn keeping_secrets_of(self, existing: &Self) -> Self {
+        let filled = |field: &Option<String>| field.as_deref().is_some_and(|v| !v.trim().is_empty());
+        let cleared = self.clear_secrets.clone().unwrap_or_default();
+        let webhook = filled(&self.webhook_url);
+        let slack_bot = !webhook && filled(&self.channel_id);
+        let keep = |name: &str, sent: Option<String>, saved: &Option<String>| {
+            sent.or_else(|| saved.clone().filter(|_| !cleared.iter().any(|c| c == name)))
+        };
         let headers = self.headers.map(|headers| {
             headers
                 .into_iter()
@@ -220,7 +219,7 @@ impl NotificationChannelConfig {
                         .headers
                         .iter()
                         .flatten()
-                        .find(|old| old.key.eq_ignore_ascii_case(&h.key))
+                        .find(|old| !h.clear && old.key.eq_ignore_ascii_case(&h.key))
                         .and_then(|old| old.value.clone());
                     CustomHeader {
                         value: h.value.or(kept),
@@ -230,15 +229,22 @@ impl NotificationChannelConfig {
                 .collect()
         });
         Self {
-            api_key: self.api_key.or_else(|| existing.api_key.clone()),
-            password: self.password.or_else(|| existing.password.clone()),
-            bot_token: self.bot_token.or_else(|| existing.bot_token.clone()),
-            webhook_url: self.webhook_url.or_else(|| existing.webhook_url.clone()),
-            app_token: self.app_token.or_else(|| existing.app_token.clone()),
-            access_token: self.access_token.or_else(|| existing.access_token.clone()),
-            api_token: self.api_token.or_else(|| existing.api_token.clone()),
-            user_key: self.user_key.or_else(|| existing.user_key.clone()),
+            api_key: keep("api_key", self.api_key, &existing.api_key),
+            password: keep("password", self.password, &existing.password),
+            bot_token: match self.bot_token {
+                None if webhook => None,
+                sent => keep("bot_token", sent, &existing.bot_token),
+            },
+            webhook_url: match self.webhook_url {
+                None if slack_bot => None,
+                sent => keep("webhook_url", sent, &existing.webhook_url),
+            },
+            app_token: keep("app_token", self.app_token, &existing.app_token),
+            access_token: keep("access_token", self.access_token, &existing.access_token),
+            api_token: keep("api_token", self.api_token, &existing.api_token),
+            user_key: keep("user_key", self.user_key, &existing.user_key),
             headers,
+            clear_secrets: None,
             ..self
         }
     }
@@ -306,65 +312,6 @@ impl SlackAlert {
     }
 }
 
-pub async fn probe_slack(bot_token: &str, channel_id: Option<&str>) -> Result<String, String> {
-    let token = bot_token.trim();
-    if token.is_empty() {
-        return Err("Slack Bot Token (xoxb-...) is required.".to_string());
-    }
-
-    if let Some(ch) = channel_id.map(str::trim).filter(|s| !s.is_empty()) {
-        let target = SlackTarget {
-            channel: ch.to_string(),
-            token: token.to_string(),
-        };
-        notification::to(&target)
-            .send(SlackAlert {
-                title: "OpenOxide — Slack notification channel connected.".to_string(),
-                body: String::new(),
-            })
-            .await
-            .map_err(|e| format!("Slack API error: {e}"))?;
-
-        return Ok(format!("Test message posted to Slack channel {ch}."));
-    }
-
-    let res = client::post("https://slack.com/api/auth.test")
-        .timeout(Duration::from_secs(10))
-        .header("Authorization", format!("Bearer {token}"))
-        .await
-        .map_err(|e| format!("Slack API request failed: {e}"))?;
-
-    let val: serde_json::Value = serde_json::from_str(&res.text()).unwrap_or_else(|_| json!({}));
-    if val.get("ok").and_then(|v| v.as_bool()) == Some(true) {
-        let team = val.get("team").and_then(|v| v.as_str()).unwrap_or("workspace");
-        Ok(format!("Slack Bot verified for {team}."))
-    } else {
-        let err = val.get("error").and_then(|v| v.as_str()).unwrap_or("invalid_auth");
-        Err(format!("Slack API error: {err}"))
-    }
-}
-
-pub async fn probe_telnyx(api_key: &str) -> Result<String, String> {
-    let key = api_key.trim();
-    if key.is_empty() {
-        return Err("Telnyx API key is required.".to_string());
-    }
-
-    let res = client::get("https://api.telnyx.com/v2/messaging_profiles")
-        .timeout(Duration::from_secs(10))
-        .header("Authorization", format!("Bearer {key}"))
-        .await
-        .map_err(|e| format!("Telnyx API request failed: {e}"))?;
-
-    let status = res.status().as_u16();
-    if status == 200 {
-        Ok("Telnyx SMS API key verified (HTTP 200).".to_string())
-    } else {
-        let body = res.text();
-        Err(format!("Telnyx returned HTTP {status}: {body}"))
-    }
-}
-
 fn uses_slack_bot(cfg: &NotificationChannelConfig) -> bool {
     cfg.webhook_url.as_deref().is_none_or(|url| url.trim().is_empty())
 }
@@ -374,35 +321,19 @@ pub async fn probe_channel(kind: &str, cfg: &NotificationChannelConfig) -> Resul
     let label = notification_providers::provider_label(kind);
     match kind {
         "resend" => {
-            mail::probe_resend(
-                cfg.api_key.as_deref().unwrap_or(""),
-                cfg.from_address.as_deref().unwrap_or(""),
-                cfg.to_addresses.as_deref(),
-            )
-            .await
+            let from = cfg.from_address.as_deref().unwrap_or("");
+            let from = mail::sender(from, cfg.from_name.as_deref())?.to_string();
+            mail::probe_resend(cfg.api_key.as_deref().unwrap_or(""), &from, cfg.to_addresses.as_deref()).await
         }
-        "smtp" => {
-            mail::probe_smtp(
-                cfg.smtp_host.as_deref().unwrap_or(""),
-                cfg.smtp_port.unwrap_or(587),
-                cfg.username.as_deref().unwrap_or(""),
-                cfg.password.as_deref().unwrap_or(""),
-            )
-            .await
-        }
-        "slack" if uses_slack_bot(cfg) => {
-            probe_slack(cfg.bot_token.as_deref().unwrap_or(""), cfg.channel_id.as_deref()).await
-        }
-        "sms" => probe_telnyx(cfg.api_key.as_deref().unwrap_or("")).await,
+        "smtp" => mail::probe_smtp(cfg).await,
+        // The same path alerts take, so a passing test means alerts arrive...
         _ => {
             let alert = Alert {
                 event: None,
                 subject: "OpenOxide — test notification",
                 body: "This channel is connected and will receive OpenOxide alerts.",
             };
-            notification_providers::build_request(kind, cfg, &alert)?
-                .send(label)
-                .await?;
+            deliver(kind, cfg, &alert).await?;
 
             Ok(format!("Test message sent via {label}."))
         }
@@ -455,7 +386,8 @@ pub async fn send_alert(kind: &str, cfg: &NotificationChannelConfig, subject: &s
     .await
 }
 
-/// Sends `event` to each of the user's channels that has it enabled.
+/// Sends `event` to each of the user's channels that has it enabled, or to the default
+/// channel when none has, so no alert goes unheard.
 pub async fn dispatch_alert(user_id: u64, event: NotificationEvent, subject: &str, body: &str) {
     let Ok(channels) = NotificationChannel::query()
         .filter(NotificationChannel::user_id.eq(user_id))
@@ -470,7 +402,11 @@ pub async fn dispatch_alert(user_id: u64, event: NotificationEvent, subject: &st
         subject,
         body,
     };
-    for channel in channels.iter().filter(|c| c.config_encrypted.wants(event)) {
+    let mut targets: Vec<_> = channels.iter().filter(|c| c.config_encrypted.wants(event)).collect();
+    if targets.is_empty() {
+        targets = channels.iter().filter(|c| c.is_default).collect();
+    }
+    for channel in targets {
         if let Err(err) = deliver(&channel.kind, &channel.config_encrypted, &alert).await {
             tracing::warn!(channel = %channel.name, error = %err, "Alert delivery failed");
         }

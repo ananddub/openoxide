@@ -16,6 +16,7 @@ pub async fn destroy(
     let records = DnsRecord::query()
         .filter(DnsRecord::dns_zone_id.eq(dns_zone.id))
         .filter(DnsRecord::id.is_in(&form.ids))
+        .filter(DnsRecord::note.is_null())
         .get()
         .await?;
 

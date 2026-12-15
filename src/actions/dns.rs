@@ -82,7 +82,8 @@ pub async fn sync_records(zone: &mut DnsZone, client: &dyn dns::Provider) -> lar
                         && existing.record_type == record.record_type
                         && existing.content == record.content
                         && existing.ttl == ttl
-                        && existing.proxied == proxied => {}
+                        && existing.proxied == proxied
+                        && existing.note == record.note => {}
                 Some(mut existing) => {
                     update!(existing {
                         name: &record.name,
@@ -90,6 +91,7 @@ pub async fn sync_records(zone: &mut DnsZone, client: &dyn dns::Provider) -> lar
                         content: &record.content,
                         ttl: ttl,
                         proxied: proxied,
+                        note: record.note.clone(),
                     })
                     .await?;
                 }
@@ -102,6 +104,7 @@ pub async fn sync_records(zone: &mut DnsZone, client: &dyn dns::Provider) -> lar
                         content: &record.content,
                         ttl: ttl,
                         proxied: proxied,
+                        note: record.note.clone(),
                     })
                     .await?;
                 }

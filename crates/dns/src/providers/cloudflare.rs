@@ -124,6 +124,7 @@ impl Provider for Cloudflare {
                     name: text(&row["name"]),
                     ttl: row["ttl"].as_u64().unwrap_or(1) as u32,
                     proxied: row["proxied"].as_bool(),
+                    note: None,
                     record_type,
                     content,
                 }

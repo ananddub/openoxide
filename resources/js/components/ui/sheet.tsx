@@ -27,7 +27,7 @@ function SheetOverlay({ className, ...props }: SheetPrimitive.Backdrop.Props) {
         <SheetPrimitive.Backdrop
             data-slot="sheet-overlay"
             className={cn(
-                'fixed inset-0 z-50 bg-black/50 transition-opacity duration-200 data-ending-style:opacity-0 data-starting-style:opacity-0 supports-backdrop-filter:backdrop-blur-[2px]',
+                'fixed inset-0 z-50 bg-black/50 transition-opacity duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] data-[ending-style]:opacity-0 data-[ending-style]:duration-200 data-[starting-style]:opacity-0 motion-reduce:transition-none supports-backdrop-filter:backdrop-blur-[2px]',
                 className,
             )}
             {...props}
@@ -53,15 +53,15 @@ function SheetContent({
                 data-side={side}
                 className={cn(
                     // Base chrome: popover surface, hairline edge, layered shadow matching the Geist modal recipe.
-                    'fixed z-50 flex flex-col gap-0 bg-popover bg-clip-padding text-sm text-popover-foreground shadow-[0_1px_1px_rgba(0,0,0,0.02),0_8px_24px_rgba(0,0,0,0.12),0_24px_64px_rgba(0,0,0,0.24)] transition duration-200 ease-in-out data-ending-style:opacity-0 data-starting-style:opacity-0',
+                    'fixed z-50 flex flex-col gap-0 bg-popover bg-clip-padding text-sm text-popover-foreground shadow-[0_1px_1px_rgba(0,0,0,0.02),0_8px_24px_rgba(0,0,0,0.12),0_24px_64px_rgba(0,0,0,0.24)] transition-[translate,opacity] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] data-[ending-style]:duration-200 motion-reduce:transition-none',
                     // Side placement + slide.
                     // Right panel floats: inset from the top/right/bottom edges,
                     // fully bordered, with a FIXED px radius so the global
                     // --radius token can never flatten it back to a stuck drawer.
-                    'data-[side=right]:inset-y-3 data-[side=right]:right-3 data-[side=right]:max-h-[calc(100dvh-1.5rem)] data-[side=right]:w-full data-[side=right]:rounded-[14px] data-[side=right]:border data-[side=right]:border-border data-[side=right]:data-ending-style:translate-x-24 data-[side=right]:data-starting-style:translate-x-24',
-                    'data-[side=left]:inset-y-0 data-[side=left]:left-0 data-[side=left]:h-full data-[side=left]:w-full data-[side=left]:border-r data-[side=left]:border-border data-[side=left]:data-ending-style:-translate-x-24 data-[side=left]:data-starting-style:-translate-x-24',
-                    'data-[side=bottom]:inset-x-4 data-[side=bottom]:right-4 data-[side=bottom]:bottom-4 data-[side=bottom]:left-4 data-[side=bottom]:h-auto data-[side=bottom]:max-h-[calc(100dvh-2rem)] data-[side=bottom]:w-auto data-[side=bottom]:rounded-2xl data-[side=bottom]:border data-[side=bottom]:border-border data-[side=bottom]:data-ending-style:translate-y-24 data-[side=bottom]:data-starting-style:translate-y-24',
-                    'data-[side=top]:inset-x-0 data-[side=top]:top-0 data-[side=top]:h-auto data-[side=top]:max-h-[85vh] data-[side=top]:border-b data-[side=top]:data-ending-style:-translate-y-12 data-[side=top]:data-starting-style:-translate-y-12',
+                    'data-[side=right]:inset-y-3 data-[side=right]:right-3 data-[side=right]:max-h-[calc(100dvh-1.5rem)] data-[side=right]:w-full data-[side=right]:rounded-[14px] data-[side=right]:border data-[side=right]:border-border data-[side=right]:data-[ending-style]:translate-x-[calc(100%+1rem)] data-[side=right]:data-[starting-style]:translate-x-[calc(100%+1rem)]',
+                    'data-[side=left]:inset-y-0 data-[side=left]:left-0 data-[side=left]:h-full data-[side=left]:w-full data-[side=left]:border-r data-[side=left]:border-border data-[side=left]:data-[ending-style]:-translate-x-full data-[side=left]:data-[starting-style]:-translate-x-full',
+                    'data-[side=bottom]:inset-x-4 data-[side=bottom]:right-4 data-[side=bottom]:bottom-4 data-[side=bottom]:left-4 data-[side=bottom]:h-auto data-[side=bottom]:max-h-[calc(100dvh-2rem)] data-[side=bottom]:w-auto data-[side=bottom]:rounded-2xl data-[side=bottom]:border data-[side=bottom]:border-border data-[side=bottom]:data-[ending-style]:translate-y-[calc(100%+1rem)] data-[side=bottom]:data-[starting-style]:translate-y-[calc(100%+1rem)]',
+                    'data-[side=top]:inset-x-0 data-[side=top]:top-0 data-[side=top]:h-auto data-[side=top]:max-h-[85vh] data-[side=top]:border-b data-[side=top]:data-[ending-style]:-translate-y-full data-[side=top]:data-[starting-style]:-translate-y-full',
                     // Vercel side-panel width on desktop.
                     'sm:data-[side=left]:max-w-[560px] sm:data-[side=right]:max-w-[560px]',
                     className,

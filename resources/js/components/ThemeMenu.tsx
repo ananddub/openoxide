@@ -9,24 +9,15 @@ type PaletteOption = { id: string; name: string; swatches: string[]; only?: Mode
 const PALETTES: PaletteOption[] = [
     { id: 'default', name: 'Obsidian', swatches: ['#000000', '#ffffff17', '#ededed'] },
     { id: 'charcoal', name: 'Graphite', swatches: ['#181818', '#2e2e31', '#3d6cf0'] },
-    { id: 'github', name: 'Midnight', swatches: ['#0d1117', '#3d444d', '#1f6feb'] },
-    { id: 'github-dimmed', name: 'Dusk', swatches: ['#212830', '#3d444d', '#316dca'], only: 'dark' },
-    { id: 'geist', name: 'Monochrome', swatches: ['oklch(0 0 0)', 'oklch(0.39 0 0)', 'oklch(0.946 0 0)'] },
     {
         id: 'cloudflare',
         name: 'Azure',
         swatches: ['oklch(10% 0 0)', 'oklch(32% 0 0)', 'oklch(0.5772 0.2324 260)'],
     },
-    { id: 'catppuccin', name: 'Mocha', swatches: ['#1e1e2e', '#313244', '#cba6f7'] },
-    { id: 'rose-pine', name: 'Twilight', swatches: ['#191724', '#403d52', '#c4a7e7'] },
-    { id: 'dracula', name: 'Amethyst', swatches: ['#282a36', '#44475a', '#bd93f9'] },
     { id: 'supabase', name: 'Emerald', swatches: ['#121212', '#2e2e2e', '#3ecf8e'] },
     { id: 'linear', name: 'Indigo', swatches: ['#08090a', '#23252a', '#5e6ad2'] },
     { id: 'laravel', name: 'Ember', swatches: ['#09090b', '#27272a', '#f53003'] },
-    { id: 'stripe', name: 'Navy', swatches: ['#0a1624', '#223750', '#665efd'] },
     { id: 'raycast', name: 'Coral', swatches: ['#07080a', '#25272b', '#ff6363'] },
-    { id: 'railway', name: 'Orchid', swatches: ['#13111c', '#2e2a3d', '#b57bee'] },
-    { id: 'sentry', name: 'Aubergine', swatches: ['#1f1633', '#3d2f5c', '#6a5fc1'] },
 ];
 
 const PALETTE_KEY = 'theme-palette';
@@ -49,8 +40,16 @@ function write(key: string, value: string) {
 }
 
 const server = typeof window === 'undefined';
+function resolveInitialPalette(): PaletteOption {
+    if (server) return PALETTES[0];
+    const stored = read(PALETTE_KEY);
+    const matched = stored ? PALETTES.find((p) => p.id === stored) : undefined;
+    if (stored && !matched) write(PALETTE_KEY, PALETTES[0].id);
+    return matched ?? PALETTES[0];
+}
+
 let theme = {
-    palette: PALETTES.find((p) => !server && p.id === read(PALETTE_KEY)) ?? PALETTES[0],
+    palette: resolveInitialPalette(),
     mode: (!server && read(MODE_KEY) === 'light' ? 'light' : 'dark') as Mode,
 };
 const serverTheme = theme;

@@ -285,6 +285,10 @@ pub(crate) async fn registry_sign_in(
     log: &mut DeployLog,
 ) -> Result<(), String> {
     log.step(format!("Signing in to registry {}", registry.host)).await;
+    docker_login(registry, executor).await
+}
+
+pub(crate) async fn docker_login(registry: &RegistryLogin, executor: &CommandExecutor) -> Result<(), String> {
     let cli = OsCli::new(executor);
     let docker = cli.docker();
     let mut login = docker

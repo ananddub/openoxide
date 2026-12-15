@@ -316,7 +316,6 @@ export default function GitProviders({
             onError: setErrors,
             onSuccess: () => {
                 setSheetOpen(false);
-                setEditing(null);
             },
         });
     };
@@ -366,7 +365,7 @@ export default function GitProviders({
     // GitHub can only deliver to a public address, and refuses events without a webhook.
     if (/^https:\/\/(?!localhost\b|127\.|\[)/.test(webhookBaseUrl)) {
         manifestObj.hook_attributes = { url: `${webhookBaseUrl}/github` };
-        manifestObj.default_events = ['push', 'pull_request'];
+        manifestObj.default_events = ['push'];
     }
     const manifestJson = JSON.stringify(manifestObj);
     const githubOrg = ghIsOrg ? ghOrgName.trim() : '';
@@ -429,7 +428,7 @@ export default function GitProviders({
             case 'github':
                 return (
                     <>
-                        {renderField('app_name', 'App Name', { required: true })}
+                        {renderField('app_name', 'App Name')}
                         <WizardField label="GitHub URL" htmlFor="git-url">
                             <input id="git-url" readOnly value={url || defaultUrl(kind)} className={INPUT_CLASS} />
                             <Hint>
@@ -437,6 +436,14 @@ export default function GitProviders({
                                 instance.
                             </Hint>
                         </WizardField>
+                        {renderField('installation_id', 'Installation ID (Optional)', {
+                            description:
+                                'The numeric ID of one App installation. Leave blank to find it from each repository.',
+                        })}
+                        {renderField('access_token', 'Personal Access Token (Optional)', {
+                            type: 'password',
+                            description: 'When set, it is used instead of the App to list and clone repositories.',
+                        })}
                     </>
                 );
             case 'gitlab':
@@ -854,9 +861,11 @@ export default function GitProviders({
             {/* Edit / Manual Git Provider Sheet */}
             <Sheet
                 open={sheetOpen}
-                onOpenChange={(open) => {
-                    setSheetOpen(open);
-                    if (!open) setEditing(null);
+                onOpenChange={setSheetOpen}
+                onOpenChangeComplete={(open) => {
+                    if (!open) {
+                        setEditing(null);
+                    }
                 }}
             >
                 <SheetContent side="right">
@@ -940,7 +949,7 @@ export default function GitProviders({
                 title="Delete Git provider"
                 description={
                     deleteTarget
-                        ? `Repositories using "${deleteTarget.name}" will need to be reconnected. This cannot be undone.`
+                        ? `Delete "${deleteTarget.name}"? A provider that services still use cannot be deleted. This cannot be undone.`
                         : ''
                 }
                 confirmLabel="Delete provider"

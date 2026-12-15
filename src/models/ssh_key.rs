@@ -28,7 +28,13 @@ pub struct SshKeyPolicy;
 
 #[policy]
 impl SshKeyPolicy {
+    /// Shows the private half, so never for the Host's internal key.
     pub fn view(user: &User, key: &SshKey) -> bool {
+        user.id == key.user_id && key.is_local != Some(true)
+    }
+
+    /// Connecting with a server's assigned key, which for the Host is the internal one.
+    pub fn connect(user: &User, key: &SshKey) -> bool {
         user.id == key.user_id
     }
 

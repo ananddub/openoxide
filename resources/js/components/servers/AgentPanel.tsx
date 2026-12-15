@@ -3,6 +3,7 @@ import { useEcho } from '@laravel/echo-react';
 import { LogViewer } from '../services/LogViewer';
 import { Bot, Check, Copy, Loader2, Play, RefreshCw, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useRetained } from '../../hooks/useRetained';
 import { errorMessage } from '../../lib/errorMessage';
 import { echoEnabled } from '../../lib/reverb';
 import { useEventSource } from '../../hooks/useEventSource';
@@ -21,7 +22,11 @@ const STATUS_STYLE: Record<AgentStatus, string> = {
     disconnected: 'border-neutral-border bg-neutral-bg text-neutral',
 };
 
-const COMMANDS: Array<{ kind: CommandKind; label: string; field?: 'name' | 'dir' }> = [
+const COMMANDS: Array<{
+    kind: CommandKind;
+    label: string;
+    field?: 'name' | 'dir';
+}> = [
     { kind: 'ping', label: 'Ping' },
     { kind: 'docker_ps', label: 'docker ps' },
     { kind: 'docker_logs', label: 'docker logs', field: 'name' },
@@ -214,7 +219,10 @@ function CommandRunner({ serverId, disabled }: { serverId: number; disabled: boo
                     searchPlaceholder="Search commands…"
                     value={http.data.kind}
                     onValueChange={(value) => http.setData('kind', value as CommandKind)}
-                    options={COMMANDS.map((command) => ({ value: command.kind, label: command.label }))}
+                    options={COMMANDS.map((command) => ({
+                        value: command.kind,
+                        label: command.label,
+                    }))}
                 />
                 {selected.field && (
                     <input
@@ -248,6 +256,7 @@ export function AgentPanel({ server, onClose }: { server: { id: number; name: st
     const [metrics, setMetrics] = useState<AgentMetrics | null>(null);
     const [loading, setLoading] = useState(false);
     const serverId = server?.id;
+    const shown = useRetained(server);
     const shownServerId = useRef(serverId);
     shownServerId.current = serverId;
 
@@ -272,6 +281,9 @@ export function AgentPanel({ server, onClose }: { server: { id: number; name: st
     useEffect(() => {
         setOverview(null);
         setMetrics(null);
+    }, [shown?.id]);
+
+    useEffect(() => {
         load();
         if (serverId === undefined || echoEnabled) return;
         const timer = window.setInterval(load, 10_000);
@@ -286,7 +298,7 @@ export function AgentPanel({ server, onClose }: { server: { id: number; name: st
                 <SheetHeader>
                     <SheetTitle className="flex items-center gap-2 pr-8">
                         <Bot className="size-4 shrink-0 text-muted-foreground" />
-                        <span className="truncate">{server?.name ? `${server.name} agent` : 'Server agent'}</span>
+                        <span className="truncate">{shown?.name ? `${shown.name} agent` : 'Server agent'}</span>
                     </SheetTitle>
                     <SheetDescription>Host service status, live metrics, and typed commands.</SheetDescription>
                 </SheetHeader>
@@ -397,7 +409,7 @@ export function AgentPanel({ server, onClose }: { server: { id: number; name: st
                         </div>
                     </div>
 
-                    {server && <CommandRunner serverId={server.id} disabled={!overview?.live} />}
+                    {shown && <CommandRunner serverId={shown.id} disabled={!overview?.live} />}
                 </div>
             </SheetContent>
         </Sheet>

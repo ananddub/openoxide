@@ -34,7 +34,7 @@ export function BuildSettingsSheet({
     open: boolean;
     onOpenChange: (open: boolean) => void;
 }) {
-    const [buildType, setBuildType] = useState(service.build_type || 'DOCKERFILE');
+    const [buildType, setBuildType] = useState(service.build_type || 'RAILPACK');
     const [dockerfilePath, setDockerfilePath] = useState(service.dockerfile_path || 'Dockerfile');
     const [dockerContextPath, setDockerContextPath] = useState(service.docker_context_path || '.');
     const [dockerBuildStage, setDockerBuildStage] = useState(service.docker_build_stage || '');
@@ -50,7 +50,7 @@ export function BuildSettingsSheet({
     const [saving, setSaving] = useState(false);
 
     useEffect(() => {
-        setBuildType(service.build_type || 'DOCKERFILE');
+        setBuildType(service.build_type || 'RAILPACK');
         setDockerfilePath(service.dockerfile_path || 'Dockerfile');
         setDockerContextPath(service.docker_context_path || '.');
         setDockerBuildStage(service.docker_build_stage || '');

@@ -79,6 +79,7 @@ futures-util = "0.3"
 tracing = "0.1"
 maxminddb = "0.33"
 rcgen = "0.14.12"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 x509-parser = "0.18.1"
 
 # Line tables keep panic and backtrace locations while making builds faster and binaries smaller.
@@ -87,6 +88,16 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+
+# Unoptimized prime search makes RSA SSH key generation take many seconds.
+[profile.dev.package.crypto-bigint]
+opt-level = 3
+
+[profile.dev.package.crypto-primes]
+opt-level = 3
+
+[profile.dev.package.rsa]
+opt-level = 3
 
 # Small static host binary: `cargo build -p host_runner --profile agent --target <musl>` (scripts/build-host.sh).
 [profile.agent]

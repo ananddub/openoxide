@@ -30,6 +30,16 @@ fn prepare_config(
     Ok(config)
 }
 
+async fn clear_other_defaults(default: &NotificationChannel) -> laravel::Result<()> {
+    NotificationChannel::query()
+        .filter(NotificationChannel::user_id.eq(default.user_id) & NotificationChannel::id.ne(default.id))
+        .update()
+        .is_default(false)
+        .await?;
+
+    Ok(())
+}
+
 pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
     let channels = NotificationChannel::query()
         .filter(NotificationChannel::user_id.eq(user.id))
@@ -54,7 +64,7 @@ pub async fn store(
     let config = prepare_config(kind, form.config, None)?;
     let summary = notifications::build_summary(kind, &config);
 
-    create!(NotificationChannel {
+    let channel = create!(NotificationChannel {
         user_id: user.id,
         name: name,
         kind: kind,
@@ -63,6 +73,9 @@ pub async fn store(
         is_default: form.is_default,
     })
     .await?;
+    if form.is_default {
+        clear_other_defaults(&channel).await?;
+    }
 
     AuditRecorded::emit(
         &user,
@@ -97,6 +110,9 @@ pub async fn update(
         is_default: form.is_default,
     })
     .await?;
+    if form.is_default {
+        clear_other_defaults(&channel).await?;
+    }
 
     AuditRecorded::emit(
         &user,

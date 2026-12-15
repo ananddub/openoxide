@@ -1,5 +1,5 @@
-import { Check, Copy, Download, Eye, EyeOff, FileDown, Plus, Search, Trash2, X } from 'lucide-react';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { Check, ClipboardPaste, Copy, Eye, EyeOff, KeyRound, Plus, Search, Trash2 } from 'lucide-react';
+import { type ClipboardEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import { toast } from '../../lib/toast';
 import { cn } from '../../lib/utils';
 import { Button } from '../ui/button';
@@ -22,16 +22,22 @@ export function parseEnv(text: string): EnvRow[] {
             .trim();
         if (!key) continue;
         let value = line.slice(eq + 1).trim();
-        if (
-            value.length >= 2 &&
-            ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'")))
-        ) {
-            value = value.slice(1, -1);
+        const quote = value[0] === '"' || value[0] === "'" ? value[0] : null;
+        const close = quote ? value.indexOf(quote, 1) : -1;
+        if (quote && close > 0) {
+            value = value.slice(1, close);
+        } else {
+            // A trailing ` # note` is a comment, but a bare `#` inside a value is not.
+            value = value.replace(/\s+#.*$/, '');
         }
         rows.push({ key, value });
     }
     return rows;
 }
+
+/** A pointer into the Vault, not a secret itself, so it is shown as written. */
+export const isVaultReference = (value: string): boolean =>
+    value.startsWith('vault://') || /\$\{\{\s*vault\./.test(value);
 
 export const serializeEnv = (rows: EnvRow[]): string =>
     rows
@@ -59,7 +65,6 @@ function ToolButton({
 export function EnvRowsCard({
     rows,
     onRowsChange,
-    fileName,
     flush = false,
     isModified = false,
 }: {
@@ -75,15 +80,15 @@ export function EnvRowsCard({
     const [revealed, setRevealed] = useState<ReadonlySet<number>>(new Set());
     const [query, setQuery] = useState('');
     const [editing, setEditing] = useState<number | null>(null);
-    const [importOpen, setImportOpen] = useState(false);
-    const [importText, setImportText] = useState('');
     const [copied, setCopied] = useState(false);
     const searchRef = useRef<HTMLInputElement>(null);
-    const importButtonRef = useRef<HTMLButtonElement>(null);
     const focusLastKey = useRef(false);
 
     const named = rows.filter((r) => r.key.trim()).length;
     const needle = query.trim().toLowerCase();
+    const keys = rows.map((r) => r.key.trim()).filter(Boolean);
+    const duplicates = new Set(keys.filter((key, i) => keys.indexOf(key) !== i));
+    const unnamed = rows.filter((r) => !r.key.trim() && r.value).length;
     // The row being edited stays put even while its key stops matching.
     const visibleRows = rows
         .map((row, index) => ({ row, index }))
@@ -132,21 +137,14 @@ export function EnvRowsCard({
         onRowsChange((prev) => [...prev, { key: '', value: '' }]);
     };
 
-    const closeImport = () => {
-        // Focus moves before the textarea unmounts, or the panel claims it.
-        importButtonRef.current?.focus();
-        setImportOpen(false);
-        setImportText('');
-    };
-
-    const handleImport = () => {
-        const incoming = parseEnv(importText);
-        if (incoming.length === 0) {
-            toast.error('No KEY=VALUE lines found in the pasted text');
-            return;
-        }
+    const applyPastedRows = (incoming: EnvRow[], targetIndex?: number) => {
+        const unique = new Set(incoming.map((r) => r.key));
+        const updated = rows.filter((r) => unique.has(r.key)).length;
         onRowsChange((prev) => {
-            const next = [...prev];
+            const next = prev.filter((row, idx) => {
+                if (idx !== targetIndex && prev.length !== 1) return true;
+                return Boolean(row.key.trim() || row.value);
+            });
             for (const { key, value } of incoming) {
                 const at = next.findIndex((r) => r.key === key);
                 if (at === -1) next.push({ key, value });
@@ -154,24 +152,33 @@ export function EnvRowsCard({
             }
             return next;
         });
+        setRevealed(new Set());
         setQuery('');
-        closeImport();
-        toast.success(`Imported ${incoming.length} variable${incoming.length === 1 ? '' : 's'}`);
+        toast.success(
+            `Pasted ${unique.size} variable${unique.size === 1 ? '' : 's'}${updated ? ` · ${updated} overwritten` : ''}`,
+        );
     };
 
-    const handleExportFile = () => {
-        const blob = new Blob([`${serializeEnv(rows)}\n`], {
-            type: 'text/plain;charset=utf-8',
-        });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = fileName;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        URL.revokeObjectURL(url);
-        toast.success(`Downloaded ${fileName}`);
+    const handlePaste = (e: ClipboardEvent, target: 'key' | 'value' | 'container', rowIndex?: number) => {
+        if (
+            target === 'container' &&
+            (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)
+        ) {
+            return;
+        }
+        const text = e.clipboardData?.getData('text/plain') ?? '';
+        if (!text) return;
+
+        const hasNewline = /\r?\n/.test(text);
+        if (target === 'value' && !hasNewline) return;
+        if (target === 'key' && !hasNewline && !text.includes('=')) return;
+
+        const incoming = parseEnv(text);
+        if (incoming.length === 0) return;
+
+        e.preventDefault();
+        e.stopPropagation();
+        applyPastedRows(incoming, rowIndex);
     };
 
     const handleExportCopy = async () => {
@@ -188,8 +195,10 @@ export function EnvRowsCard({
 
     return (
         <div
+            tabIndex={-1}
+            onPaste={(e) => handlePaste(e, 'container')}
             className={cn(
-                '@container flex min-h-0 flex-col overflow-hidden border-border',
+                '@container flex min-h-0 flex-col overflow-hidden border-border outline-none',
                 flush ? 'flex-1 border-y' : 'rounded-lg border',
             )}
         >
@@ -205,6 +214,14 @@ export function EnvRowsCard({
                     {named} {named === 1 ? 'variable' : 'variables'}
                     {isModified && ' · Unsaved'}
                 </span>
+                {(duplicates.size > 0 || unnamed > 0) && (
+                    <span className="text-xs text-warning" role="status">
+                        {duplicates.size > 0 &&
+                            `${duplicates.size} duplicate ${duplicates.size === 1 ? 'key' : 'keys'}`}
+                        {duplicates.size > 0 && unnamed > 0 && ' · '}
+                        {unnamed > 0 && `${unnamed} without a key (not saved)`}
+                    </span>
+                )}
 
                 <div className="relative ml-auto min-w-36 flex-1 @sm:max-w-64">
                     <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -212,6 +229,8 @@ export function EnvRowsCard({
                         ref={searchRef}
                         value={query}
                         onChange={(e) => setQuery(e.target.value)}
+                        // A sheet opens with focus here, so a whole file pasted now still lands.
+                        onPaste={(e) => handlePaste(e, 'value')}
                         onKeyDown={(e) => {
                             // Inside a form, Enter here would save.
                             if (e.key === 'Enter') e.preventDefault();
@@ -234,85 +253,18 @@ export function EnvRowsCard({
                     className="flex items-center gap-1 text-muted-foreground"
                 >
                     <ToolButton
-                        label={showValues ? 'Hide values' : 'Show values'}
+                        label={showValues ? 'Hide all values' : 'Reveal all values'}
                         onClick={toggleAll}
                         className={cn(showValues && 'bg-muted text-foreground')}
                     >
                         {showValues ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
                     </ToolButton>
-                    <Button
-                        ref={importButtonRef}
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => setImportOpen(true)}
-                        className="h-7 gap-1.5 rounded-lg px-2 text-xs font-medium text-muted-foreground hover:text-foreground"
-                    >
-                        <FileDown className="size-3.5" />
-                        Import
-                    </Button>
-                    <ToolButton label={`Download ${fileName}`} disabled={!named} onClick={handleExportFile}>
-                        <Download className="size-3.5" />
-                    </ToolButton>
-                    <ToolButton
-                        label="Copy variables as .env text"
-                        disabled={!named}
-                        onClick={() => void handleExportCopy()}
-                    >
+                    <ToolButton label="Copy .env" disabled={!named} onClick={() => void handleExportCopy()}>
                         {copied ? <Check className="size-3.5 text-success" /> : <Copy className="size-3.5" />}
                     </ToolButton>
                 </div>
             </div>
 
-            {importOpen && (
-                <div
-                    className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
-                    onClick={closeImport}
-                >
-                    <div
-                        className="w-full max-w-md rounded-xl border border-border bg-card p-5 shadow-xl"
-                        onClick={(e) => e.stopPropagation()}
-                    >
-                        <div className="flex items-start justify-between gap-2">
-                            <div>
-                                <h3 className="text-sm font-semibold text-foreground">Import from .env</h3>
-                                <p className="mt-1 text-xs text-muted-foreground">
-                                    Paste the whole file — comments and blank lines are ignored, and keys that already
-                                    exist get updated.
-                                </p>
-                            </div>
-                            <button
-                                type="button"
-                                onClick={closeImport}
-                                className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-                            >
-                                <X className="size-4" />
-                            </button>
-                        </div>
-                        <textarea
-                            value={importText}
-                            onChange={(e) => setImportText(e.target.value)}
-                            placeholder={'DB_HOST=localhost\nDB_PORT=5432\n# a comment'}
-                            spellCheck={false}
-                            rows={7}
-                            className="mt-4 w-full resize-y rounded-lg border border-border bg-card p-3 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-foreground/30 focus:outline-none"
-                        />
-                        <div className="mt-4 flex justify-end gap-2">
-                            <Button type="button" variant="ghost" onClick={closeImport} className="h-8 text-xs">
-                                Cancel
-                            </Button>
-                            <Button
-                                type="button"
-                                onClick={handleImport}
-                                disabled={!importText.trim()}
-                                className="h-8 px-4 text-xs"
-                            >
-                                Import
-                            </Button>
-                        </div>
-                    </div>
-                </div>
-            )}
             <div className={cn('min-h-0 flex-1 overflow-y-auto', LOG_SURFACE)}>
                 {visibleRows.length > 0 && (
                     <div
@@ -330,8 +282,10 @@ export function EnvRowsCard({
 
                 <ul>
                     {visibleRows.map(({ row, index }) => {
-                        const visible = showValues || revealed.has(index);
+                        const vault = isVaultReference(row.value);
+                        const visible = showValues || revealed.has(index) || vault;
                         const name = row.key || `row ${index + 1}`;
+                        const duplicate = duplicates.has(row.key.trim());
 
                         return (
                             <li
@@ -347,13 +301,27 @@ export function EnvRowsCard({
                                         if (!input || !focusLastKey.current || index !== rows.length - 1) return;
                                         focusLastKey.current = false;
                                         input.focus();
+                                        input.scrollIntoView({ block: 'nearest' });
                                     }}
                                     value={row.key}
                                     spellCheck={false}
                                     onChange={(e) => setAt(index, { key: e.target.value.toUpperCase() })}
+                                    onPaste={(e) => handlePaste(e, 'key', index)}
+                                    onKeyDown={(e) => {
+                                        if (e.key !== 'Enter') return;
+                                        e.preventDefault();
+                                        e.currentTarget.parentElement?.querySelectorAll('input')[1]?.focus();
+                                    }}
                                     placeholder="KEY"
                                     aria-label={`Key, row ${index + 1}`}
-                                    className={cn(FIELD, cellStart, 'pr-2 font-semibold text-ellipsis uppercase')}
+                                    aria-invalid={duplicate || undefined}
+                                    title={duplicate ? 'Duplicate key' : undefined}
+                                    className={cn(
+                                        FIELD,
+                                        cellStart,
+                                        'pr-2 font-semibold text-ellipsis uppercase',
+                                        duplicate && 'bg-warning-bg text-warning',
+                                    )}
                                 />
                                 <input
                                     value={row.value}
@@ -361,6 +329,15 @@ export function EnvRowsCard({
                                     autoComplete="new-password"
                                     spellCheck={false}
                                     onChange={(e) => setAt(index, { value: e.target.value })}
+                                    onPaste={(e) => handlePaste(e, 'value', index)}
+                                    onKeyDown={(e) => {
+                                        if (e.key !== 'Enter') return;
+                                        e.preventDefault();
+                                        const next =
+                                            e.currentTarget.parentElement?.nextElementSibling?.querySelector('input');
+                                        if (next) next.focus();
+                                        else if (row.key.trim()) addRow();
+                                    }}
                                     placeholder="value"
                                     aria-label={`Value of ${name}`}
                                     className={cn(
@@ -370,14 +347,25 @@ export function EnvRowsCard({
                                     )}
                                 />
                                 <div className="col-start-2 row-start-1 flex items-center justify-end gap-1 pr-2 text-muted-foreground @sm:col-start-3">
-                                    <ToolButton
-                                        label={`${visible ? 'Hide' : 'Show'} value of ${name}`}
-                                        disabled={showValues}
-                                        onClick={() => toggleAt(index)}
-                                        className="[@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 focus-visible:opacity-100"
-                                    >
-                                        {visible ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
-                                    </ToolButton>
+                                    {vault && (
+                                        <span
+                                            title="Resolved from the Vault on deploy"
+                                            className="mr-1 inline-flex items-center gap-1 rounded-full border border-border px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground"
+                                        >
+                                            <KeyRound className="size-2.5" />
+                                            Vault
+                                        </span>
+                                    )}
+                                    {!vault && (
+                                        <ToolButton
+                                            label={`${visible ? 'Hide' : 'Show'} value of ${name}`}
+                                            disabled={showValues}
+                                            onClick={() => toggleAt(index)}
+                                            className="[@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 focus-visible:opacity-100"
+                                        >
+                                            {visible ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+                                        </ToolButton>
+                                    )}
                                     <ToolButton
                                         label={`Remove ${name}`}
                                         onClick={() => removeAt(index)}
@@ -391,15 +379,34 @@ export function EnvRowsCard({
                     })}
                 </ul>
 
-                {visibleRows.length === 0 && (
+                {visibleRows.length === 0 && needle && (
                     <p className={cn('pt-3 pb-1 text-xs leading-5 text-muted-foreground', inset)}>
-                        {needle
-                            ? `No key matches "${query.trim()}".`
-                            : 'No variables yet. Add one below or import a .env file.'}
+                        No key matches &ldquo;{query.trim()}&rdquo;.
                     </p>
                 )}
 
-                <div className={cn('py-2', addInset)}>
+                {rows.length === 0 && (
+                    <div className="flex flex-col items-center gap-3 px-6 py-12 text-center">
+                        <span className="flex size-10 items-center justify-center rounded-full border border-border text-muted-foreground">
+                            <ClipboardPaste className="size-4" />
+                        </span>
+                        <div className="space-y-1">
+                            <p className="text-sm font-medium text-foreground">No variables yet</p>
+                            <p className="text-xs leading-5 text-muted-foreground">
+                                Paste a <span className="font-mono">.env</span> file with{' '}
+                                <kbd className="font-mono text-foreground">Ctrl+V</kbd>, or add one by hand.
+                            </p>
+                        </div>
+                        <Button type="button" variant="outline" size="sm" onClick={addRow}>
+                            <Plus className="size-3.5" />
+                            Add variable
+                        </Button>
+                    </div>
+                )}
+
+                <div
+                    className={cn('flex flex-wrap items-center gap-x-2 py-2', addInset, rows.length === 0 && 'hidden')}
+                >
                     <Button
                         type="button"
                         variant="ghost"
@@ -410,6 +417,7 @@ export function EnvRowsCard({
                         <Plus className="size-3.5" />
                         Add variable
                     </Button>
+                    <span className="text-xs text-muted-foreground">or paste .env with Ctrl+V</span>
                 </div>
             </div>
         </div>

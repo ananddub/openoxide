@@ -30,7 +30,7 @@ pub use secrets::merge_env;
 pub use source::{RepositoryAuth, app_auth, clone_auth, repository_aliases, repository_auth};
 pub use stack::{is_stale_network_error, restart_stack, stack_containers, stack_env, stack_logs, stack_services};
 
-pub(crate) use execute::{execute, registry_sign_in, released};
+pub(crate) use execute::{docker_login, execute, registry_sign_in, released};
 pub(crate) use rollout::{Swap, abandon_rollout};
 pub(crate) use secrets::{generate_password, needs_password, secret_values};
 pub(crate) use source::resolve_auth;

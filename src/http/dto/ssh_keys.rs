@@ -1,7 +1,7 @@
 use serde::Serialize;
 
 fn default_key_type() -> String {
-    "ed25519".to_string()
+    "rsa2048".to_string()
 }
 
 #[laravel::input]

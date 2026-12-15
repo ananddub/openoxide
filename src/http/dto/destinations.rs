@@ -50,6 +50,8 @@ pub struct UpdateDestination {
 #[laravel::input]
 #[validate(authenticated)]
 pub struct TestDestinationInput {
+    /// The saved destination being edited, whose secret stands in for a blank one.
+    pub id: Option<u64>,
     #[validate(max_length(40))]
     pub provider: Option<String>,
     #[validate(required, max_length(120))]
@@ -60,8 +62,8 @@ pub struct TestDestinationInput {
     pub endpoint: Option<String>,
     #[validate(required, max_length(255))]
     pub access_key: String,
-    #[validate(required, max_length(500))]
-    pub secret_access_key: String,
+    #[validate(max_length(500))]
+    pub secret_access_key: Option<String>,
 }
 
 unique_name_per_user!(

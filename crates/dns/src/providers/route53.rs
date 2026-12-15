@@ -99,6 +99,65 @@ fn decode_name(name: &str) -> String {
     trim_dot(name).replace("\\052", "*").replace("\\100", "@")
 }
 
+/// Alias and routing-policy sets cannot be edited as plain values, so they carry a note.
+fn listed(set: &ResourceRecordSet) -> Record {
+    let name = decode_name(&set.name);
+    let record_type = set.r#type.as_str().to_string();
+    // Routing-policy sets share a type and name, and only their identifier tells them apart...
+    let id = match set.set_identifier() {
+        Some(identifier) => format!("{record_type}:{name}:{identifier}"),
+        None => format!("{record_type}:{name}"),
+    };
+    let (content, ttl) = match set.alias_target() {
+        Some(alias) => (trim_dot(alias.dns_name()).to_string(), 0),
+        None => {
+            let values: Vec<&str> = set.resource_records().iter().map(|r| r.value.as_str()).collect();
+            (values.join("\n"), set.ttl.unwrap_or(300) as u32)
+        }
+    };
+
+    Record {
+        id,
+        record_type,
+        name,
+        content,
+        ttl,
+        proxied: None,
+        note: note(set),
+    }
+}
+
+fn note(set: &ResourceRecordSet) -> Option<String> {
+    let policy = if let Some(weight) = set.weight {
+        Some(format!("Weighted {weight}"))
+    } else if let Some(region) = set.region() {
+        Some(format!("Latency {}", region.as_str()))
+    } else if let Some(failover) = set.failover() {
+        Some(format!("Failover {}", failover.as_str().to_ascii_lowercase()))
+    } else if set.geo_location().is_some() {
+        Some("Geolocation".to_string())
+    } else if set.geo_proximity_location().is_some() {
+        Some("Geoproximity".to_string())
+    } else if set.cidr_routing_config().is_some() {
+        Some("IP-based".to_string())
+    } else if set.multi_value_answer == Some(true) {
+        Some("Multivalue".to_string())
+    } else {
+        None
+    };
+    let parts: Vec<String> = [
+        set.alias_target().map(|_| "Alias".to_string()),
+        policy,
+        set.set_identifier().map(str::to_string),
+        set.traffic_policy_instance_id().map(|_| "Traffic policy".to_string()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+
+    (!parts.is_empty()).then(|| parts.join(" · "))
+}
+
 fn change(action: ChangeAction, set: ResourceRecordSet) -> Result<Change> {
     Change::builder()
         .action(action)
@@ -166,7 +225,7 @@ impl Provider for Route53 {
 
     async fn list_records(&self, zone_id: &str) -> Result<Vec<Record>> {
         let mut records = Vec::new();
-        let (mut name, mut record_type) = (None, None);
+        let (mut name, mut record_type, mut identifier) = (None, None, None);
         loop {
             let page = self
                 .client
@@ -174,32 +233,19 @@ impl Provider for Route53 {
                 .hosted_zone_id(zone_id)
                 .set_start_record_name(name)
                 .set_start_record_type(record_type)
+                .set_start_record_identifier(identifier)
                 .send()
                 .await
                 .map_err(failure)?;
 
-            for set in &page.resource_record_sets {
-                // Alias and routing-policy sets cannot be edited as plain values...
-                if set.set_identifier.is_some() || set.resource_records().is_empty() {
-                    continue;
-                }
-                let name = decode_name(&set.name);
-                let values: Vec<&str> = set.resource_records().iter().map(|r| r.value.as_str()).collect();
-                records.push(Record {
-                    id: format!("{}:{name}", set.r#type.as_str()),
-                    record_type: set.r#type.as_str().to_string(),
-                    content: values.join("\n"),
-                    ttl: set.ttl.unwrap_or(300) as u32,
-                    proxied: None,
-                    name,
-                });
-            }
+            records.extend(page.resource_record_sets.iter().map(listed));
 
             if !page.is_truncated {
                 return Ok(records);
             }
             name = page.next_record_name;
             record_type = page.next_record_type;
+            identifier = page.next_record_identifier;
         }
     }
 

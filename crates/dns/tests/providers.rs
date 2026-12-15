@@ -98,3 +98,50 @@ async fn provider_errors_keep_the_reason() {
 fn missing_credentials_are_refused() {
     assert!(dns::connect(Kind::Route53, Credentials::new(), None).is_err());
 }
+
+#[tokio::test]
+async fn route53_lists_alias_and_routing_sets_as_read_only() {
+    let server = MockServer::start().await;
+    let body = r#"<?xml version="1.0" encoding="UTF-8"?>
+<ListResourceRecordSetsResponse xmlns="https://route53.amazonaws.com/doc/2013-04-01/">
+  <ResourceRecordSets>
+    <ResourceRecordSet>
+      <Name>example.com.</Name><Type>A</Type>
+      <AliasTarget><HostedZoneId>Z2</HostedZoneId><DNSName>lb.example.net.</DNSName><EvaluateTargetHealth>false</EvaluateTargetHealth></AliasTarget>
+    </ResourceRecordSet>
+    <ResourceRecordSet>
+      <Name>www.example.com.</Name><Type>A</Type><SetIdentifier>blue</SetIdentifier><Weight>10</Weight><TTL>60</TTL>
+      <ResourceRecords><ResourceRecord><Value>192.0.2.1</Value></ResourceRecord></ResourceRecords>
+    </ResourceRecordSet>
+    <ResourceRecordSet>
+      <Name>www.example.com.</Name><Type>A</Type><SetIdentifier>green</SetIdentifier><Weight>20</Weight><TTL>60</TTL>
+      <ResourceRecords><ResourceRecord><Value>192.0.2.2</Value></ResourceRecord></ResourceRecords>
+    </ResourceRecordSet>
+    <ResourceRecordSet>
+      <Name>api.example.com.</Name><Type>A</Type><TTL>300</TTL>
+      <ResourceRecords><ResourceRecord><Value>192.0.2.3</Value></ResourceRecord></ResourceRecords>
+    </ResourceRecordSet>
+  </ResourceRecordSets>
+  <IsTruncated>false</IsTruncated><MaxItems>300</MaxItems>
+</ListResourceRecordSetsResponse>"#;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(body, "text/xml"))
+        .mount(&server)
+        .await;
+
+    let records = client(Kind::Route53, &server).list_records("Z1").await.unwrap();
+
+    let listed: Vec<_> = records
+        .iter()
+        .map(|record| (record.id.as_str(), record.content.as_str(), record.note.as_deref()))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("A:example.com", "lb.example.net", Some("Alias")),
+            ("A:www.example.com:blue", "192.0.2.1", Some("Weighted 10 · blue")),
+            ("A:www.example.com:green", "192.0.2.2", Some("Weighted 20 · green")),
+            ("A:api.example.com", "192.0.2.3", None),
+        ]
+    );
+}

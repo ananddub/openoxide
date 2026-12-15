@@ -1,4 +1,4 @@
-import { Head } from '@inertiajs/react';
+import { Head, Link } from '@inertiajs/react';
 import {
     Bell,
     Box,
@@ -9,11 +9,13 @@ import {
     ClipboardList,
     Clock,
     Copy,
+    DatabaseBackup,
     Download,
     FolderGit2,
     History,
     KeyRound,
     Layers,
+    Mail,
     Network,
     Rocket,
     Server,
@@ -475,6 +477,21 @@ function CopyJson({ text }: { text: string }) {
     );
 }
 
+const PANEL_LINKS = [
+    {
+        href: '/settings/panel-backup',
+        title: 'Panel Backup',
+        description: 'Schedule encrypted backups of this panel.',
+        icon: DatabaseBackup,
+    },
+    {
+        href: '/mail-providers',
+        title: 'Mail Providers (legacy)',
+        description: 'Not used to send alerts. Email alerts are set up under Notifications.',
+        icon: Mail,
+    },
+];
+
 export default function Settings({
     user,
     auditLogs,
@@ -556,6 +573,24 @@ export default function Settings({
 
                     <div className="pb-6">
                         <AccountForms user={user} passwordChangedAt={passwordChangedAt} />
+
+                        <div className="mt-6 grid gap-3 sm:grid-cols-2">
+                            {PANEL_LINKS.map(({ href, title, description, icon: Icon }) => (
+                                <Link
+                                    key={href}
+                                    href={href}
+                                    className="flex items-start gap-3 rounded-xl border bg-card p-4 transition-colors hover:border-foreground/30"
+                                >
+                                    <Icon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                                    <span>
+                                        <span className="block text-sm font-medium text-foreground">{title}</span>
+                                        <span className="mt-0.5 block text-xs text-muted-foreground">
+                                            {description}
+                                        </span>
+                                    </span>
+                                </Link>
+                            ))}
+                        </div>
                     </div>
                 </div>
             ) : (

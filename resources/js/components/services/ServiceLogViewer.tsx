@@ -21,7 +21,11 @@ const ICON_BTN =
     'flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground disabled:cursor-default disabled:opacity-40';
 
 const ALL = '';
-const ALL_OPTION: SearchSelectOption = { value: ALL, label: 'All containers', icon: <Boxes className="size-4" /> };
+const ALL_OPTION: SearchSelectOption = {
+    value: ALL,
+    label: 'All containers',
+    icon: <Boxes className="size-4" />,
+};
 
 /**
  * One choice per container, or per compose service of a Swarm stack, whose task containers are

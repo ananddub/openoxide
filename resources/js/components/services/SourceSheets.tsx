@@ -12,7 +12,12 @@ import { SettingsSheet, SheetField, SheetGroup } from './SettingsSheet';
 import { baseUpdatePayload, type GitProviderItem, INPUT_CLS, type RegistryItem, type ServiceDetail } from './types';
 import { registryOption } from '../shared/ResourceIcons';
 
-type SourceOption = { id: string; label: string; icon: ComponentType<{ className?: string }>; disabled?: boolean };
+type SourceOption = {
+    id: string;
+    label: string;
+    icon: ComponentType<{ className?: string }>;
+    disabled?: boolean;
+};
 
 const REPOSITORY_SOURCES: SourceOption[] = [
     { id: 'GITHUB', label: 'GitHub', icon: GithubIcon },
@@ -318,7 +323,11 @@ function DropFields({
                         variant="ghost"
                         size="icon"
                         aria-label="Remove saved archive"
-                        onClick={() => router.delete(`/services/${service.id}/drop`, { preserveScroll: true })}
+                        onClick={() =>
+                            router.delete(`/services/${service.id}/drop`, {
+                                preserveScroll: true,
+                            })
+                        }
                     >
                         <Trash2 className="size-3.5" />
                     </Button>
@@ -377,7 +386,10 @@ export function SourceSettingsSheet({
             errors={errors}
             onSave={() =>
                 source === 'DROP'
-                    ? upload({ drop_build_path: dropBuildPath, ...(archive ? { archive } : {}) })
+                    ? upload({
+                          drop_build_path: dropBuildPath,
+                          ...(archive ? { archive } : {}),
+                      })
                     : save({
                           source_type: source,
                           repo_url: repoUrl || null,

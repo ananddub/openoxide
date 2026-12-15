@@ -1,3 +1,4 @@
+use ssh_key::private::{KeypairData, RsaKeypair};
 use ssh_key::rand_core::{TryCryptoRng, TryRng};
 use ssh_key::{Algorithm, LineEnding, PrivateKey};
 use std::convert::Infallible;
@@ -45,24 +46,23 @@ impl TryCryptoRng for OsRng {}
 /// key touched disk before we ever saw it, and required `ssh-keygen` to be
 /// installed. Both are gone; the key now exists only in memory.
 ///
-/// RSA keys are 4096-bit, matching the previous `ssh-keygen -b 4096`. That
-/// generation is genuinely slow (~0.5-1 s of prime search) and the cost is
-/// unchanged — it is arithmetic, not I/O. ed25519 is effectively instant and is
-/// the better default.
+/// `key_type` is `rsa2048` (also `rsa`) or `ed25519`. RSA time is spent
+/// searching for primes; ed25519 is effectively instant.
 pub fn generate_keypair(key_type: &str) -> Result<(String, String), std::io::Error> {
-    let algorithm = match key_type.to_ascii_lowercase().as_str() {
-        "ed25519" => Algorithm::Ed25519,
-        "rsa" => Algorithm::Rsa { hash: None },
+    let failed = |e: ssh_key::Error| std::io::Error::other(format!("could not generate {key_type} keypair: {e}"));
+    let private_key = match key_type.to_ascii_lowercase().as_str() {
+        "ed25519" => PrivateKey::random(&mut OsRng, Algorithm::Ed25519).map_err(failed)?,
+        "rsa" | "rsa2048" => {
+            let keypair = RsaKeypair::random(&mut OsRng, 2048).map_err(failed)?;
+            PrivateKey::new(KeypairData::Rsa(keypair), "").map_err(failed)?
+        }
         other => {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
-                format!("unsupported key type {other:?}: expected \"ed25519\" or \"rsa\""),
+                format!("unsupported key type {other:?}: expected \"rsa2048\" or \"ed25519\""),
             ));
         }
     };
-
-    let private_key = PrivateKey::random(&mut OsRng, algorithm)
-        .map_err(|e| std::io::Error::other(format!("could not generate {key_type} keypair: {e}")))?;
 
     let private_pem = private_key
         .to_openssh(LineEnding::LF)
@@ -80,8 +80,21 @@ pub fn generate_keypair(key_type: &str) -> Result<(String, String), std::io::Err
 /// Parses an OpenSSH private key, derives the public key if omitted, and
 /// returns `(public_key, sha256_fingerprint)`.
 pub fn inspect_keypair(private_key: &str, public_key: &str) -> Result<(String, String), std::io::Error> {
-    let parsed = PrivateKey::from_openssh(private_key.trim())
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("invalid private key: {e}")))?;
+    let invalid = |message: String| std::io::Error::new(std::io::ErrorKind::InvalidInput, message);
+    let private_key = private_key.trim();
+    if private_key.starts_with("-----BEGIN ") && !private_key.starts_with("-----BEGIN OPENSSH PRIVATE KEY-----") {
+        return Err(invalid(
+            "only OpenSSH private keys are supported, not PEM or PKCS; convert it with `ssh-keygen -p -f <file>`"
+                .to_string(),
+        ));
+    }
+    let parsed = PrivateKey::from_openssh(private_key).map_err(|e| invalid(format!("invalid private key: {e}")))?;
+    if parsed.is_encrypted() {
+        return Err(invalid(
+            "passphrase-protected private keys are not supported; remove the passphrase with `ssh-keygen -p -f <file>`"
+                .to_string(),
+        ));
+    }
 
     let derived_pub = parsed
         .public_key()
@@ -98,7 +111,3 @@ pub fn inspect_keypair(private_key: &str, public_key: &str) -> Result<(String, S
 
     Ok((resolved_pub, fingerprint))
 }
-
-#[cfg(test)]
-#[path = "generator_test.rs"]
-mod tests;

@@ -27,11 +27,20 @@ function envFileName(service: ServiceDetail) {
     return `${slug || 'service'}.env`;
 }
 
-function EnvironmentSheetBody({ service }: { service: ServiceDetail }) {
+function EnvironmentSheetBody({ service, open }: { service: ServiceDetail; open: boolean }) {
     const original = String(service.env_vars || '');
     const [rows, setRows] = useState<EnvRow[]>(() => parseEnv(original));
     const [saving, setSaving] = useState(false);
     const [saved, setSaved] = useState(false);
+    // Stays mounted so it can slide out; re-sync the rows from the saved env on each open.
+    const [wasOpen, setWasOpen] = useState(open);
+    if (open !== wasOpen) {
+        setWasOpen(open);
+        if (open) {
+            setRows(parseEnv(original));
+            setSaved(false);
+        }
+    }
 
     const isModified = serializeEnv(rows) !== serializeEnv(parseEnv(original));
 
@@ -54,7 +63,7 @@ function EnvironmentSheetBody({ service }: { service: ServiceDetail }) {
 
     const saveRef = useRef<() => void>(() => {});
     saveRef.current = () => {
-        if (!saving && isModified) handleSave();
+        if (open && !saving && isModified) handleSave();
     };
     useEffect(() => {
         const onKey = (e: KeyboardEvent) => {
@@ -101,7 +110,7 @@ function EnvironmentSheetBody({ service }: { service: ServiceDetail }) {
 export function EnvironmentSheet({ open, onOpenChange, service }: EnvironmentSheetProps) {
     return (
         <Sheet open={open} onOpenChange={onOpenChange}>
-            {open && <EnvironmentSheetBody service={service} />}
+            <EnvironmentSheetBody service={service} open={open} />
         </Sheet>
     );
 }

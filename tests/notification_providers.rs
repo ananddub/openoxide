@@ -5,7 +5,7 @@ use app::services::notifications::{
     probe_channel, send_alert,
 };
 use laravel::http::client;
-use laravel::model::create;
+use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
 
@@ -184,10 +184,12 @@ fn custom_webhooks_send_the_event_and_their_headers() {
             CustomHeader {
                 key: "X-Token".into(),
                 value: some("s3cret"),
+                clear: false,
             },
             CustomHeader {
                 key: "X-Env".into(),
                 value: some("prod"),
+                clear: false,
             },
         ]),
         ..Default::default()
@@ -224,7 +226,7 @@ fn resend_requires_recipients_and_sends_every_address() {
 #[test]
 fn validation_requires_each_providers_fields() {
     let blank = NotificationChannelConfig::default();
-    let cases: [(&str, &str); 11] = [
+    let cases: [(&str, &str); 12] = [
         ("slack", "webhook_url"),
         ("telegram", "bot_token"),
         ("discord", "webhook_url"),
@@ -236,6 +238,7 @@ fn validation_requires_each_providers_fields() {
         ("mattermost", "webhook_url"),
         ("pushover", "api_token"),
         ("custom", "webhook_url"),
+        ("sms", "api_key"),
     ];
     for (kind, field) in cases {
         let (failed, _) = validate(kind, &blank).expect_err(kind);
@@ -296,6 +299,7 @@ fn validation_rejects_malformed_values() {
         headers: Some(vec![CustomHeader {
             key: "Bad Header".into(),
             value: some("v"),
+            clear: false,
         }]),
         ..Default::default()
     };
@@ -329,8 +333,6 @@ fn channels_without_toggles_receive_everything_and_toggles_filter() {
             app_build_error: false,
             database_backup: true,
             volume_backup: false,
-            docker_cleanup: false,
-            server_threshold: false,
             server_status: false,
             schedule_failure: false,
             certificate: false,
@@ -593,5 +595,125 @@ async fn finished_deployments_alert_by_outcome(_app: Application) -> laravel::Re
     http.assert_sent_count(2);
     http.assert_sent(|r| r.url().ends_with("/errors"));
 
+    Ok(())
+}
+
+#[test]
+fn slack_bots_need_a_channel_to_post_in() {
+    let bot = NotificationChannelConfig {
+        bot_token: some("xoxb-1"),
+        ..Default::default()
+    };
+    assert_eq!(validate("slack", &bot).unwrap_err().0, "channel_id");
+}
+
+#[test]
+fn sms_needs_a_sender_and_an_international_recipient() {
+    let sms = |from: Option<&str>, to: Option<&str>| NotificationChannelConfig {
+        api_key: some("KEY"),
+        from_number: from.map(str::to_string),
+        to_number: to.map(str::to_string),
+        ..Default::default()
+    };
+
+    assert_eq!(
+        validate("sms", &sms(None, Some("+15555550123"))).unwrap_err().0,
+        "from_number"
+    );
+    assert_eq!(
+        validate("sms", &sms(Some("+15555550100"), None)).unwrap_err().0,
+        "to_number"
+    );
+    for bad in ["5555550123", "+1 555 555", "+0123456789", "+123", "ops"] {
+        let failed = validate("sms", &sms(Some("+15555550100"), Some(bad))).unwrap_err();
+        assert_eq!(failed.0, "to_number", "{bad}");
+    }
+    assert!(validate("sms", &sms(Some("+15555550100"), Some("+442071838750"))).is_ok());
+    assert!(validate("sms", &sms(Some("72345"), Some("+442071838750"))).is_ok());
+}
+
+#[test]
+fn email_channels_need_a_recipient() {
+    let smtp = NotificationChannelConfig {
+        smtp_host: some("mail.test"),
+        from_address: some("a@x.test"),
+        ..Default::default()
+    };
+    assert_eq!(validate("smtp", &smtp).unwrap_err().0, "to_addresses");
+}
+
+#[test]
+fn resend_sends_under_the_from_name() {
+    let cfg = NotificationChannelConfig {
+        api_key: some("re_1"),
+        from_address: some("alerts@x.test"),
+        from_name: some("Ops, Panel"),
+        to_addresses: some("ops@x.test"),
+        ..Default::default()
+    };
+    let (_, body) = json_body("resend", &cfg);
+
+    assert_eq!(body["from"], "\"Ops, Panel\" <alerts@x.test>");
+}
+
+#[laravel::test]
+async fn sms_tests_send_the_message_alerts_would(_app: Application) -> laravel::Result<()> {
+    let http = client::fake();
+    let cfg = NotificationChannelConfig {
+        api_key: some("KEY"),
+        from_number: some("+15555550100"),
+        to_number: some("+15555550123"),
+        ..Default::default()
+    };
+
+    probe_channel("sms", &cfg).await.expect("sent");
+
+    http.assert_sent(|r| r.url() == "https://api.telnyx.com/v2/messages");
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_default_channel_catches_alerts_no_channel_subscribes_to(_app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let muted = Some(json!({ "certificate": false }));
+    discord_channel(&user, "other", "https://discord.test/other", muted.clone()).await?;
+    discord_channel(&user, "fallback", "https://discord.test/fallback", muted).await?;
+    let mut fallback = NotificationChannel::query()
+        .filter(NotificationChannel::name.eq("fallback"))
+        .first()
+        .await?
+        .expect("the channel");
+    update!(fallback { is_default: true }).await?;
+    let http = client::fake();
+
+    dispatch_alert(user.id, NotificationEvent::Certificate, "Expiring", "web").await;
+
+    http.assert_sent_count(1);
+    http.assert_sent(|r| r.url().ends_with("/fallback"));
+    Ok(())
+}
+
+#[laravel::test]
+async fn only_one_channel_stays_the_default(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    for name in ["first", "second"] {
+        app.post("/notification-channels")
+            .acting_as(&user)
+            .json(json!({
+                "name": name,
+                "kind": "discord",
+                "is_default": true,
+                "config": { "webhook_url": "https://discord.test/hook" },
+            }))
+            .await
+            .assert_redirect_to("/notification-channels");
+    }
+
+    let defaults = NotificationChannel::query()
+        .filter(NotificationChannel::is_default.eq(true))
+        .get()
+        .await?;
+    assert_eq!(defaults.len(), 1);
+    assert_eq!(defaults[0].name, "second");
     Ok(())
 }

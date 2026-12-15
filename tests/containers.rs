@@ -146,6 +146,8 @@ async fn testcontainer_real_s3_probe_works(app: Application) -> laravel::Result<
         .with_env_var("MINIO_ROOT_USER", "minioadmin")
         .with_env_var("MINIO_ROOT_PASSWORD", "minioadmin")
         .with_copy_to("/data/openoxide-backups/.keep", Vec::<u8>::new())
+        // The copied bucket directory belongs to root; the image's default user cannot write to it.
+        .with_user("root")
         .with_cmd(["server", "/data"])
         .start()
         .await

@@ -7,20 +7,26 @@ use laravel::validation::invalid;
 
 use crate::events::AuditRecorded;
 use crate::http::dto::ssh_keys::{GenerateSshKey, GeneratedKeyPair, SshKeyDetails, StoreSshKey, UpdateSshKey};
-use crate::models::{Server, SshKey, SshKeyPolicy, User};
+use crate::models::{GitProvider, Server, SshKey, SshKeyPolicy, User};
+
+// The RSA prime search is CPU-bound and would stall the async workers.
+async fn generate_keypair(key_type: &'static str) -> laravel::Result<(String, String)> {
+    tokio::task::spawn_blocking(move || os::ssh::generate_keypair(key_type))
+        .await
+        .map_err(|e| laravel::Error::msg(format!("Failed to generate SSH keypair: {e}")))?
+        .map_err(|e| laravel::Error::msg(format!("Failed to generate SSH keypair: {e}")))
+}
 
 pub async fn generate(
     Authenticated(_user): Authenticated<User>,
     Valid(body): Valid<GenerateSshKey>,
 ) -> laravel::Result<Json<GeneratedKeyPair>> {
-    let key_type = if body.key_type.eq_ignore_ascii_case("rsa") {
-        "rsa"
-    } else {
-        "ed25519"
+    let key_type = match body.key_type.to_ascii_lowercase().as_str() {
+        "ed25519" => "ed25519",
+        _ => "rsa2048",
     };
 
-    let (private_key, public_key) = os::ssh::generate_keypair(key_type)
-        .map_err(|e| laravel::Error::msg(format!("Failed to generate SSH keypair: {e}")))?;
+    let (private_key, public_key) = generate_keypair(key_type).await?;
 
     Ok(Json(GeneratedKeyPair {
         private_key,
@@ -44,8 +50,7 @@ pub async fn store(
 ) -> laravel::Result<Redirect> {
     let (private_key, raw_public_key) = match form.private_key.clone() {
         Some(private_key) if !form.generate => (private_key, form.public_key.clone().unwrap_or_default()),
-        _ => os::ssh::generate_keypair("ed25519")
-            .map_err(|e| laravel::Error::msg(format!("Failed to generate SSH keypair: {e}")))?,
+        _ => generate_keypair("rsa2048").await?,
     };
 
     let (public_key, fingerprint) = match os::ssh::inspect_keypair(&private_key, &raw_public_key) {
@@ -169,6 +174,14 @@ pub async fn destroy(Authenticated(user): Authenticated<User>, key: SshKey) -> l
         .await?;
     if servers > 0 {
         let message = format!("Delete failed: {servers} server(s) still use this key.");
+        return Ok(redirect!(index).with("status", message));
+    }
+    let providers = GitProvider::query()
+        .filter(GitProvider::ssh_key_id.eq(Some(key.id)))
+        .count()
+        .await?;
+    if providers > 0 {
+        let message = format!("Delete failed: {providers} Git provider(s) still use this key.");
         return Ok(redirect!(index).with("status", message));
     }
     let name = key.name.clone();

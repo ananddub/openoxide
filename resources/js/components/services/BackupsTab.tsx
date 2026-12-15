@@ -170,7 +170,14 @@ export function BackupsTab({
     );
 
     const createButton = (
-        <Button type="button" onClick={() => setSheetOpen(true)} className="h-9 gap-1.5">
+        <Button
+            type="button"
+            onClick={() => {
+                setEditing(null);
+                setSheetOpen(true);
+            }}
+            className="h-9 gap-1.5"
+        >
             <Plus className="size-3.5" />
             New Backup
         </Button>
@@ -331,13 +338,9 @@ export function BackupsTab({
                 service={service}
                 mounts={mounts}
                 destinations={destinations}
-                key={editing?.id ?? 'new'}
                 backup={editing}
                 open={sheetOpen}
-                onOpenChange={(open) => {
-                    setSheetOpen(open);
-                    if (!open) setEditing(null);
-                }}
+                onOpenChange={setSheetOpen}
             />
         </div>
     );

@@ -3,7 +3,8 @@ use laravel::http::Json;
 use laravel::inertia::{self, Page, props};
 use laravel::model::{create, update};
 use laravel::prelude::*;
-use laravel::validation::InvalidInput;
+use laravel::validation::{InvalidInput, invalid};
+use platform::utils::backup::database::S3Destination;
 
 use crate::events::AuditRecorded;
 use crate::http::dto::connection_test::ConnectionTest;
@@ -184,20 +185,31 @@ pub async fn destroy(Authenticated(user): Authenticated<User>, destination: Dest
 }
 
 pub async fn test_raw(
-    Authenticated(_user): Authenticated<User>,
+    Authenticated(user): Authenticated<User>,
     Valid(form): Valid<TestDestinationInput>,
 ) -> laravel::Result<Json<ConnectionTest>> {
-    let provider = form.provider.as_deref().unwrap_or("aws");
-    let region = form.region.as_deref().unwrap_or("us-east-1");
+    let secret_key = match form.secret_access_key.filter(|key| !key.is_empty()) {
+        Some(sent) => sent,
+        None => match form.id {
+            Some(id) => Destination::query()
+                .filter(Destination::id.eq(id) & Destination::user_id.eq(user.id))
+                .first_or_fail()
+                .await?
+                .secret_access_key
+                .to_string(),
+            None => invalid!(secret_access_key => "The secret access key is required."),
+        },
+    };
 
-    let outcome = s3::probe_bucket(
-        provider,
-        &form.bucket,
-        region,
-        form.endpoint.as_deref(),
-        &form.access_key,
-        &form.secret_access_key,
-    )
+    let outcome = s3::probe_bucket(&S3Destination {
+        access_key: form.access_key,
+        secret_key,
+        bucket: form.bucket,
+        region: form.region.unwrap_or_default(),
+        endpoint: form.endpoint.unwrap_or_default(),
+        provider: form.provider,
+        passphrase: None,
+    })
     .await;
 
     Ok(Json(bucket_test(outcome)))
@@ -209,21 +221,10 @@ pub async fn test_saved(
 ) -> laravel::Result<Json<ConnectionTest>> {
     user.authorize(DestinationPolicy::update, &destination).await?;
 
-    let secret_key = destination.secret_access_key.to_string();
-    let result = if secret_key.is_empty() {
+    let result = if destination.secret_access_key.is_empty() {
         ConnectionTest::failed("Stored secret key is empty. Edit the destination to re-save it.")
     } else {
-        bucket_test(
-            s3::probe_bucket(
-                &destination.provider,
-                &destination.bucket,
-                &destination.region,
-                destination.endpoint.as_deref(),
-                &destination.access_key,
-                &secret_key,
-            )
-            .await,
-        )
+        bucket_test(s3::probe_bucket(&destination.s3()).await)
     };
     update!(destination {
         last_test_status: Some(result.status()),

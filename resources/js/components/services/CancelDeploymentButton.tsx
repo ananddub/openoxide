@@ -32,7 +32,11 @@ export function CancelDeploymentButton({
                 router.post(
                     `/deployments/${id}/cancel`,
                     {},
-                    { preserveScroll: true, preserveState: true, onFinish: () => setCancelling(false) },
+                    {
+                        preserveScroll: true,
+                        preserveState: true,
+                        onFinish: () => setCancelling(false),
+                    },
                 );
             }}
             className={cn(

@@ -216,7 +216,10 @@ export default function Notifications({ channels }: { channels: NotificationChan
                                         />
                                     </Td>
                                     <Td className="max-md:hidden">
-                                        <Chip>{meta.label}</Chip>
+                                        <span className="flex items-center gap-1.5">
+                                            <Chip>{meta.label}</Chip>
+                                            {channel.is_default && <Chip>Default</Chip>}
+                                        </span>
                                     </Td>
                                     <Td>
                                         <TestBadge status={status} />
@@ -250,7 +253,7 @@ export default function Notifications({ channels }: { channels: NotificationChan
                                             </span>
                                         }
                                         title={channel.name}
-                                        subtitle={meta.label}
+                                        subtitle={channel.is_default ? `${meta.label} · Default` : meta.label}
                                     >
                                         <ChannelMenu
                                             testing={testing}
@@ -270,9 +273,7 @@ export default function Notifications({ channels }: { channels: NotificationChan
                 )}
             </ListRegion>
 
-            {sheetOpen && (
-                <NotificationChannelSheet open={sheetOpen} editing={editing} onClose={() => setSheetOpen(false)} />
-            )}
+            <NotificationChannelSheet open={sheetOpen} editing={editing} onClose={() => setSheetOpen(false)} />
 
             <ConfirmDialog
                 open={!!deleteTarget}

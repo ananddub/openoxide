@@ -1,4 +1,4 @@
-use app::models::{DnsProvider, DnsRecord, DnsZone, User};
+use app::models::{DnsProvider, DnsRecord, DnsZone, Project, Server, Service, User};
 use app::services::dns::Dns;
 use laravel::model::create;
 use laravel::testing::prelude::*;
@@ -559,5 +559,102 @@ async fn editing_a_long_txt_record_keeps_its_separate_strings(app: Application) 
         .await;
 
     assert_eq!(sent_updates(&server).await, [json!({ "target": target, "ttl": 600 })]);
+    Ok(())
+}
+
+async fn web_service(user: &User) -> laravel::Result<Service> {
+    let project = create!(Project {
+        user_id: user.id,
+        name: "core",
+        slug: "core",
+    })
+    .await?;
+    let server = create!(Server {
+        user_id: user.id,
+        name: "node",
+        host: "8.8.8.8",
+    })
+    .await?;
+    create!(Service {
+        project_id: project.id,
+        server_id: Some(server.id),
+        name: "web",
+    })
+    .await
+}
+
+#[laravel::test]
+async fn a_cloudflare_proxied_host_is_judged_by_the_record_behind_it(app: Application) -> laravel::Result<()> {
+    let user = user("proxied@example.com").await?;
+    let service = web_service(&user).await?;
+    let zone = zone(&provider(&user).await?, "z1").await?;
+    // Address literals resolve to themselves, standing in for a name on Cloudflare's proxy.
+    for (name, record_type, content) in [
+        ("104.16.0.1", "A", "8.8.8.8"),
+        ("104.16.0.2", "A", "9.9.9.9"),
+        ("104.16.0.3", "CNAME", "origin.example.com"),
+    ] {
+        create!(DnsRecord {
+            dns_zone_id: zone.id,
+            provider_record_id: name,
+            name: name,
+            record_type: record_type,
+            content: content,
+            ttl: 1,
+            proxied: true,
+        })
+        .await?;
+    }
+
+    for (host, valid, mentions) in [
+        ("104.16.0.1", true, "proxied through Cloudflare to 8.8.8.8"),
+        ("104.16.0.2", false, "9.9.9.9"),
+        ("104.16.0.3", true, "could not be checked"),
+        ("104.16.0.4", false, "Sync its zone"),
+        ("1.1.1.1", false, "this server's public IP is 8.8.8.8"),
+    ] {
+        let response = app
+            .post(format!("/services/{}/domains/validate", service.id))
+            .acting_as(&user)
+            .json(json!({ "host": host }))
+            .await;
+        response.assert_ok();
+        let body = response.json();
+        assert_eq!(body["valid"], valid, "{host}: {body}");
+        assert!(body["message"].as_str().unwrap().contains(mentions), "{host}: {body}");
+    }
+    Ok(())
+}
+
+#[laravel::test]
+async fn read_only_records_cannot_be_changed_or_deleted(app: Application) -> laravel::Result<()> {
+    let server = MockServer::start().await;
+    app.swap(Dns::at(server.uri()));
+    let user = user("alias@example.com").await?;
+    let zone = zone(&provider(&user).await?, "z1").await?;
+    let record = create!(DnsRecord {
+        dns_zone_id: zone.id,
+        provider_record_id: "A:www.example.com",
+        name: "www.example.com",
+        record_type: "A",
+        content: "lb.example.net",
+        ttl: 0,
+        note: Some("Alias".to_string()),
+    })
+    .await?;
+
+    app.patch(format!("/dns-records/{}", record.id))
+        .acting_as(&user)
+        .json(json!({ "record_type": "A", "name": "www", "content": "203.0.113.10" }))
+        .await;
+    app.delete(format!("/dns-records/{}", record.id)).acting_as(&user).await;
+    cloudflare(&server, "GET", "/zones/z1/dns_records", json!([])).await;
+    app.delete(format!("/dns-zones/{}/records", zone.id))
+        .acting_as(&user)
+        .json(json!({ "ids": [record.id] }))
+        .await;
+
+    let sent = server.received_requests().await.unwrap();
+    assert!(sent.iter().all(|request| request.method.as_str() == "GET"));
     Ok(())
 }

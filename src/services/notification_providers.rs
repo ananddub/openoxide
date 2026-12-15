@@ -5,6 +5,7 @@ use std::time::Duration;
 use laravel::http::client;
 use serde_json::{Value, json};
 
+use crate::services::mail;
 use crate::services::notifications::{Alert, NotificationChannelConfig};
 
 pub const KINDS: [&str; 12] = [
@@ -269,6 +270,8 @@ pub fn build_request(
                 return Err("Resend alert requires api_key, from_address, and to_addresses.".to_string());
             }
 
+            let from = mail::sender(from, cfg.from_name.as_deref())?.to_string();
+
             Ok(OutgoingRequest::json(
                 "https://api.resend.com/emails",
                 json!({ "from": from, "to": to, "subject": subject, "text": body }),
@@ -325,6 +328,20 @@ fn emails(cfg_value: &Option<String>, label: &str, field: &str) -> Result<(), (S
     Ok(())
 }
 
+fn phone_number(number: &str, label: &str, field: &str) -> Result<(), (String, String)> {
+    let valid = number.strip_prefix('+').is_some_and(|digits| {
+        (7..=15).contains(&digits.len()) && !digits.starts_with('0') && digits.chars().all(|c| c.is_ascii_digit())
+    });
+    if !valid {
+        return Err((
+            field.to_string(),
+            format!("{label} must be in international format, like +15555550100."),
+        ));
+    }
+
+    Ok(())
+}
+
 fn in_range(
     number: Option<i32>,
     range: std::ops::RangeInclusive<i32>,
@@ -346,6 +363,7 @@ pub fn validate(kind: &str, cfg: &NotificationChannelConfig) -> Result<(), (Stri
         "slack" => {
             if value(&cfg.webhook_url).is_empty() {
                 require(&cfg.bot_token, "Webhook URL or Bot Token", "webhook_url")?;
+                require(&cfg.channel_id, "Channel ID", "channel_id")?;
             } else {
                 web_url(&cfg.webhook_url, "Webhook URL", "webhook_url")?;
             }
@@ -363,12 +381,14 @@ pub fn validate(kind: &str, cfg: &NotificationChannelConfig) -> Result<(), (Stri
             require(&cfg.from_address, "From address", "from_address")?;
             in_range(cfg.smtp_port, 1..=65535, "SMTP port", "smtp_port")?;
             emails(&cfg.from_address, "From address", "from_address")?;
+            require(&cfg.to_addresses, "To addresses", "to_addresses")?;
             emails(&cfg.to_addresses, "To addresses", "to_addresses")?;
         }
         "resend" => {
             require(&cfg.api_key, "API key", "api_key")?;
             require(&cfg.from_address, "From address", "from_address")?;
             emails(&cfg.from_address, "From address", "from_address")?;
+            require(&cfg.to_addresses, "To addresses", "to_addresses")?;
             emails(&cfg.to_addresses, "To addresses", "to_addresses")?;
         }
         "gotify" => {
@@ -412,7 +432,17 @@ pub fn validate(kind: &str, cfg: &NotificationChannelConfig) -> Result<(), (Stri
                 }
             }
         }
-        "sms" => {}
+        "sms" => {
+            require(&cfg.api_key, "API key", "api_key")?;
+            let from = require(&cfg.from_number, "From number", "from_number")?;
+            // Carriers also issue 5 and 6 digit short codes to send from...
+            let short_code = matches!(from.len(), 5 | 6) && from.chars().all(|c| c.is_ascii_digit());
+            if !short_code {
+                phone_number(from, "From number", "from_number")?;
+            }
+            let to = require(&cfg.to_number, "To number", "to_number")?;
+            phone_number(to, "To number", "to_number")?;
+        }
         other => return Err(("kind".to_string(), format!("Unsupported notification channel: {other}"))),
     }
 

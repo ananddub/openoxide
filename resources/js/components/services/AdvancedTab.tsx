@@ -84,18 +84,54 @@ const RESTART_POLICIES: SearchSelectOption[] = [
         label: 'Unless stopped (default)',
         icon: <RotateCw className="size-4 text-muted-foreground" />,
     },
-    { value: 'always', label: 'Always', icon: <RotateCw className="size-4 text-emerald-600" /> },
-    { value: 'on-failure', label: 'On failure', icon: <AlertTriangle className="size-4 text-amber-500" /> },
-    { value: 'no', label: 'Never', icon: <CircleOff className="size-4 text-muted-foreground" /> },
+    {
+        value: 'always',
+        label: 'Always',
+        icon: <RotateCw className="size-4 text-emerald-600" />,
+    },
+    {
+        value: 'on-failure',
+        label: 'On failure',
+        icon: <AlertTriangle className="size-4 text-amber-500" />,
+    },
+    {
+        value: 'no',
+        label: 'Never',
+        icon: <CircleOff className="size-4 text-muted-foreground" />,
+    },
 ];
 
 const LOG_DRIVERS: SearchSelectOption[] = [
-    { value: 'default', label: 'Server default', icon: <Server className="size-4 text-muted-foreground" /> },
-    { value: 'json-file', label: 'json-file', icon: <FileText className="size-4 text-muted-foreground" /> },
-    { value: 'local', label: 'local', icon: <HardDrive className="size-4 text-muted-foreground" /> },
-    { value: 'journald', label: 'journald', icon: <Terminal className="size-4 text-muted-foreground" /> },
-    { value: 'syslog', label: 'syslog', icon: <Radio className="size-4 text-muted-foreground" /> },
-    { value: 'none', label: 'none', icon: <Ban className="size-4 text-muted-foreground" /> },
+    {
+        value: 'default',
+        label: 'Server default',
+        icon: <Server className="size-4 text-muted-foreground" />,
+    },
+    {
+        value: 'json-file',
+        label: 'json-file',
+        icon: <FileText className="size-4 text-muted-foreground" />,
+    },
+    {
+        value: 'local',
+        label: 'local',
+        icon: <HardDrive className="size-4 text-muted-foreground" />,
+    },
+    {
+        value: 'journald',
+        label: 'journald',
+        icon: <Terminal className="size-4 text-muted-foreground" />,
+    },
+    {
+        value: 'syslog',
+        label: 'syslog',
+        icon: <Radio className="size-4 text-muted-foreground" />,
+    },
+    {
+        value: 'none',
+        label: 'none',
+        icon: <Ban className="size-4 text-muted-foreground" />,
+    },
 ];
 
 function OptionSelect({

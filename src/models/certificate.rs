@@ -27,6 +27,9 @@ pub struct Certificate {
     pub installed_at: Option<Timestamp>,
     /// Where the files are now, which can differ from `server_id` until the next install.
     pub installed_server_id: Option<u64>,
+    /// The `expires_at` already warned about, so each expiry is announced once.
+    #[serde(skip)]
+    pub expiry_warned_for: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 

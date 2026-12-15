@@ -3,11 +3,13 @@ use laravel::http::Json;
 use laravel::inertia::{self, Page, props};
 use laravel::model::{create, update};
 use laravel::prelude::*;
+use laravel::validation::invalid;
 
 use crate::events::AuditRecorded;
 use crate::http::dto::connection_test::ConnectionTest;
 use crate::http::dto::registries::{StoreRegistry, TestRegistryInput, UpdateRegistry};
 use crate::models::{Registry, RegistryPolicy, Server, Service, User};
+use crate::services::deploy::RegistryLogin;
 use crate::services::{local_server, registry};
 
 pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
@@ -146,10 +148,31 @@ pub async fn destroy(Authenticated(user): Authenticated<User>, registry: Registr
 }
 
 pub async fn test_raw(
-    Authenticated(_user): Authenticated<User>,
+    Authenticated(user): Authenticated<User>,
     Valid(form): Valid<TestRegistryInput>,
 ) -> laravel::Result<Json<ConnectionTest>> {
-    let outcome = registry::probe_registry(&form.registry_url, &form.username, &form.password).await;
+    Server::ensure_owned(user.id, form.server_id).await?;
+    let password = match form.password.filter(|password| !password.trim().is_empty()) {
+        Some(sent) => sent,
+        None => match form.id {
+            Some(id) => Registry::query()
+                .filter(Registry::id.eq(id) & Registry::user_id.eq(user.id))
+                .first_or_fail()
+                .await?
+                .password
+                .to_string(),
+            None => invalid!(password => "The password is required."),
+        },
+    };
+
+    let outcome = check(
+        user.id,
+        form.server_id,
+        &form.registry_url,
+        &form.username,
+        password.trim(),
+    )
+    .await?;
 
     Ok(Json(outcome.into()))
 }
@@ -164,9 +187,15 @@ pub async fn test_saved(
     let result = if password.is_empty() {
         ConnectionTest::failed("Stored password is empty. Edit the registry to re-save it.")
     } else {
-        registry::probe_registry(&registry.registry_url, &registry.username, &password)
-            .await
-            .into()
+        check(
+            user.id,
+            registry.server_id,
+            &registry.registry_url,
+            &registry.username,
+            &password,
+        )
+        .await?
+        .into()
     };
     update!(registry {
         last_test_status: Some(result.status()),
@@ -175,4 +204,28 @@ pub async fn test_saved(
     .await?;
 
     Ok(Json(result))
+}
+
+/// Tests from the registry's server when it names one, otherwise from the panel.
+async fn check(
+    user_id: u64,
+    server_id: Option<u64>,
+    registry_url: &str,
+    username: &str,
+    password: &str,
+) -> laravel::Result<Result<String, String>> {
+    let Some(server_id) = server_id else {
+        return Ok(registry::probe_registry(registry_url, username, password).await);
+    };
+    let server = Server::query()
+        .filter(Server::id.eq(server_id) & Server::user_id.eq(user_id))
+        .first()
+        .await?;
+    let Some(server) = server else {
+        return Ok(Err(
+            "The registry's server no longer exists. Edit the registry to choose another.".to_string(),
+        ));
+    };
+    let login = RegistryLogin::new(registry_url, username, password);
+    Ok(registry::sign_in_from(&server, &login).await)
 }

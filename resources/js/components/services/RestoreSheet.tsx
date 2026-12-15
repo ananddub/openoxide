@@ -1,6 +1,7 @@
 import { router } from '@inertiajs/react';
 import { Loader2, RotateCcw, Search } from 'lucide-react';
 import { useState } from 'react';
+import { useRetained } from '../../hooks/useRetained';
 import { formatBytes } from '../shared/serviceStats';
 import { formatWhen } from '../../lib/deployment-format';
 import { errorMessage } from '../../lib/errorMessage';
@@ -45,10 +46,12 @@ interface RestoreProps {
 }
 
 export function RestoreSheet({ target, ...props }: RestoreProps & { target: RestoreTarget | null }) {
+    const shown = useRetained(target);
+
     return (
         <Sheet open={!!target} onOpenChange={(open) => !open && props.onClose()}>
             <SheetContent side="right" className="gap-0 p-0">
-                {target && <RestoreForm key={`${target.backup.id}-${target.run?.id}`} {...props} {...target} />}
+                {shown && <RestoreForm key={`${shown.backup.id}-${shown.run?.id}`} {...props} {...shown} />}
             </SheetContent>
         </Sheet>
     );

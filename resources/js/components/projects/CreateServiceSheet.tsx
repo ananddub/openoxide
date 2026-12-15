@@ -83,7 +83,7 @@ const DB_KINDS: {
     {
         id: 'libsql',
         label: 'LibSQL',
-        image: 'ghcr.io/turso-labs/libsql:latest',
+        image: 'ghcr.io/tursodatabase/libsql-server:v0.24.32',
         port: 8080,
         accent: '#14b8a6',
         icon: LibsqlIcon,
@@ -138,6 +138,8 @@ type CreateProps = {
 };
 
 export function CreateServiceSheet({
+    open,
+    onClose,
     kind,
     environments,
     vaultProviders,
@@ -147,10 +149,24 @@ export function CreateServiceSheet({
     environments: Named[];
     vaultProviders: Named[];
 }) {
-    return kind === 'database' ? (
-        <CreateDatabaseSheet {...props} environments={environments} vaultProviders={vaultProviders} />
-    ) : (
-        <CreateSimpleSheet {...props} kind={kind} />
+    // The Sheet itself stays mounted and unkeyed so Base UI can run its
+    // starting/ending-style transitions; the forms mount with the popup, so
+    // their state resets on every open.
+    return (
+        <Sheet open={open} onOpenChange={(o) => !o && onClose()}>
+            <SheetContent>
+                {kind === 'database' ? (
+                    <CreateDatabaseForm
+                        {...props}
+                        onClose={onClose}
+                        environments={environments}
+                        vaultProviders={vaultProviders}
+                    />
+                ) : (
+                    <CreateSimpleForm {...props} onClose={onClose} kind={kind} />
+                )}
+            </SheetContent>
+        </Sheet>
     );
 }
 
@@ -183,14 +199,13 @@ function ServerSelect({
     );
 }
 
-function CreateSimpleSheet({
-    open,
+function CreateSimpleForm({
     kind,
     project,
     activeEnv,
     servers,
     onClose,
-}: CreateProps & { kind: keyof typeof SIMPLE_KINDS }) {
+}: Omit<CreateProps, 'open'> & { kind: keyof typeof SIMPLE_KINDS }) {
     const meta = SIMPLE_KINDS[kind];
     const form = useForm({
         server_id: defaultServerId(servers),
@@ -204,6 +219,7 @@ function CreateSimpleSheet({
         form.transform((d) => ({
             ...d,
             kind,
+            ...(kind === 'app' ? { build_type: 'RAILPACK' } : {}),
             environment_id: activeEnv?.id ?? null,
             server_id: d.server_id ? Number(d.server_id) : null,
         }));
@@ -211,77 +227,73 @@ function CreateSimpleSheet({
     };
 
     return (
-        <Sheet open={open} onOpenChange={(o) => !o && onClose()}>
-            <SheetContent>
-                <SheetHeader className="flex-row items-center gap-3 pe-14">
-                    <span className="flex size-10 shrink-0 items-center justify-center rounded-lg border bg-card">
-                        <meta.icon className="size-5" />
-                    </span>
-                    <div className="flex min-w-0 flex-col gap-1">
-                        <SheetTitle>New {meta.noun}</SheetTitle>
-                        <SheetDescription>{meta.description}</SheetDescription>
-                    </div>
-                </SheetHeader>
+        <>
+            <SheetHeader className="flex-row items-center gap-3 pe-14">
+                <span className="flex size-10 shrink-0 items-center justify-center rounded-lg border bg-card">
+                    <meta.icon className="size-5" />
+                </span>
+                <div className="flex min-w-0 flex-col gap-1">
+                    <SheetTitle>New {meta.noun}</SheetTitle>
+                    <SheetDescription>{meta.description}</SheetDescription>
+                </div>
+            </SheetHeader>
 
-                <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
-                    <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-6 py-5">
-                        <WizardField label="Name" htmlFor="service-name" required>
-                            <Input
-                                id="service-name"
-                                autoFocus
-                                required
-                                maxLength={120}
-                                placeholder={meta.placeholder}
-                                value={data.name}
-                                onChange={(e) => setData('name', e.target.value)}
-                            />
-                        </WizardField>
-                        <ServerSelect
-                            servers={servers}
-                            value={data.server_id}
-                            onValueChange={(v) => setData('server_id', v)}
+            <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
+                <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-6 py-5">
+                    <WizardField label="Name" htmlFor="service-name" required>
+                        <Input
+                            id="service-name"
+                            autoFocus
+                            required
+                            maxLength={120}
+                            placeholder={meta.placeholder}
+                            value={data.name}
+                            onChange={(e) => setData('name', e.target.value)}
                         />
-                        <WizardField label="Description" htmlFor="service-description" optional>
-                            <textarea
-                                id="service-description"
-                                rows={3}
-                                placeholder="What is this service for?"
-                                value={data.description}
-                                onChange={(e) => setData('description', e.target.value)}
-                                className={cn(INPUT_SURFACE_CLS, 'h-auto')}
-                            />
-                        </WizardField>
-                    </div>
+                    </WizardField>
+                    <ServerSelect
+                        servers={servers}
+                        value={data.server_id}
+                        onValueChange={(v) => setData('server_id', v)}
+                    />
+                    <WizardField label="Description" htmlFor="service-description" optional>
+                        <textarea
+                            id="service-description"
+                            rows={3}
+                            placeholder="What is this service for?"
+                            value={data.description}
+                            onChange={(e) => setData('description', e.target.value)}
+                            className={cn(INPUT_SURFACE_CLS, 'h-auto')}
+                        />
+                    </WizardField>
+                </div>
 
-                    <FormErrors errors={form.errors} />
+                <FormErrors errors={form.errors} />
 
-                    <SheetFooter className="justify-between">
-                        <span className="truncate text-xs text-muted-foreground">
-                            {activeEnv && `In ${activeEnv.name}`}
-                        </span>
-                        <Button
-                            type="submit"
-                            disabled={!data.name.trim() || form.processing}
-                            className="ml-auto min-w-32"
-                        >
-                            {form.processing ? 'Creating…' : `Create ${meta.noun}`}
-                        </Button>
-                    </SheetFooter>
-                </form>
-            </SheetContent>
-        </Sheet>
+                <SheetFooter className="justify-between">
+                    <span className="truncate text-xs text-muted-foreground">
+                        {activeEnv && `In ${activeEnv.name}`}
+                    </span>
+                    <Button type="submit" disabled={!data.name.trim() || form.processing} className="ml-auto min-w-32">
+                        {form.processing ? 'Creating…' : `Create ${meta.noun}`}
+                    </Button>
+                </SheetFooter>
+            </form>
+        </>
     );
 }
 
-function CreateDatabaseSheet({
-    open,
+function CreateDatabaseForm({
     project,
     activeEnv,
     environments,
     servers,
     vaultProviders,
     onClose,
-}: CreateProps & { environments: Named[]; vaultProviders: Named[] }) {
+}: Omit<CreateProps, 'open'> & {
+    environments: Named[];
+    vaultProviders: Named[];
+}) {
     const [stepIdx, setStepIdx] = useState(0);
     const [reached, setReached] = useState(0);
     const [plan, setPlan] = useState('small');
@@ -377,225 +389,223 @@ function CreateDatabaseSheet({
     ];
 
     return (
-        <Sheet open={open} onOpenChange={(o) => !o && onClose()}>
-            <SheetContent>
-                <SheetHeader className="flex-row items-center gap-3 pe-14">
-                    <span className="flex size-10 shrink-0 items-center justify-center rounded-lg border bg-card">
-                        <Database className="size-5" />
-                    </span>
-                    <div className="flex min-w-0 flex-col gap-1">
-                        <SheetTitle>New database</SheetTitle>
-                        <SheetDescription>Run a managed database container.</SheetDescription>
-                    </div>
-                </SheetHeader>
+        <>
+            <SheetHeader className="flex-row items-center gap-3 pe-14">
+                <span className="flex size-10 shrink-0 items-center justify-center rounded-lg border bg-card">
+                    <Database className="size-5" />
+                </span>
+                <div className="flex min-w-0 flex-col gap-1">
+                    <SheetTitle>New database</SheetTitle>
+                    <SheetDescription>Run a managed database container.</SheetDescription>
+                </div>
+            </SheetHeader>
 
-                <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
-                    <div className="flex-1 overflow-y-auto px-6 py-5">
-                        <StepTimeline steps={steps} idx={stepIdx} reached={reached} onJump={setStepIdx}>
-                            {stepIdx === 0 && (
-                                <div className="grid grid-cols-3 gap-2.5">
-                                    {DB_KINDS.map((k) => {
-                                        const selected = data.db_kind === k.id;
-                                        return (
-                                            <button
-                                                key={k.id}
-                                                type="button"
-                                                title={k.label}
-                                                aria-label={k.label}
-                                                aria-pressed={selected}
-                                                onClick={() => pickEngine(k)}
-                                                style={{ '--accent': k.accent } as CSSProperties}
+            <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
+                <div className="flex-1 overflow-y-auto px-6 py-5">
+                    <StepTimeline steps={steps} idx={stepIdx} reached={reached} onJump={setStepIdx}>
+                        {stepIdx === 0 && (
+                            <div className="grid grid-cols-3 gap-2.5">
+                                {DB_KINDS.map((k) => {
+                                    const selected = data.db_kind === k.id;
+                                    return (
+                                        <button
+                                            key={k.id}
+                                            type="button"
+                                            title={k.label}
+                                            aria-label={k.label}
+                                            aria-pressed={selected}
+                                            onClick={() => pickEngine(k)}
+                                            style={{ '--accent': k.accent } as CSSProperties}
+                                            className={cn(
+                                                'group relative flex h-24 cursor-pointer items-center justify-center overflow-hidden rounded-xl border bg-card transition-all duration-200 outline-none focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.97]',
+                                                selected
+                                                    ? 'border-[color:var(--accent)] shadow-[0_0_0_1px_var(--accent),0_6px_20px_-8px_var(--accent)]'
+                                                    : 'hover:-translate-y-0.5 hover:border-[color:color-mix(in_srgb,var(--accent)_45%,transparent)]',
+                                            )}
+                                        >
+                                            <span
+                                                aria-hidden
                                                 className={cn(
-                                                    'group relative flex h-24 cursor-pointer items-center justify-center overflow-hidden rounded-xl border bg-card transition-all duration-200 outline-none focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.97]',
-                                                    selected
-                                                        ? 'border-[color:var(--accent)] shadow-[0_0_0_1px_var(--accent),0_6px_20px_-8px_var(--accent)]'
-                                                        : 'hover:-translate-y-0.5 hover:border-[color:color-mix(in_srgb,var(--accent)_45%,transparent)]',
+                                                    'pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_40%,color-mix(in_srgb,var(--accent)_22%,transparent),transparent_70%)] transition-opacity duration-200',
+                                                    selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100',
                                                 )}
-                                            >
+                                            />
+                                            <k.icon className="relative size-11 transition-transform duration-200 group-hover:scale-110" />
+                                            {selected && (
                                                 <span
                                                     aria-hidden
-                                                    className={cn(
-                                                        'pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_40%,color-mix(in_srgb,var(--accent)_22%,transparent),transparent_70%)] transition-opacity duration-200',
-                                                        selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100',
-                                                    )}
-                                                />
-                                                <k.icon className="relative size-11 transition-transform duration-200 group-hover:scale-110" />
-                                                {selected && (
-                                                    <span
-                                                        aria-hidden
-                                                        className="absolute end-1.5 top-1.5 flex size-4 items-center justify-center rounded-full bg-[color:var(--accent)] text-white"
-                                                    >
-                                                        <Check className="size-2.5" strokeWidth={3} />
-                                                    </span>
-                                                )}
-                                            </button>
-                                        );
-                                    })}
-                                </div>
-                            )}
-
-                            {stepIdx === 1 && (
-                                <div className="flex flex-col gap-5">
-                                    <ServerSelect
-                                        servers={servers}
-                                        value={data.server_id}
-                                        onValueChange={(v) => setData('server_id', v)}
-                                    />
-
-                                    <WizardField label="Size" hint="You can change this later in service settings.">
-                                        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                                            {SIZES.map((s) => (
-                                                <button
-                                                    key={s.id}
-                                                    type="button"
-                                                    aria-pressed={plan === s.id}
-                                                    onClick={() => setPlan(s.id)}
-                                                    className={cn(
-                                                        'cursor-pointer rounded-lg border bg-card px-3 py-2 text-start transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
-                                                        plan === s.id
-                                                            ? 'border-foreground/70 ring-1 ring-foreground/70'
-                                                            : 'hover:border-foreground/25 hover:bg-muted/30',
-                                                    )}
+                                                    className="absolute end-1.5 top-1.5 flex size-4 items-center justify-center rounded-full bg-[color:var(--accent)] text-white"
                                                 >
-                                                    <span className="block text-[13px] font-medium text-foreground">
-                                                        {s.label}
-                                                    </span>
-                                                    <span className="block text-[11px] text-muted-foreground tabular-nums">
-                                                        {s.detail}
-                                                    </span>
-                                                </button>
-                                            ))}
-                                        </div>
-                                    </WizardField>
+                                                    <Check className="size-2.5" strokeWidth={3} />
+                                                </span>
+                                            )}
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                        )}
 
-                                    {plan === 'custom' && (
-                                        <div className="grid grid-cols-2 gap-3">
-                                            <WizardField label="vCPU">
-                                                <Input
-                                                    autoFocus
-                                                    placeholder="0.5"
-                                                    value={customCpu}
-                                                    onChange={(e) => setCustomCpu(e.target.value)}
-                                                />
-                                            </WizardField>
-                                            <WizardField label="Memory">
-                                                <Input
-                                                    placeholder="512m"
-                                                    value={customMem}
-                                                    onChange={(e) => setCustomMem(e.target.value)}
-                                                />
-                                            </WizardField>
-                                        </div>
-                                    )}
-                                </div>
-                            )}
+                        {stepIdx === 1 && (
+                            <div className="flex flex-col gap-5">
+                                <ServerSelect
+                                    servers={servers}
+                                    value={data.server_id}
+                                    onValueChange={(v) => setData('server_id', v)}
+                                />
 
-                            {last && (
-                                <div className="flex flex-col gap-4">
-                                    <WizardField label="Name" required>
-                                        <Input
-                                            autoFocus
-                                            required
-                                            maxLength={120}
-                                            placeholder="my-database"
-                                            value={data.name}
-                                            onChange={(e) => {
-                                                setNameEdited(true);
-                                                setData('name', e.target.value);
-                                            }}
-                                        />
-                                    </WizardField>
+                                <WizardField label="Size" hint="You can change this later in service settings.">
+                                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                                        {SIZES.map((s) => (
+                                            <button
+                                                key={s.id}
+                                                type="button"
+                                                aria-pressed={plan === s.id}
+                                                onClick={() => setPlan(s.id)}
+                                                className={cn(
+                                                    'cursor-pointer rounded-lg border bg-card px-3 py-2 text-start transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
+                                                    plan === s.id
+                                                        ? 'border-foreground/70 ring-1 ring-foreground/70'
+                                                        : 'hover:border-foreground/25 hover:bg-muted/30',
+                                                )}
+                                            >
+                                                <span className="block text-[13px] font-medium text-foreground">
+                                                    {s.label}
+                                                </span>
+                                                <span className="block text-[11px] text-muted-foreground tabular-nums">
+                                                    {s.detail}
+                                                </span>
+                                            </button>
+                                        ))}
+                                    </div>
+                                </WizardField>
 
-                                    {data.db_kind !== 'redis' && data.db_kind !== 'libsql' && (
-                                        <div className="grid grid-cols-2 gap-3">
-                                            <WizardField label="Database name">
-                                                <Input
-                                                    value={data.db_name}
-                                                    onChange={(e) => setData('db_name', e.target.value)}
-                                                />
-                                            </WizardField>
-                                            <WizardField label="Database user">
-                                                <Input
-                                                    value={data.db_user}
-                                                    onChange={(e) => setData('db_user', e.target.value)}
-                                                />
-                                            </WizardField>
-                                        </div>
-                                    )}
-                                    {data.db_kind !== 'libsql' && (
-                                        <WizardField label="Password">
+                                {plan === 'custom' && (
+                                    <div className="grid grid-cols-2 gap-3">
+                                        <WizardField label="vCPU">
                                             <Input
-                                                type="password"
-                                                autoComplete="new-password"
-                                                placeholder={
-                                                    data.db_kind === 'redis' || data.db_kind === 'mongodb'
-                                                        ? undefined
-                                                        : 'Leave blank to generate one'
-                                                }
-                                                value={data.db_password}
-                                                onChange={(e) => setData('db_password', e.target.value)}
+                                                autoFocus
+                                                placeholder="0.5"
+                                                value={customCpu}
+                                                onChange={(e) => setCustomCpu(e.target.value)}
                                             />
                                         </WizardField>
-                                    )}
-                                    <div className="grid grid-cols-[1fr_7rem] gap-3">
-                                        <WizardField label="Docker image">
+                                        <WizardField label="Memory">
                                             <Input
-                                                value={data.image}
-                                                onChange={(e) => setData('image', e.target.value)}
-                                                className={MONO_CLS}
-                                            />
-                                        </WizardField>
-                                        <WizardField label="Port">
-                                            <Input
-                                                type="number"
-                                                placeholder={String(defaultPort)}
-                                                value={data.port}
-                                                onChange={(e) => setData('port', e.target.value)}
+                                                placeholder="512m"
+                                                value={customMem}
+                                                onChange={(e) => setCustomMem(e.target.value)}
                                             />
                                         </WizardField>
                                     </div>
+                                )}
+                            </div>
+                        )}
 
-                                    <Disclosure
-                                        title="Environment variables"
-                                        hint={envRows.length ? `${envRows.length} added` : 'None'}
-                                    >
-                                        <EnvRowsCard
-                                            rows={envRows}
-                                            onRowsChange={updateEnvRows}
-                                            fileName={`${data.name.trim() || 'database'}.env`}
-                                        />
-                                        {vaultProviders.length > 0 && (
-                                            <p className="text-xs text-muted-foreground">
-                                                Vault secrets syntax supported: KEY=vault://secret/path
-                                            </p>
-                                        )}
-                                    </Disclosure>
+                        {last && (
+                            <div className="flex flex-col gap-4">
+                                <WizardField label="Name" required>
+                                    <Input
+                                        autoFocus
+                                        required
+                                        maxLength={120}
+                                        placeholder="my-database"
+                                        value={data.name}
+                                        onChange={(e) => {
+                                            setNameEdited(true);
+                                            setData('name', e.target.value);
+                                        }}
+                                    />
+                                </WizardField>
 
-                                    <Disclosure title="Description" hint={data.description || 'Optional'}>
-                                        <textarea
-                                            rows={2}
-                                            aria-label="Description"
-                                            placeholder="What is this service for?"
-                                            value={data.description}
-                                            onChange={(e) => setData('description', e.target.value)}
-                                            className={cn(INPUT_SURFACE_CLS, 'h-auto')}
+                                {data.db_kind !== 'redis' && data.db_kind !== 'libsql' && (
+                                    <div className="grid grid-cols-2 gap-3">
+                                        <WizardField label="Database name">
+                                            <Input
+                                                value={data.db_name}
+                                                onChange={(e) => setData('db_name', e.target.value)}
+                                            />
+                                        </WizardField>
+                                        <WizardField label="Database user">
+                                            <Input
+                                                value={data.db_user}
+                                                onChange={(e) => setData('db_user', e.target.value)}
+                                            />
+                                        </WizardField>
+                                    </div>
+                                )}
+                                {data.db_kind !== 'libsql' && (
+                                    <WizardField label="Password">
+                                        <Input
+                                            type="password"
+                                            autoComplete="new-password"
+                                            placeholder={
+                                                data.db_kind === 'redis' || data.db_kind === 'mongodb'
+                                                    ? undefined
+                                                    : 'Leave blank to generate one'
+                                            }
+                                            value={data.db_password}
+                                            onChange={(e) => setData('db_password', e.target.value)}
                                         />
-                                    </Disclosure>
+                                    </WizardField>
+                                )}
+                                <div className="grid grid-cols-[1fr_7rem] gap-3">
+                                    <WizardField label="Docker image">
+                                        <Input
+                                            value={data.image}
+                                            onChange={(e) => setData('image', e.target.value)}
+                                            className={MONO_CLS}
+                                        />
+                                    </WizardField>
+                                    <WizardField label="Port">
+                                        <Input
+                                            type="number"
+                                            placeholder={String(defaultPort)}
+                                            value={data.port}
+                                            onChange={(e) => setData('port', e.target.value)}
+                                        />
+                                    </WizardField>
                                 </div>
-                            )}
-                        </StepTimeline>
-                    </div>
 
-                    <FormErrors errors={form.errors} />
+                                <Disclosure
+                                    title="Environment variables"
+                                    hint={envRows.length ? `${envRows.length} added` : 'None'}
+                                >
+                                    <EnvRowsCard
+                                        rows={envRows}
+                                        onRowsChange={updateEnvRows}
+                                        fileName={`${data.name.trim() || 'database'}.env`}
+                                    />
+                                    {vaultProviders.length > 0 && (
+                                        <p className="text-xs text-muted-foreground">
+                                            Vault secrets syntax supported: KEY=vault://secret/path
+                                        </p>
+                                    )}
+                                </Disclosure>
 
-                    <SheetFooter className="justify-between">
-                        <span />
-                        <Button type="submit" disabled={!canContinue || form.processing} className="min-w-32">
-                            {!last ? 'Continue' : form.processing ? 'Creating…' : 'Create database'}
-                        </Button>
-                    </SheetFooter>
-                </form>
-            </SheetContent>
-        </Sheet>
+                                <Disclosure title="Description" hint={data.description || 'Optional'}>
+                                    <textarea
+                                        rows={2}
+                                        aria-label="Description"
+                                        placeholder="What is this service for?"
+                                        value={data.description}
+                                        onChange={(e) => setData('description', e.target.value)}
+                                        className={cn(INPUT_SURFACE_CLS, 'h-auto')}
+                                    />
+                                </Disclosure>
+                            </div>
+                        )}
+                    </StepTimeline>
+                </div>
+
+                <FormErrors errors={form.errors} />
+
+                <SheetFooter className="justify-between">
+                    <span />
+                    <Button type="submit" disabled={!canContinue || form.processing} className="min-w-32">
+                        {!last ? 'Continue' : form.processing ? 'Creating…' : 'Create database'}
+                    </Button>
+                </SheetFooter>
+            </form>
+        </>
     );
 }
