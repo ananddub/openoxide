@@ -103,10 +103,10 @@ flowchart LR
 Needs Docker with the Compose plugin; pulls `dubeyanand/openoxide:latest` and runs `docker compose up -d --wait`:
 
 ```sh
-curl -sSL https://raw.githubusercontent.com/ananddub/openoxide/master/install.sh | bash -s -- --docker
+curl -sSL https://raw.githubusercontent.com/ananddub/openoxide/master/install.sh | bash
 ```
 
-Pass `--docker` (or set `OPENOXIDE_INSTALL_MODE=docker`) explicitly, because the installer defaults to a different mode on systemd hosts. Use `PORT=9000` for another port and `OPENOXIDE_VERSION=v0.1.0` to pin a release. Re-running upgrades in place and keeps your `.env` and data. Open the printed URL (default `http://<your-ip>:8000`) and register the first account.
+Docker is the default on every host, systemd included; pass `--binary` (or set `OPENOXIDE_INSTALL_MODE=binary`) to install the release binary as a systemd service instead. Use `PORT=9000` for another port and `OPENOXIDE_VERSION=v0.1.0` to pin a release. Re-running upgrades in place and keeps your `.env` and data. Open the printed URL (default `http://<your-ip>:8000`) and register the first account.
 
 ### From a checkout
 
