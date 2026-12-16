@@ -53,6 +53,8 @@ pub fn map_proxy_status(raw: &str) -> ProxyStatus {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct TraefikFileTreeNode {
     pub name: String,
+    /// What the tree shows; `name` stays the on-disk file name Traefik reads.
+    pub display_name: String,
     pub relative_path: String,
     pub node_type: &'static str,
     pub size: u64,
@@ -364,6 +366,7 @@ fn insert_tree_node(nodes: &mut Vec<TraefikFileTreeNode>, segments: &[&str], pre
     if rest.is_empty() && !entry.is_directory {
         nodes.push(TraefikFileTreeNode {
             name: head.to_string(),
+            display_name: head.to_string(),
             relative_path: rel_path,
             node_type: "file",
             size: entry.size,
@@ -388,6 +391,7 @@ fn insert_tree_node(nodes: &mut Vec<TraefikFileTreeNode>, segments: &[&str], pre
 fn directory_node(name: &str, relative_path: &str) -> TraefikFileTreeNode {
     TraefikFileTreeNode {
         name: name.to_string(),
+        display_name: name.to_string(),
         relative_path: relative_path.to_string(),
         node_type: "directory",
         size: 0,
@@ -646,4 +650,48 @@ pub async fn stream_logs(server: &Server, tail: u32, tx: mpsc::Sender<ExecStream
     } else {
         Err(format!("docker logs exited with {}", status.code().unwrap_or(1)))
     }
+}
+
+/// Relabels `openoxide-svc-{id}.yml` / `openoxide-cert-{id}.yml` as `svc-{id}-{name}.yml` so the
+/// tree says which record a file belongs to; the on-disk names are untouched.
+pub fn label_managed_files(
+    nodes: &mut [TraefikFileTreeNode],
+    services: &std::collections::HashMap<u64, String>,
+    certificates: &std::collections::HashMap<u64, String>,
+) {
+    for node in nodes {
+        label_managed_files(&mut node.children, services, certificates);
+        if node.node_type != "file" {
+            continue;
+        }
+        let managed = [
+            ("openoxide-svc-", "svc", services),
+            ("openoxide-cert-", "cert", certificates),
+        ];
+        for (prefix, label, names) in managed {
+            let Some(id) = node
+                .name
+                .strip_prefix(prefix)
+                .and_then(|rest| rest.strip_suffix(".yml"))
+            else {
+                continue;
+            };
+            if let Some(name) = id.parse::<u64>().ok().and_then(|id| names.get(&id)) {
+                node.display_name = format!("{label}-{id}-{}.yml", slug(name));
+            }
+        }
+    }
+}
+
+fn slug(name: &str) -> String {
+    let slug: String = name
+        .trim()
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    slug.split('-')
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("-")
 }

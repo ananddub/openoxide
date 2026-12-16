@@ -7,7 +7,7 @@ import type { GitProviderItem, RegistryItem, ServerItem, ServiceDetail } from '.
 export type ConfigSheet = 'env' | 'source' | 'build';
 
 /** Build settings live in the source sheet whenever the app is built from code; an image has nothing to build. */
-const buildsFromCode = (service: ServiceDetail) =>
+export const buildsFromCode = (service: ServiceDetail) =>
     service.source_type ? service.source_type !== 'DOCKER' : !service.image;
 
 export function ServiceConfigSheets({

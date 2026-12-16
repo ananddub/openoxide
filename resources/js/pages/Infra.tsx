@@ -7,6 +7,7 @@ import {
     ChevronDown,
     ChevronLeft,
     ChevronRight,
+    Check,
     Copy,
     FileCode,
     FilePlus,
@@ -22,7 +23,6 @@ import {
     RefreshCw,
     RotateCw,
     Rocket,
-    Save,
     ScrollText,
     Server as ServerIcon,
     TriangleAlert,
@@ -59,6 +59,7 @@ interface ServerItem {
 
 interface TraefikFileTreeNode {
     name: string;
+    display_name?: string;
     relative_path: string;
     node_type: 'file' | 'directory';
     size: number;
@@ -134,7 +135,11 @@ function filterTreeNodes(nodes: TraefikFileTreeNode[], query: string): TraefikFi
     const result: TraefikFileTreeNode[] = [];
     for (const node of nodes) {
         if (node.node_type === 'file') {
-            if (node.name.toLowerCase().includes(q) || node.relative_path.toLowerCase().includes(q)) {
+            if (
+                node.name.toLowerCase().includes(q) ||
+                node.display_name?.toLowerCase().includes(q) ||
+                node.relative_path.toLowerCase().includes(q)
+            ) {
                 result.push(node);
             }
         } else {
@@ -375,7 +380,9 @@ function TreeNode({
             >
                 <span className="w-3.5 shrink-0" />
                 <FileCode className={`size-3.5 shrink-0 text-muted-foreground`} />
-                <span className="truncate">{item.name}</span>
+                <span className="truncate" title={item.relative_path}>
+                    {item.display_name ?? item.name}
+                </span>
                 {item.is_readonly && <Lock aria-label="Read-only" className="ml-auto size-3 shrink-0 opacity-60" />}
             </button>
         );
@@ -412,6 +419,61 @@ function TreeNode({
                 </>
             )}
         </div>
+    );
+}
+
+interface ConfirmRequest {
+    title: string;
+    message: string;
+    confirmLabel: string;
+    destructive?: boolean;
+    onConfirm: () => void;
+}
+
+function ConfirmDialog({ request, onClose }: { request: ConfirmRequest | null; onClose: () => void }) {
+    const [shown, setShown] = useState(request);
+    useEffect(() => {
+        if (request) setShown(request);
+    }, [request]);
+
+    return (
+        <DialogPrimitive.Root open={request !== null} onOpenChange={(open) => !open && onClose()}>
+            <DialogPrimitive.Portal>
+                <DialogPrimitive.Backdrop className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px]" />
+                <DialogPrimitive.Popup className="fixed top-1/2 left-1/2 z-50 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-xl border border-border bg-card text-foreground shadow-2xl">
+                    <div className="px-6 py-5">
+                        <DialogPrimitive.Title className="text-base font-bold tracking-tight">
+                            {shown?.title}
+                        </DialogPrimitive.Title>
+                        <DialogPrimitive.Description className="mt-2 text-[13px] leading-relaxed text-muted-foreground">
+                            {shown?.message}
+                        </DialogPrimitive.Description>
+                    </div>
+                    <div className="flex justify-end gap-2 border-t border-border bg-muted/20 px-6 py-3">
+                        <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={onClose}
+                            className="h-8 rounded-lg text-[13px] font-medium"
+                        >
+                            Cancel
+                        </Button>
+                        <Button
+                            variant={shown?.destructive ? 'destructive' : 'default'}
+                            size="sm"
+                            autoFocus
+                            onClick={() => {
+                                shown?.onConfirm();
+                                onClose();
+                            }}
+                            className="h-8 rounded-lg text-[13px] font-medium"
+                        >
+                            {shown?.confirmLabel}
+                        </Button>
+                    </div>
+                </DialogPrimitive.Popup>
+            </DialogPrimitive.Portal>
+        </DialogPrimitive.Root>
     );
 }
 
@@ -575,7 +637,9 @@ function EditorTabs({
     onSelect,
     onClose,
     trailing,
+    labels,
 }: {
+    labels: Map<string, string>;
     tabs: OpenFile[];
     activePath: string | null;
     onSelect: (path: string) => void;
@@ -607,12 +671,19 @@ function EditorTabs({
         const active = Array.from(stripRef.current?.querySelectorAll<HTMLElement>('[role="tab"]') ?? []).find(
             (node) => node.title === activePath,
         );
-        active?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+        active?.scrollIntoView({
+            behavior: 'smooth',
+            block: 'nearest',
+            inline: 'nearest',
+        });
     }, [activePath, tabs.length]);
 
     const scrollByPage = (direction: -1 | 1) => {
         const el = stripRef.current;
-        el?.scrollBy({ left: direction * Math.max(el.clientWidth * 0.6, 120), behavior: 'smooth' });
+        el?.scrollBy({
+            left: direction * Math.max(el.clientWidth * 0.6, 120),
+            behavior: 'smooth',
+        });
     };
 
     const onWheel = (event: WheelEvent<HTMLDivElement>) => {
@@ -625,7 +696,8 @@ function EditorTabs({
         'flex w-7 shrink-0 cursor-pointer items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground';
 
     return (
-        <div className="flex h-9 shrink-0 items-stretch border-b border-border/60 bg-muted/30">
+        <div className="relative flex h-9 shrink-0 items-stretch bg-muted/30">
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-px bg-border/60" />
             {canScrollLeft && (
                 <button
                     type="button"
@@ -650,10 +722,10 @@ function EditorTabs({
                         <div
                             key={tab.path}
                             onAuxClick={(event) => event.button === 1 && onClose(tab)}
-                            className={`group flex h-full shrink-0 items-center border-r border-b border-r-border/60 pr-1.5 text-[13px] ${
+                            className={`group flex h-full shrink-0 items-center border-r border-r-border/60 pr-1.5 text-[13px] ${
                                 active
-                                    ? 'border-b-card bg-card font-medium text-foreground'
-                                    : 'border-b-transparent text-muted-foreground hover:text-foreground'
+                                    ? 'relative z-10 bg-card font-medium text-foreground'
+                                    : 'text-muted-foreground hover:text-foreground'
                             }`}
                         >
                             <button
@@ -665,7 +737,7 @@ function EditorTabs({
                                 className="flex h-full cursor-pointer items-center gap-1.5 pr-1.5 pl-3"
                             >
                                 <FileCode className="size-3.5 text-muted-foreground" />
-                                {fileName(tab.path)}
+                                {labels.get(tab.path) ?? fileName(tab.path)}
                                 {tab.state === 'ready' && (tab.readOnly || tab.locked) && (
                                     <Lock aria-label="Locked" className="size-3 opacity-60" />
                                 )}
@@ -750,6 +822,7 @@ export default function Infra({
     const [isLogsOpen, setIsLogsOpen] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
     const [pendingAction, setPendingAction] = useState<'restart' | 'apply' | null>(null);
+    const [confirmRequest, setConfirmRequest] = useState<ConfirmRequest | null>(null);
 
     // Every load gets a new tab id, so a response for a closed or reloaded tab changes nothing.
     const lastTabId = useRef(0);
@@ -777,7 +850,20 @@ export default function Infra({
     };
 
     const closeTab = (closing: OpenFile) => {
-        if (isModified(closing) && !window.confirm(`Discard your unsaved changes to ${closing.path}?`)) return;
+        if (isModified(closing)) {
+            setConfirmRequest({
+                title: 'Discard changes?',
+                message: `Your unsaved changes to ${closing.path} will be lost.`,
+                confirmLabel: 'Discard',
+                destructive: true,
+                onConfirm: () => removeTab(closing),
+            });
+            return;
+        }
+        removeTab(closing);
+    };
+
+    const removeTab = (closing: OpenFile) => {
         const index = tabs.findIndex((tab) => tab.id === closing.id);
         const rest = tabs.filter((tab) => tab.id !== closing.id);
         setTabs(rest);
@@ -788,7 +874,18 @@ export default function Infra({
         const removeListener = router.on('before', (event) => {
             const { method, prefetch } = event.detail.visit;
             if (method === 'get' && !prefetch && dirtyRef.current) {
-                return window.confirm('Discard your unsaved changes?');
+                const { url } = event.detail.visit;
+                setConfirmRequest({
+                    title: 'Discard changes?',
+                    message: 'You have unsaved editor changes that will be lost if you leave this page.',
+                    confirmLabel: 'Discard and leave',
+                    destructive: true,
+                    onConfirm: () => {
+                        dirtyRef.current = false;
+                        router.visit(url.href);
+                    },
+                });
+                return false;
             }
         });
         const warn = (event: BeforeUnloadEvent) => {
@@ -1044,8 +1141,15 @@ export default function Infra({
             action === 'restart'
                 ? `Restart Traefik on ${selectedServer.name}? Traffic is interrupted briefly.${unsaved}`
                 : `Apply Traefik on ${selectedServer.name}? The container is recreated and traefik.yml is rewritten from the last saved version, or the default template if none was saved here. The old file is kept as traefik.yml.bak.${unsaved}`;
-        if (!window.confirm(question)) return;
+        setConfirmRequest({
+            title: action === 'restart' ? 'Restart Traefik?' : 'Apply Traefik?',
+            message: question,
+            confirmLabel: action === 'restart' ? 'Restart' : 'Apply',
+            onConfirm: () => submitProxyAction(action, selectedServer),
+        });
+    };
 
+    const submitProxyAction = (action: 'restart' | 'apply', selectedServer: ServerItem) => {
         const data =
             action === 'apply'
                 ? {
@@ -1074,6 +1178,15 @@ export default function Infra({
         });
     };
 
+    const tabLabels = useMemo(
+        () =>
+            new Map(
+                flattenFiles(fileTree).flatMap((node) =>
+                    node.display_name ? [[node.relative_path, node.display_name] as const] : [],
+                ),
+            ),
+        [fileTree],
+    );
     const filteredTree = useMemo(() => filterTreeNodes(fileTree, searchFilter), [fileTree, searchFilter]);
 
     const draftInput = (level: number) =>
@@ -1266,6 +1379,7 @@ export default function Infra({
 
                         <div className="flex min-h-[450px] min-w-0 flex-1 flex-col overflow-hidden">
                             <EditorTabs
+                                labels={tabLabels}
                                 tabs={tabs}
                                 activePath={activePath}
                                 onSelect={showFile}
@@ -1390,7 +1504,7 @@ export default function Infra({
                                         </Button>
                                         <Button
                                             type="button"
-                                            variant={isDirty ? 'default' : 'ghost'}
+                                            variant="ghost"
                                             size="icon"
                                             onClick={handleSave}
                                             disabled={isSaving || !isDirty || file?.readOnly}
@@ -1398,14 +1512,14 @@ export default function Infra({
                                             title="Save file (⌘S)"
                                             className={
                                                 isDirty
-                                                    ? 'size-7 rounded-md'
+                                                    ? 'size-7 rounded-md border border-border bg-muted/60 text-foreground hover:bg-muted'
                                                     : 'size-7 rounded-md text-muted-foreground hover:text-foreground'
                                             }
                                         >
                                             {isSaving ? (
                                                 <RefreshCw className="size-3.5 animate-spin" />
                                             ) : (
-                                                <Save className="size-3.5" />
+                                                <Check className="size-3.5" />
                                             )}
                                         </Button>
                                     </>
@@ -1454,11 +1568,25 @@ export default function Infra({
                                             onChange={(content) => patchTab(tab.id, { content })}
                                             onSave={handleSave}
                                             readOnly={tab.readOnly || tab.locked}
+                                            readOnlyHint={
+                                                tab.readOnly
+                                                    ? 'Read-only file. It is managed by OpenOxide and cannot be edited here.'
+                                                    : 'File is locked. Unlock it from the toolbar to edit.'
+                                            }
                                             lint={!tab.skipValidation && /\.ya?ml$/.test(tab.path)}
                                             placeholder="# Empty YAML configuration"
                                             className="absolute inset-0 min-h-0"
                                             status={
-                                                <span className="flex items-center gap-1">
+                                                <span
+                                                    className="flex items-center gap-1"
+                                                    title={
+                                                        tab.readOnly
+                                                            ? 'Read-only file managed by OpenOxide'
+                                                            : tab.locked
+                                                              ? 'Locked. Unlock it from the toolbar to edit'
+                                                              : 'Editable'
+                                                    }
+                                                >
                                                     {tab.readOnly || tab.locked ? (
                                                         <Lock className="size-3" />
                                                     ) : (
@@ -1472,6 +1600,8 @@ export default function Infra({
                                 ))}
                         </div>
                     </div>
+
+                    <ConfirmDialog request={confirmRequest} onClose={() => setConfirmRequest(null)} />
 
                     {isDiffOpen && file?.state === 'ready' && (
                         <TraefikDiffModal

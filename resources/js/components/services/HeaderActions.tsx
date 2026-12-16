@@ -22,6 +22,7 @@ import {
     DropdownMenuTrigger,
 } from '../ui/dropdown';
 import { CancelDeploymentButton } from './CancelDeploymentButton';
+import { buildsFromCode } from './ServiceConfigSheets';
 import type { ServiceDetail } from './types';
 
 interface HeaderActionsProps {
@@ -75,7 +76,7 @@ export function HeaderActions({
 
     const item = 'cursor-pointer gap-2';
     const editSource = service.kind !== 'database' ? onOpenSource : undefined;
-    const editBuild = service.kind === 'app' ? onOpenBuild : undefined;
+    const editBuild = service.kind === 'app' && !buildsFromCode(service) ? onOpenBuild : undefined;
     const editCredentials = service.kind === 'database' ? onOpenCredentials : undefined;
 
     return (

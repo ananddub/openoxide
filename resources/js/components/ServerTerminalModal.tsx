@@ -1,7 +1,7 @@
 import { FitAddon } from '@xterm/addon-fit';
 import { type ITheme, Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
-import { Eraser, RotateCw, Terminal as TerminalIcon, X } from 'lucide-react';
+import { Eraser, Maximize2, Minimize2, RotateCw, Terminal as TerminalIcon, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from './ui/button';
 import { SearchSelect } from './ui/search-select';
@@ -109,18 +109,25 @@ export function ServerTerminalModal({
         return () => window.clearTimeout(timer);
     }, []);
 
+    const [expanded, setExpanded] = useState(false);
+
     return (
         <Sheet open={server !== null && ready} onOpenChange={(open) => !open && onClose()}>
             <SheetContent
                 side="right"
                 showCloseButton={false}
-                className="w-full gap-0 overflow-hidden sm:data-[side=right]:max-w-[920px]"
+                className={cn(
+                    'w-full gap-0 overflow-hidden transition-[translate,opacity,max-width] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none',
+                    expanded ? 'sm:data-[side=right]:max-w-[calc(100vw-1.5rem)]' : 'sm:data-[side=right]:max-w-[920px]',
+                )}
             >
                 {shown && (
                     <TerminalSession
                         key={shown.key}
                         server={shown.server}
                         container={shown.container}
+                        expanded={expanded}
+                        onToggleExpanded={() => setExpanded((v) => !v)}
                         onClose={onClose}
                     />
                 )}
@@ -132,10 +139,14 @@ export function ServerTerminalModal({
 function TerminalSession({
     server,
     container,
+    expanded,
+    onToggleExpanded,
     onClose,
 }: {
     server: ServerTarget;
     container: ContainerTarget | null;
+    expanded: boolean;
+    onToggleExpanded: () => void;
     onClose: () => void;
 }) {
     const containerRef = useRef<HTMLDivElement | null>(null);
@@ -149,6 +160,16 @@ function TerminalSession({
 
     const serverId = server.id;
     const containerId = container?.id;
+
+    const fitRef = useRef<FitAddon | null>(null);
+
+    // Refit once the width transition (300ms) has fully settled.
+    useEffect(() => {
+        const timer = window.setTimeout(() => {
+            if (containerRef.current && containerRef.current.clientWidth > 0) fitRef.current?.fit();
+        }, 320);
+        return () => window.clearTimeout(timer);
+    }, [expanded]);
 
     useEffect(() => {
         if (!containerRef.current) return;
@@ -170,6 +191,7 @@ function TerminalSession({
         termRef.current = term;
         const fit = new FitAddon();
         term.loadAddon(fit);
+        fitRef.current = fit;
         term.open(containerRef.current);
         const safeFit = () => {
             if (containerRef.current && containerRef.current.clientWidth > 0) fit.fit();
@@ -177,6 +199,11 @@ function TerminalSession({
         safeFit();
         // The sheet is still sliding in on first paint; refit once it settles.
         const settle = window.setTimeout(safeFit, 350);
+        const sheet = surface.closest<HTMLElement>('[data-slot="sheet-content"]');
+        const onSheetTransitionEnd = (event: TransitionEvent) => {
+            if (event.target === sheet && event.propertyName === 'max-width') safeFit();
+        };
+        sheet?.addEventListener('transitionend', onSheetTransitionEnd);
         term.focus();
 
         const encoder = new TextEncoder();
@@ -274,6 +301,7 @@ function TerminalSession({
         return () => {
             cancelled = true;
             window.clearTimeout(settle);
+            sheet?.removeEventListener('transitionend', onSheetTransitionEnd);
             resizeObserver.disconnect();
             themeObserver.disconnect();
             termRef.current = null;
@@ -317,6 +345,17 @@ function TerminalSession({
                                 : `Host shell · ${target}`}
                         </SheetDescription>
                     </div>
+                    <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        onClick={onToggleExpanded}
+                        aria-label={expanded ? 'Restore terminal' : 'Expand terminal'}
+                        title={expanded ? 'Restore terminal' : 'Expand terminal'}
+                        className="hidden sm:inline-flex"
+                    >
+                        {expanded ? <Minimize2 /> : <Maximize2 />}
+                    </Button>
                     <Button type="button" variant="ghost" size="icon-sm" onClick={onClose} aria-label="Close terminal">
                         <X />
                     </Button>

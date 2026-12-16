@@ -16,7 +16,7 @@ use crate::http::dto::errors::ApiError;
 use crate::http::dto::infra::{
     ApplyProxyInput, InfraQuery, TraefikFileContentQuery, TraefikFileInput, UpdateProxyConfigInput,
 };
-use crate::models::{ProxyStatus, Server, ServerPolicy, User};
+use crate::models::{Certificate, ProxyStatus, Server, ServerPolicy, Service, User};
 use crate::services::agent::types::{TRAEFIK_CONTAINER_DIR, TRAEFIK_HOST_DIR, render_traefik_config};
 use crate::services::proxy::{self, ProxyLifecycle};
 
@@ -83,7 +83,19 @@ pub async fn files(
     user.authorize(ServerPolicy::view, &server).await?;
 
     match proxy::list_files(&server).await {
-        Ok(files) => Ok((StatusCode::OK, Json(json!({ "files": files })))),
+        Ok(mut files) => {
+            let services = Service::query().filter(Service::server_id.eq(server.id)).get().await?;
+            let certificates = Certificate::query()
+                .filter(Certificate::server_id.eq(server.id))
+                .get()
+                .await?;
+            proxy::label_managed_files(
+                &mut files,
+                &services.into_iter().map(|s| (s.id, s.name)).collect(),
+                &certificates.into_iter().map(|c| (c.id, c.name)).collect(),
+            );
+            Ok((StatusCode::OK, Json(json!({ "files": files }))))
+        }
         Err(error) => Err(failed(error)),
     }
 }

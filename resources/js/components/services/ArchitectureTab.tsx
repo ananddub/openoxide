@@ -11,7 +11,7 @@ import type { CanvasNode } from './ArchitectureCanvas';
 import { BackupSheet } from './BackupSheet';
 import { DomainSheet } from './DomainSheet';
 import { ScheduleSheet } from './ScheduleSheet';
-import { type ConfigSheet, ServiceConfigSheets } from './ServiceConfigSheets';
+import { buildsFromCode, type ConfigSheet, ServiceConfigSheets } from './ServiceConfigSheets';
 import { type NodeAction, ServiceNodeSheet } from './ServiceNodeSheet';
 import type {
     DestinationItem,
@@ -190,7 +190,7 @@ export function ArchitectureTab({
             'source',
             service.kind === 'database' ? 'Credentials' : service.kind === 'compose' ? 'Compose File' : 'Source',
         );
-        if (service.kind === 'app') config('build', 'Build');
+        if (service.kind === 'app' && !buildsFromCode(service)) config('build', 'Build');
         if (service.kind !== 'database') {
             actions.push({
                 icon: 'domain',
