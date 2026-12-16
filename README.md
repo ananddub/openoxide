@@ -15,10 +15,12 @@ OpenOxide is built on [Laravel for Rust](https://laravel.com/rust/docs) with an 
 
 | | |
 | --- | --- |
-| **~37 MiB RAM** | The whole panel (web server, queue worker, scheduler, Reverb) runs as one `serve:all` process in one production container, versus heavy Node/JS panels. |
-| **~3 MB agent** | `openoxide-host` is a static `musl` binary that runs as a systemd service on each managed server. |
+| **Single panel process** | Web server, queue worker, scheduler and Reverb (WebSocket) run together as one `serve:all` process in the production container. |
+| **Static Rust agent** | `openoxide-host` is a static `musl` binary (5.8 MB for the x86_64 `agent` profile build, measured locally) that runs as a systemd service on each managed server. |
 | **NAT-friendly** | Hosts talk to the panel over mTLS gRPC, dialed directly or through an outbound tunnel. SSH is the bootstrap and fallback. |
 | **Typed, not stringly** | Remote operations go through typed builders (`crates/os`, `crates/builder`) instead of hand-written shell strings. |
+
+**Stack:** Rust 1.99 (edition 2024) with [Laravel for Rust](https://laravel.com/rust/docs) 0.4 and Axum, SQLite (the only driver compiled into this build), Inertia + React 19 + TypeScript + Tailwind, `@xyflow/react` for the topology canvas, CodeMirror for the editors, xterm.js for the terminal, Traefik on managed servers.
 
 ## Architecture
 
@@ -79,7 +81,9 @@ flowchart LR
 | **Secrets** | Vault providers for secret references, SSH key management. |
 | **S3 backups** | Service backups to S3-compatible destinations. |
 | **Schedules** | Scoped schedules with run history and cancellation. |
-| **Topology canvas** | See projects, services and servers and how they connect. |
+| **Projects & environments** | Group services into projects with environments and per-environment variables. |
+| **Topology canvas** | Live architecture canvas of a stack's services, domains, volume backups and schedules. Right-click a node for Open, View Logs and Open Terminal; runtime icons are shown per service. |
+| **Traefik `/infra` editor** | Browse and edit Traefik configuration files on each server from the panel. |
 | **Analytics** | Per-service access-log analytics (with GeoIP) and live server metrics. |
 | **Servers** | One-click setup, live metrics, browser terminal (gRPC shell, SSH PTY fallback). |
 | **Notifications** | 12 channels: Slack, Telegram, Discord, Lark, SMTP, Resend, Gotify, ntfy, Mattermost, Pushover, Telnyx SMS, custom webhooks. |
@@ -87,25 +91,22 @@ flowchart LR
 | **Audit log** | Recorded actions with configurable retention. |
 
 ![OpenOxide stack architecture topology canvas showing services, domains, volume backups, and schedules](docs/screenshots/architecture.png)
-*Live stack architecture canvas showing services, domains, volume backups, and schedules.*
+*Stack architecture canvas showing services, domains, volume backups, and schedules.*
+
+![Right-click menu on the architecture canvas opening logs and a terminal](docs/screenshots/architecture-rightclick-demo.gif)
+*Right-clicking a service on the canvas to open its logs or a terminal.*
 
 ## Quick Start
 
 ### One-line install
 
-Binary + systemd (Linux with systemd; downloads the latest GitHub Release, verifies its sha256, installs to `/opt/openoxide`, creates `.env` with a random `APP_KEY`, migrates, and starts the `openoxide` service):
-
-```sh
-curl -sSL https://raw.githubusercontent.com/ananddub/openoxide/master/install.sh | bash -s -- --binary
-```
-
-Docker (needs Docker with the Compose plugin; pulls `dubeyanand/openoxide:latest` and runs `docker compose up -d --wait`):
+Needs Docker with the Compose plugin; pulls `dubeyanand/openoxide:latest` and runs `docker compose up -d --wait`:
 
 ```sh
 curl -sSL https://raw.githubusercontent.com/ananddub/openoxide/master/install.sh | bash -s -- --docker
 ```
 
-Without a flag, the installer picks binary on systemd hosts and Docker otherwise (`OPENOXIDE_INSTALL_MODE=docker|binary` also works). Use `PORT=9000` for another port and `OPENOXIDE_VERSION=v0.1.0` to pin a release. Re-running upgrades in place and keeps your `.env` and data. Open the printed URL (default `http://<your-ip>:8000`) and register the first account.
+Pass `--docker` (or set `OPENOXIDE_INSTALL_MODE=docker`) explicitly, because the installer defaults to a different mode on systemd hosts. Use `PORT=9000` for another port and `OPENOXIDE_VERSION=v0.1.0` to pin a release. Re-running upgrades in place and keeps your `.env` and data. Open the printed URL (default `http://<your-ip>:8000`) and register the first account.
 
 ### From a checkout
 
