@@ -176,6 +176,7 @@ async fn tls_wrap(
     addr: &str,
     mtls: Option<&TunnelMtls>,
 ) -> Result<tokio_rustls::client::TlsStream<TcpStream>, String> {
+    let _ = tokio_rustls::rustls::crypto::ring::default_provider().install_default();
     let host = addr.rsplit_once(':').map_or(addr, |(h, _)| h).trim_matches(['[', ']']);
     let host = mtls.and_then(|m| m.server_name.as_deref()).unwrap_or(host);
     let name = tokio_rustls::rustls::pki_types::ServerName::try_from(host.to_string()).map_err(|e| e.to_string())?;

@@ -432,7 +432,7 @@ pub struct SaveServiceBackup {
     pub database_name: Option<String>,
     #[validate(ComposeServiceName)]
     pub compose_service: Option<String>,
-    #[validate(required_with(compose_service), one_of("postgres", "mysql", "mariadb", "mongo"))]
+    #[validate(required_with(compose_service), one_of(["postgres", "mysql", "mariadb", "mongo"]))]
     pub db_type: Option<String>,
     #[validate(max_length(64))]
     pub db_user: Option<String>,
@@ -515,7 +515,7 @@ pub struct SaveServiceDrop {
 pub struct BulkServiceAction {
     #[validate(required)]
     pub ids: Vec<u64>,
-    #[validate(required, one_of("deploy", "restart", "stop"))]
+    #[validate(required, one_of(["deploy", "restart", "stop"]))]
     pub action: String,
 }
 

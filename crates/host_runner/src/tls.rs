@@ -15,6 +15,7 @@ fn read(path: &str) -> Result<String, String> {
 
 /// Server TLS for the direct listener. A client CA makes client certificates mandatory.
 pub fn server_tls_config(cert: &str, key: &str, client_ca: Option<&str>) -> Result<ServerTlsConfig, String> {
+    let _ = tokio_rustls::rustls::crypto::ring::default_provider().install_default();
     let mut tls = ServerTlsConfig::new().identity(Identity::from_pem(read(cert)?, read(key)?));
     if let Some(ca) = client_ca {
         tls = tls.client_ca_root(Certificate::from_pem(read(ca)?));

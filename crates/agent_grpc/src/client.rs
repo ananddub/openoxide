@@ -56,6 +56,8 @@ async fn dial_direct(
     token: Option<&str>,
     mtls: Option<&ClientMtls>,
 ) -> Result<Client, tonic::transport::Error> {
+    // Other dependencies enable aws-lc-rs too, so rustls cannot pick a process default on its own.
+    let _ = tokio_rustls::rustls::crypto::ring::default_provider().install_default();
     let mut endpoint = Endpoint::from_shared(endpoint.to_string())?
         .connect_timeout(Duration::from_secs(10))
         .tcp_nodelay(true)

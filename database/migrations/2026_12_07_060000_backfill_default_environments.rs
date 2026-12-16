@@ -1,7 +1,7 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 /// Projects created before environments existed get the default one the project page used to add.
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.query(
         "INSERT INTO environments (project_id, name, description, created_at, updated_at) \
          SELECT id, 'production', 'Default production environment', created_at, updated_at FROM projects \
