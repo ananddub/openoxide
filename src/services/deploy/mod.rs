@@ -13,8 +13,10 @@ mod rollout;
 mod secrets;
 mod source;
 mod stack;
+mod stream;
 
 pub use dump::DatabaseDump;
+pub use engine::sqld_error;
 pub use options::{
     Healthcheck, LOG_DRIVERS, RESTART_POLICIES, RuntimeOptions, apply_options, is_file_name, is_volume_name,
     parse_labels, parse_networks,

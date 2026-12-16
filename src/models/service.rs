@@ -55,6 +55,7 @@ pub struct Service {
     #[serde(skip)]
     pub db_password_encrypted: Option<Encrypted<String>>,
     pub git_provider_id: Option<u64>,
+    pub ssh_key_id: Option<u64>,
     pub registry_id: Option<u64>,
     pub install_command: Option<String>,
     pub build_command: Option<String>,
@@ -72,6 +73,7 @@ pub struct Service {
     pub last_deployed_at: Option<Timestamp>,
     pub source_type: Option<String>,
     pub build_type: Option<String>,
+    pub runtime: Option<String>,
     pub build_path: Option<String>,
     /// Where the uploaded archive is kept on the application's storage disk.
     /// Where the uploaded archive is kept on the application's storage disk.
@@ -99,6 +101,14 @@ pub struct Service {
     #[default]
     pub replicas: i32,
     pub external_port: Option<i32>,
+    pub external_grpc_port: Option<i32>,
+    pub external_admin_port: Option<i32>,
+    /// libSQL: `primary`, `replica` or `standalone`.
+    #[default]
+    pub sqld_node: String,
+    pub sqld_primary_url: Option<String>,
+    #[default]
+    pub enable_namespaces: bool,
     #[default]
     pub randomize_names: bool,
     pub randomize_suffix: Option<String>,

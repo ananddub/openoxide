@@ -14,6 +14,7 @@ pub mod backup_restores;
 pub mod environment_variables;
 pub mod environments;
 pub mod service_analytics;
+pub mod service_bulk_actions;
 pub mod service_domain_validations;
 pub mod service_drops;
 pub mod service_resources;
@@ -129,7 +130,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, project: Project) ->
             services => service_views,
             servers => servers,
             environments => environment_views,
-            gitProviders => git_providers,
+            gitProviders => git_providers.into_iter().map(crate::http::handlers::git_providers::to_view).collect::<Vec<_>>(),
             registries => registries,
             vaultProviders => vault_providers,
         },

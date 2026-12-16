@@ -1,6 +1,6 @@
 import { RowMenu } from '../components/ListKit';
 import { Head, Link, router, useForm, useHttp } from '@inertiajs/react';
-import { Globe, Loader2, Plus } from 'lucide-react';
+import { ArrowDownAZ, ArrowUpDown, CalendarArrowDown, Globe, Loader2, Plus } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
 import {
     ConfirmDialog,
@@ -27,14 +27,13 @@ import {
     DNS_PROVIDER_OPTIONS,
     DNS_PROVIDERS,
     type DnsProvider,
-    inputClass,
     OVH_REGIONS,
     ProviderLogo,
     providerLabel,
     SETUP_GUIDES,
 } from '../components/shared/dns';
 import { FormErrors } from '../components/shared/FormErrors';
-import { WizardField } from '../components/shared/StepTimeline';
+import { Field, FieldRow, INPUT_CLS } from '../components/shared/FormKit';
 import { Button } from '../components/ui/button';
 import { DropdownMenuItem } from '../components/ui/dropdown';
 import { SearchSelect } from '../components/ui/search-select';
@@ -63,6 +62,7 @@ import {
     TestConnectionIcon,
     testConnectionLabel,
 } from '../components/shared/TestConnectionButton';
+import { allOption, iconOption } from '../components/shared/OptionIcons';
 
 export default function DnsProviders({
     providers,
@@ -171,7 +171,7 @@ export default function DnsProviders({
                     title="Provider"
                     value={typeFilter}
                     onChange={setTypeFilter}
-                    options={[{ value: 'all', label: 'All providers' }, ...DNS_PROVIDER_OPTIONS]}
+                    options={[allOption('all', 'All providers', Globe), ...DNS_PROVIDER_OPTIONS]}
                 />
                 <FilterMenu
                     title="Connection test"
@@ -180,12 +180,13 @@ export default function DnsProviders({
                     options={TEST_OPTIONS}
                 />
                 <ToolbarMenu
+                    icon={ArrowUpDown}
                     title="Sort by"
                     value={sort}
                     onChange={setSort}
                     options={[
-                        { value: 'newest', label: 'Newest' },
-                        { value: 'name', label: 'Name' },
+                        iconOption('newest', 'Newest', CalendarArrowDown),
+                        iconOption('name', 'Name', ArrowDownAZ),
                     ]}
                 />
                 {(search || typeFilter !== 'all' || testFilter !== 'all') && (
@@ -324,25 +325,36 @@ export default function DnsProviders({
                     </SheetHeader>
 
                     <form onSubmit={submit} autoComplete="off" className="flex min-h-0 flex-1 flex-col">
-                        <div className="flex flex-1 flex-col gap-5 overflow-y-auto px-6 py-6">
-                            <WizardField label="Provider" required>
-                                {editing ? (
-                                    <p className="text-sm text-muted-foreground">
-                                        {providerLabel(editing.provider_type)}
-                                    </p>
-                                ) : (
-                                    <SearchSelect
-                                        aria-label="Provider"
-                                        searchable
-                                        options={DNS_PROVIDER_OPTIONS}
-                                        value={form.data.provider_type}
-                                        onValueChange={(value) => {
-                                            form.setData('provider_type', value);
-                                            setCredentials({});
-                                        }}
+                        <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-6 py-6">
+                            <FieldRow>
+                                <Field label="Provider">
+                                    {editing ? (
+                                        <p className="flex h-9 items-center text-sm text-muted-foreground">
+                                            {providerLabel(editing.provider_type)}
+                                        </p>
+                                    ) : (
+                                        <SearchSelect
+                                            aria-label="Provider"
+                                            searchable
+                                            options={DNS_PROVIDER_OPTIONS}
+                                            value={form.data.provider_type}
+                                            onValueChange={(value) => {
+                                                form.setData('provider_type', value);
+                                                setCredentials({});
+                                            }}
+                                        />
+                                    )}
+                                </Field>
+                                <Field label="Name">
+                                    <input
+                                        value={form.data.name}
+                                        onChange={(e) => form.setData('name', e.target.value)}
+                                        placeholder="production-dns"
+                                        className={INPUT_CLS}
+                                        required
                                     />
-                                )}
-                            </WizardField>
+                                </Field>
+                            </FieldRow>
 
                             <div className="rounded-md border bg-muted/30 px-3 py-2.5 text-xs leading-relaxed text-muted-foreground">
                                 <p>
@@ -369,38 +381,24 @@ export default function DnsProviders({
                                 )}
                             </div>
 
-                            <WizardField label="Name" htmlFor="dns-name" required>
-                                <input
-                                    id="dns-name"
-                                    value={form.data.name}
-                                    onChange={(e) => form.setData('name', e.target.value)}
-                                    placeholder="production-dns"
-                                    className={inputClass}
-                                    required
-                                />
-                            </WizardField>
-
                             {form.data.provider_type === 'OVH' && (
-                                <WizardField label="API Region">
+                                <Field label="API Region">
                                     <SearchSelect
                                         aria-label="API Region"
-                                        options={OVH_REGIONS}
+                                        options={OVH_REGIONS.map((r) => iconOption(r.value, r.label, Globe))}
                                         value={credentials.endpoint ?? 'ovh-eu'}
                                         onValueChange={(endpoint) => setCredentials({ ...credentials, endpoint })}
                                     />
-                                </WizardField>
+                                </Field>
                             )}
 
                             {fields.map((field) => (
-                                <WizardField
+                                <Field
                                     key={field.key}
                                     label={field.label}
-                                    htmlFor={`dns-${field.key}`}
-                                    required={!editing}
                                     hint={editing && field.secret ? 'Leave blank to keep the stored value.' : undefined}
                                 >
                                     <input
-                                        id={`dns-${field.key}`}
                                         type={field.secret ? 'password' : 'text'}
                                         autoComplete={field.secret ? 'new-password' : 'off'}
                                         value={credentials[field.key] ?? ''}
@@ -410,10 +408,10 @@ export default function DnsProviders({
                                                 [field.key]: e.target.value,
                                             })
                                         }
-                                        className={inputClass}
+                                        className={INPUT_CLS}
                                         required={!editing}
                                     />
-                                </WizardField>
+                                </Field>
                             ))}
                         </div>
                         <FormErrors errors={errors} />

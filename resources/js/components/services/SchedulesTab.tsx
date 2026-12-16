@@ -1,6 +1,6 @@
 import { RowMenu } from '../ListKit';
 import { router } from '@inertiajs/react';
-import { Ban, Calendar, History, Pause, Play, Plus, Power, RefreshCw, Search } from 'lucide-react';
+import { Ban, Calendar, CircleDot, History, Pause, Play, Plus, Power, RefreshCw, Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { describeCron } from '../../lib/cron';
 import { cn } from '../../lib/utils';
@@ -27,6 +27,7 @@ import { Button } from '../ui/button';
 import { DropdownMenuItem } from '../ui/dropdown';
 import { type ScheduleItem, type ServiceDetail } from './types';
 import { DataTable, PaginationFooter, Th, Tr, Td, usePagination, CellTitle, CellIcon, StatusBadge } from '../ui/table';
+import { allOption, dotOption } from '../shared/OptionIcons';
 
 function StatusChip({ enabled }: { enabled: boolean }) {
     return (
@@ -158,9 +159,9 @@ export function SchedulesTab({ service, schedules }: { service: ServiceDetail; s
                     value={stateFilter}
                     onChange={setStateFilter}
                     options={[
-                        { value: 'all', label: 'All states' },
-                        { value: 'active', label: 'Active' },
-                        { value: 'paused', label: 'Paused' },
+                        allOption('all', 'All states', CircleDot),
+                        dotOption('active', 'Active', 'success'),
+                        dotOption('paused', 'Paused', 'muted'),
                     ]}
                 />
                 {(query || stateFilter !== 'all') && (

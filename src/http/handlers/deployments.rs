@@ -5,8 +5,10 @@ use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 
 use crate::actions;
+use crate::events::{AuditRecorded, DashboardInvalidated, DashboardScope};
 use crate::http::dto::deployments::{
-    DeployInput, DeploymentHistoryQuery, DeploymentOperation, DeploymentSummary, ListDeploymentsQuery,
+    ClearDeploymentsQuery, DeleteDeployments, DeployInput, DeploymentHistoryQuery, DeploymentLogQuery,
+    DeploymentOperation, DeploymentSummary, ListDeploymentsQuery,
 };
 use crate::http::dto::errors::ApiError;
 use crate::http::dto::pagination::{ResultList, page_size};
@@ -73,6 +75,31 @@ pub async fn show(Authenticated(user): Authenticated<User>, deployment: Deployme
     ))
 }
 
+/// The log text past byte `from`, so a follower fetches only what is new.
+pub async fn logs(
+    Authenticated(user): Authenticated<User>,
+    deployment: Deployment,
+    Query(q): Query<DeploymentLogQuery>,
+) -> laravel::Result<Json<serde_json::Value>> {
+    let service = Service::query()
+        .with(Service::project)
+        .find_or_fail(deployment.service_id)
+        .await?;
+    user.authorize(ServicePolicy::view, &service).await?;
+
+    let deployment = Deployment::query().find_or_fail(deployment.id).await?;
+    let logs = deployment.logs.unwrap_or_default();
+    let mut from = q.from.unwrap_or(0).min(logs.len());
+    while !logs.is_char_boundary(from) {
+        from += 1;
+    }
+    Ok(Json(serde_json::json!({
+        "text": &logs[from..],
+        "offset": logs.len(),
+        "done": deployment.status.is_finished(),
+    })))
+}
+
 pub async fn deploy(
     Authenticated(user): Authenticated<User>,
     service: Service,
@@ -96,6 +123,92 @@ pub async fn cancel(Authenticated(user): Authenticated<User>, deployment: Deploy
     actions::deployments::cancel(&user, &service, deployment.id).await?;
 
     Ok(Redirect::back().with("status", "Deployment cancelled."))
+}
+
+/// Active deployments are kept unless `force` cancels them first.
+pub async fn destroy(
+    Authenticated(user): Authenticated<User>,
+    deployment: Deployment,
+    Query(q): Query<ClearDeploymentsQuery>,
+) -> laravel::Result<Redirect> {
+    let service = Service::query()
+        .with(Service::project)
+        .find_or_fail(deployment.service_id)
+        .await?;
+    user.authorize(ServicePolicy::update, &service).await?;
+
+    let deployment = Deployment::query().find_or_fail(deployment.id).await?;
+    if !deployment.status.is_finished() {
+        if !q.force.unwrap_or(false) {
+            return Err(ApiError::response(
+                StatusCode::CONFLICT,
+                "deployment_active",
+                "Cancel the deployment before deleting it.",
+            ));
+        }
+        actions::deployments::cancel(&user, &service, deployment.id).await?;
+    }
+    deployment.delete().await?;
+
+    record_deleted(&user, 1, 0, Some(&service)).await;
+
+    Ok(Redirect::back().with("status", "Deployment deleted."))
+}
+
+pub async fn destroy_many(
+    Authenticated(user): Authenticated<User>,
+    Query(q): Query<ClearDeploymentsQuery>,
+    Valid(form): Valid<DeleteDeployments>,
+) -> laravel::Result<Redirect> {
+    let owned = owned_by(&user)
+        .filter(Deployment::id.is_in(&form.ids))
+        .with(Deployment::service)
+        .get()
+        .await?;
+    if owned.is_empty() {
+        return Err(ApiError::not_found());
+    }
+
+    let force = q.force.unwrap_or(false);
+    let mut deleted = 0;
+    let mut skipped = 0;
+    for deployment in owned {
+        if !deployment.status.is_finished() {
+            if !force {
+                skipped += 1;
+                continue;
+            }
+            actions::deployments::cancel(&user, &deployment.service, deployment.id).await?;
+        }
+        deployment.delete().await?;
+        deleted += 1;
+    }
+
+    record_deleted(&user, deleted, skipped, None).await;
+
+    let status = match skipped {
+        0 => format!("Deleted {deleted} deployments."),
+        _ => format!("Deleted {deleted} deployments; {skipped} active kept."),
+    };
+    Ok(Redirect::back().with("status", status))
+}
+
+async fn record_deleted(user: &User, deleted: usize, skipped: usize, service: Option<&Service>) {
+    let mut event = DashboardInvalidated::new(user.id, DashboardScope::Deployments, None);
+    if let Some(service) = service {
+        event = event.for_project(service.project_id).for_service(service.id);
+    }
+    event.after_commit().await;
+
+    AuditRecorded::emit(
+        user,
+        "deployment.deleted",
+        "deployments",
+        "service",
+        service.map(|service| service.name.as_str()),
+        Some(&format!("{deleted} deleted, {skipped} active kept")),
+    )
+    .await;
 }
 
 pub async fn api_cancel(

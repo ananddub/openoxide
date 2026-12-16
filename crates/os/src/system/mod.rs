@@ -3,6 +3,7 @@ use crate::exec::script::IntoCommand;
 
 pub mod command;
 pub mod exists;
+pub mod usage;
 
 pub use command::SystemCommandBuilder;
 pub use exists::CommandExistsBuilder;
@@ -95,5 +96,21 @@ impl<'a> SystemCli<'a> {
             "awk",
             vec!["/MemAvailable:/ { print $2 * 1024 }".into(), "/proc/meminfo".into()],
         )
+    }
+    /// The raw `/proc/stat`; `usage::parse_cpu_times` reads it.
+    pub fn cpu_times(&self) -> SystemCommandBuilder<'a> {
+        SystemCommandBuilder::new(self.executor, "cat", vec!["/proc/stat".to_string()])
+    }
+    /// The raw `/proc/meminfo`; `usage::parse_meminfo` reads it.
+    pub fn meminfo(&self) -> SystemCommandBuilder<'a> {
+        SystemCommandBuilder::new(self.executor, "cat", vec!["/proc/meminfo".to_string()])
+    }
+    /// The raw `/proc/loadavg`; `usage::parse_loadavg` reads it.
+    pub fn loadavg(&self) -> SystemCommandBuilder<'a> {
+        SystemCommandBuilder::new(self.executor, "cat", vec!["/proc/loadavg".to_string()])
+    }
+    /// The raw `/proc/uptime`; `usage::parse_proc_uptime` reads it.
+    pub fn proc_uptime(&self) -> SystemCommandBuilder<'a> {
+        SystemCommandBuilder::new(self.executor, "cat", vec!["/proc/uptime".to_string()])
     }
 }

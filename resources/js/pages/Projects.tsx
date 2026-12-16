@@ -1,6 +1,6 @@
 import { RowMenu } from '../components/ListKit';
 import { Head, router, useForm } from '@inertiajs/react';
-import { Folder, Loader2, Plus } from 'lucide-react';
+import { CircleSlash, Folder, Layers, Loader2, Plus } from 'lucide-react';
 import { type FormEvent, useMemo, useState } from 'react';
 import { DataTable, TableFooter, Td, Th, Tr, usePagination } from '../components/ui/table';
 import {
@@ -21,6 +21,7 @@ import { TagSelector, type TagItem } from '../components/shared/TagSelector';
 import { Button } from '../components/ui/button';
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '../components/ui/sheet';
 import {} from '../components/ui/table';
+import { allOption, iconOption } from '../components/shared/OptionIcons';
 
 interface Project {
     id: number;
@@ -152,9 +153,9 @@ export default function Projects({ projects, tags }: { projects: Project[]; tags
                     value={serviceFilter}
                     onChange={setServiceFilter}
                     options={[
-                        { value: 'all', label: 'All projects' },
-                        { value: 'used', label: 'With services' },
-                        { value: 'empty', label: 'Empty' },
+                        allOption('all', 'All projects', Folder),
+                        iconOption('used', 'With services', Layers),
+                        iconOption('empty', 'Empty', CircleSlash),
                     ]}
                 />
                 {(search || serviceFilter !== 'all' || selectedFilterTags.length > 0) && (

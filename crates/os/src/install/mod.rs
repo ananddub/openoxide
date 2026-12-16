@@ -75,7 +75,8 @@ impl IntoCommand for ShellInstallerBuilder<'_> {
 
         format!(
             "_openoxide_installer=$(mktemp -t openoxide-installer.XXXXXX)\n\
-if curl -fsSL {} -o \"$_openoxide_installer\" && env {}; then\n\
+printf '==> Downloading %s\\n' {0} >&2\n\
+if curl -fL --progress-bar {0} -o \"$_openoxide_installer\" && env {1}; then\n\
     rm -f \"$_openoxide_installer\"\n\
 else\n\
     _openoxide_status=$?\n\
@@ -178,7 +179,8 @@ impl IntoCommand for TarballInstallerBuilder<'_> {
 
         format!(
             "_openoxide_archive=$(mktemp -t openoxide-archive.XXXXXX)\n\
-if curl -fsSL {} -o \"$_openoxide_archive\" && tar {}; then\n\
+printf '==> Downloading %s\\n' {0} >&2\n\
+if curl -fL --progress-bar {0} -o \"$_openoxide_archive\" && tar {1}; then\n\
     rm -f \"$_openoxide_archive\"\n\
 else\n\
     _openoxide_status=$?\n\

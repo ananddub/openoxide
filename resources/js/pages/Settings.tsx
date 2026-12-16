@@ -2,7 +2,9 @@ import { Head, Link } from '@inertiajs/react';
 import {
     Bell,
     Box,
+    Boxes,
     Calendar,
+    CalendarClock,
     Check,
     ChevronDown,
     ChevronUp,
@@ -13,8 +15,10 @@ import {
     Download,
     FolderGit2,
     History,
+    Infinity as InfinityIcon,
     KeyRound,
     Layers,
+    type LucideIcon,
     Mail,
     Network,
     Rocket,
@@ -22,7 +26,7 @@ import {
     Shield,
     ShieldCheck,
     User as UserIcon,
-    type LucideIcon,
+    Users,
 } from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { AccountForms, type AccountUser } from '../components/account/AccountForms';
@@ -43,6 +47,7 @@ import { JsonCode } from '../components/shared/JsonCode';
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '../components/ui/sheet';
 import { copyText } from '../lib/clipboard';
 import { ServiceIcon, type ServiceIconSource } from '../components/shared/ServiceIcon';
+import { allOption, iconOption } from '../components/shared/OptionIcons';
 
 interface AuditLogItem {
     id: number;
@@ -621,8 +626,8 @@ export default function Settings({
                                     value={actor}
                                     onValueChange={setActor}
                                     options={[
-                                        { value: 'all', label: 'Anyone' },
-                                        ...actors.map(([who, n]) => ({ value: who, label: `${who} (${n})` })),
+                                        allOption('all', 'Anyone', Users),
+                                        ...actors.map(([who, n]) => iconOption(who, `${who} (${n})`, UserIcon)),
                                     ]}
                                 />
                                 <ToolbarMenu
@@ -631,10 +636,13 @@ export default function Settings({
                                     active={period !== 'all'}
                                     value={period}
                                     onChange={setPeriod}
-                                    options={Object.entries(PERIOD_LABELS).map(([value, label]) => ({
-                                        value: value as PeriodKey,
-                                        label,
-                                    }))}
+                                    options={Object.entries(PERIOD_LABELS).map(([value, label]) =>
+                                        iconOption(
+                                            value as PeriodKey,
+                                            label,
+                                            value === 'all' ? InfinityIcon : CalendarClock,
+                                        ),
+                                    )}
                                 />
                             </>
                         }
@@ -664,7 +672,7 @@ export default function Settings({
                             value={resource}
                             onChange={setResource}
                             options={[
-                                { value: 'all', label: 'All resources' },
+                                allOption('all', 'All resources', Boxes),
                                 ...resourceTypes.map((type) => {
                                     const { label, icon: ResourceIcon } = resourceMeta(type);
                                     return {

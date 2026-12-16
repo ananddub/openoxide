@@ -1,6 +1,17 @@
 import { Dialog as DialogPrimitive } from '@base-ui/react/dialog';
-import { ChevronDown, LayoutGrid, List, MoreVertical, Pencil, Search, Trash2, X, type LucideIcon } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import {
+    Activity,
+    ChevronDown,
+    LayoutGrid,
+    List,
+    MoreVertical,
+    Pencil,
+    Search,
+    Trash2,
+    X,
+    type LucideIcon,
+} from 'lucide-react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { statusDotClass, testStatusLabel } from '../lib/connectionTest';
 import { formatWhen, fullDate } from '../lib/deployment-format';
 import { cn } from '../lib/utils';
@@ -11,6 +22,7 @@ import {
     DropdownMenuSeparator,
     DropdownMenuTrigger,
 } from './ui/dropdown';
+import { allOption, dotOption } from './shared/OptionIcons';
 import { SearchSelect, type SearchSelectOption } from './ui/search-select';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from './ui/sheet';
 
@@ -49,7 +61,7 @@ export function Toolbar({ children, action }: { children?: ReactNode; action?: R
 }
 
 const toolbarControl =
-    'flex h-8 shrink-0 cursor-pointer items-center gap-[7px] rounded-lg border-[0.5px] border-border bg-card pr-3 pl-2.5 text-[13px] font-medium tracking-[-0.01em] whitespace-nowrap transition-colors duration-150 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring';
+    'flex h-8 shrink-0 cursor-pointer items-center gap-[7px] rounded-lg border border-border bg-card pr-3 pl-2.5 text-[13px] font-medium tracking-[-0.01em] whitespace-nowrap transition-colors duration-150 hover:border-foreground/25 hover:bg-card hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring';
 
 /** Titlebar button: leading icon, label, optional chevron when it opens a menu. */
 export function ToolbarButton({
@@ -107,7 +119,7 @@ export function SearchInput({ className, ...props }: ComponentProps<'input'>) {
             <input
                 type="search"
                 {...props}
-                className="flex h-8 w-full rounded-lg border-[0.5px] border-border bg-card pr-3 pl-8 text-[13px] font-medium tracking-[-0.01em] text-foreground transition-colors duration-150 outline-none placeholder:text-muted-foreground hover:border-foreground/25 focus:border-foreground/30"
+                className="flex h-8 w-full rounded-lg border border-border bg-card pr-3 pl-8 text-[13px] font-medium tracking-[-0.01em] text-foreground transition-colors duration-150 outline-none placeholder:text-muted-foreground hover:border-foreground/25 focus:border-foreground/30"
             />
         </div>
     );
@@ -181,10 +193,10 @@ export function ClearFilters({ onClick }: { onClick: () => void }) {
 }
 
 export const TEST_OPTIONS = [
-    { value: 'all', label: 'Any test result' },
-    { value: 'succeeded', label: 'Test passed' },
-    { value: 'failed', label: 'Test failed' },
-    { value: 'untested', label: 'Not tested' },
+    allOption('all', 'Any test result', Activity),
+    dotOption('succeeded', 'Test passed', 'success'),
+    dotOption('failed', 'Test failed', 'danger'),
+    dotOption('untested', 'Not tested', 'muted'),
 ];
 
 export function testOutcome(status?: string | null): string {
@@ -218,7 +230,7 @@ export function ToolbarSearch({
     }, [shortcut]);
 
     return (
-        <label className="flex h-8 min-w-[200px] flex-[1_1_240px] cursor-text items-center gap-2 rounded-lg border-[0.5px] border-border bg-card px-2.5 focus-within:border-foreground/40">
+        <label className="flex h-8 min-w-[200px] flex-[1_1_240px] cursor-text items-center gap-2 rounded-lg border border-border bg-card px-2.5 focus-within:border-foreground/40">
             <Search className="size-3.5 shrink-0 text-muted-foreground" />
             <input
                 ref={ref}
@@ -270,16 +282,86 @@ export function useViewMode(key: string, defaultValue: ViewMode = 'grid'): [View
     return [view, setView];
 }
 
+/**
+ * Segmented pill group with a sliding active indicator. Children must be buttons that set
+ * `data-active="true"` when selected and sit above the pill (`relative z-10`).
+ * The pill is measured from the active button so it resizes with variable-width labels.
+ */
+export function SlidingGroup({
+    className,
+    pillClassName = 'bg-muted',
+    activeKey,
+    children,
+    ...props
+}: ComponentProps<'div'> & { activeKey: string; pillClassName?: string }) {
+    const ref = useRef<HTMLDivElement>(null);
+    const [box, setBox] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
+    const [animate, setAnimate] = useState(false);
+
+    useLayoutEffect(() => {
+        const root = ref.current;
+        if (!root) return;
+        const measure = () => {
+            const active = root.querySelector<HTMLElement>('[data-active="true"]');
+            if (!active) return setBox(null);
+            setBox({
+                left: active.offsetLeft,
+                top: active.offsetTop,
+                width: active.offsetWidth,
+                height: active.offsetHeight,
+            });
+        };
+        measure();
+        const observer = new ResizeObserver(measure);
+        observer.observe(root);
+        root.querySelectorAll('button').forEach((button) => observer.observe(button));
+        return () => observer.disconnect();
+    }, [activeKey, children]);
+
+    useEffect(() => {
+        if (box && !animate) {
+            const frame = requestAnimationFrame(() => setAnimate(true));
+            return () => cancelAnimationFrame(frame);
+        }
+    }, [box, animate]);
+
+    return (
+        <div ref={ref} className={cn('relative', className)} {...props}>
+            {box && (
+                <span
+                    aria-hidden="true"
+                    className={cn(
+                        'pointer-events-none absolute rounded-md',
+                        animate &&
+                            'transition-[transform,width] duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none',
+                        pillClassName,
+                    )}
+                    style={{
+                        left: 0,
+                        top: box.top,
+                        height: box.height,
+                        width: box.width,
+                        transform: `translateX(${box.left}px)`,
+                    }}
+                />
+            )}
+            {children}
+        </div>
+    );
+}
+
 export function ViewToggle({ view, onChange }: { view: 'grid' | 'list'; onChange: (view: 'grid' | 'list') => void }) {
     const options = [
         { value: 'grid', label: 'Grid view', icon: LayoutGrid },
         { value: 'list', label: 'List view', icon: List },
     ] as const;
     return (
-        <div
+        <SlidingGroup
             role="radiogroup"
             aria-label="View"
-            className="flex h-8 shrink-0 items-center gap-0.5 rounded-lg border-[0.5px] border-border bg-muted/50 p-0.5"
+            activeKey={view}
+            pillClassName="bg-card shadow-[0_1px_1.5px_rgba(0,0,0,0.12)]"
+            className="flex h-8 shrink-0 items-center gap-0.5 rounded-lg border border-border bg-muted/50 p-0.5"
         >
             {options.map(({ value, label, icon: Icon }) => (
                 <button
@@ -287,20 +369,19 @@ export function ViewToggle({ view, onChange }: { view: 'grid' | 'list'; onChange
                     type="button"
                     role="radio"
                     aria-checked={view === value}
+                    data-active={view === value}
                     aria-label={label}
                     title={label}
                     onClick={() => onChange(value)}
                     className={cn(
-                        'flex h-6 cursor-pointer items-center rounded-md px-2 transition-colors',
-                        view === value
-                            ? 'bg-card text-foreground shadow-[0_1px_1.5px_rgba(0,0,0,0.12)]'
-                            : 'text-muted-foreground hover:text-foreground',
+                        'relative z-10 flex h-full cursor-pointer items-center rounded-md px-2 transition-colors duration-200 outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
+                        view === value ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
                     )}
                 >
                     <Icon className="size-3.5" />
                 </button>
             ))}
-        </div>
+        </SlidingGroup>
     );
 }
 
@@ -380,7 +461,7 @@ export function RowTile({ children, className }: { children: ReactNode; classNam
     return (
         <span
             className={cn(
-                'flex size-9 shrink-0 items-center justify-center rounded-lg bg-foreground/[0.05] text-foreground',
+                'flex size-9 shrink-0 items-center justify-center rounded-lg bg-foreground/[0.05] text-foreground transition-colors duration-150 group-hover:bg-foreground/[0.09]',
                 className,
             )}
         >
@@ -389,9 +470,9 @@ export function RowTile({ children, className }: { children: ReactNode; classNam
     );
 }
 
-/** Shared grid-card surface: rounded, hairline border, no shadow, border-only hover. */
+/** Grid-card surface; hover/focus styling lives in `.card-hover` (app.css). */
 export const CARD_SURFACE =
-    'group relative flex w-full min-w-0 flex-col overflow-hidden rounded-xl border border-border/70 bg-card/60 transition-colors hover:border-foreground/25';
+    'card-hover group relative flex w-full min-w-0 flex-col overflow-hidden rounded-xl border border-border/70 bg-card/60';
 
 /** Grid card — the row's counterpart. Compose with CardHeader, CardBody and CardFooter. */
 export function ViewCard({ children, className }: { children: ReactNode; className?: string }) {
@@ -469,7 +550,7 @@ export function CardFooter({
     return (
         <div
             className={cn(
-                'flex min-w-0 items-center justify-between gap-2 whitespace-nowrap border-t border-border/60 bg-muted/20 px-4 py-2 text-[11px] text-muted-foreground',
+                'flex min-w-0 items-center justify-between gap-2 whitespace-nowrap border-t border-border/60 bg-muted/20 px-4 transition-colors duration-150 group-hover:bg-muted/40 py-2 text-[11px] text-muted-foreground',
                 className,
             )}
         >
@@ -638,7 +719,7 @@ export function CardUpdated({ at, className }: { at?: string | null; className?:
         <time
             dateTime={at}
             title={`Updated ${fullDate(at)}`}
-            className={cn('pointer-events-auto ml-auto shrink-0 text-[11px] text-muted-foreground', className)}
+            className={cn('ml-auto shrink-0 text-[11px] text-muted-foreground', className)}
         >
             {formatWhen(at)}
         </time>

@@ -26,6 +26,9 @@ use crate::models::{
 use crate::services::agent as agent_service;
 use crate::services::{local_server, public_ip, ssh, terminal};
 
+/// An SSH-only server's newest sample is shown while it is this recent.
+const SSH_SAMPLE_FRESH_SECONDS: u64 = 300;
+
 pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
     local_server::ensure(&user).await?;
     let (servers, ssh_keys, schedules) = tokio::try_join!(
@@ -54,7 +57,8 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
     ))
 }
 
-/// Samples from a disconnected agent are stale, so only live servers report usage.
+/// Samples from a disconnected agent are stale, so only live servers report usage. An SSH-only
+/// server has no link to be live over; its samples count while the panel keeps recording them.
 async fn with_latest_metrics(servers: impl IntoIterator<Item = Server>) -> laravel::Result<Vec<ServerListing>> {
     let servers: Vec<Server> = servers.into_iter().collect();
     let live: Vec<u64> = servers
@@ -62,13 +66,24 @@ async fn with_latest_metrics(servers: impl IntoIterator<Item = Server>) -> larav
         .filter(|server| agent_service::is_live(server))
         .map(|server| server.id)
         .collect();
+    let sampled_over_ssh: Vec<u64> = servers
+        .iter()
+        .filter(|server| !agent_service::is_live(server))
+        .map(|server| server.id)
+        .collect();
+    let recent = agent_service::seconds_ago(SSH_SAMPLE_FRESH_SECONDS);
 
-    let newest = db::table("server_metrics")
-        .select([col("id").max()])
-        .filter(col("server_id").is_in(&live))
-        .group_by(["server_id"]);
+    let newest = |ids: &[u64]| {
+        db::table("server_metrics")
+            .select([col("id").max()])
+            .filter(col("server_id").is_in(ids))
+            .group_by(["server_id"])
+    };
     let mut metrics: HashMap<u64, ServerMetric> = ServerMetric::query()
-        .filter(ServerMetric::id.is_in(newest))
+        .filter(
+            ServerMetric::id.is_in(newest(&live))
+                | (ServerMetric::id.is_in(newest(&sampled_over_ssh)) & ServerMetric::recorded_at.gt(recent)),
+        )
         .get()
         .await?
         .into_iter()

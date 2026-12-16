@@ -28,10 +28,11 @@ use tokio_stream::wrappers::ReceiverStream;
 use crate::config::timeouts::Timeouts;
 use crate::models::{AgentCommand, AgentCommandStatus, Server, ServerTransport, SshKey};
 use crate::services::agent::commands::CommandKind;
+use crate::services::agent::session::MAX_OUTPUT_BYTES;
 use crate::services::agent::{self, AgentRegistry, grpc::shell_join};
 use crate::services::{local_server, ssh, ssh_agent};
 
-const POLL_EVERY: Duration = Duration::from_millis(500);
+const POLL_EVERY: Duration = Duration::from_millis(200);
 /// How long a queued command may wait for an agent that is not connected before it is given up on,
 /// so a host that dies mid-deployment fails the deployment instead of holding it for the full timeout.
 const OFFLINE_GRACE: Duration = Duration::from_secs(30);
@@ -222,7 +223,7 @@ impl ServerExecutor {
         if let Some(name) = container {
             // No CLI fallback: a `docker exec` terminal leaves its process running on disconnect.
             return self
-                .open_ssh_container_shell(name, cols, rows, shell.unwrap_or("sh"))
+                .open_ssh_container_shell(name, cols, rows, shell.unwrap_or("bash"))
                 .await
                 .map_err(|error| {
                     format!(
@@ -496,6 +497,8 @@ async fn exec_over_mailbox(
     let timeout = Duration::from_secs(u64::from(request.timeout_seconds.max(1)));
     let deadline = tokio::time::Instant::now() + timeout;
     let mut offline_since: Option<tokio::time::Instant> = None;
+    // How much of the output has already been streamed, so each poll sends only what is new.
+    let mut sent = Delivered::default();
     loop {
         let current = AgentCommand::query()
             .find_or_fail(command.id)
@@ -509,7 +512,7 @@ async fn exec_over_mailbox(
             let exit = current
                 .exit_code
                 .unwrap_or(i32::from(current.status != AgentCommandStatus::Succeeded));
-            let text = current.output.unwrap_or_default().into_bytes();
+            let text = new_output(current.output.as_deref(), &mut sent);
             let event = if exit == 0 {
                 ExecStreamEvent::Stdout(text)
             } else {
@@ -517,6 +520,10 @@ async fn exec_over_mailbox(
             };
             let _ = output.send(event).await;
             return Ok(exit);
+        }
+        let fresh = new_output(current.output.as_deref(), &mut sent);
+        if !fresh.is_empty() {
+            let _ = output.send(ExecStreamEvent::Stdout(fresh)).await;
         }
         if tokio::time::Instant::now() >= deadline {
             return Err(ExecError::Timeout {
@@ -541,6 +548,36 @@ async fn exec_over_mailbox(
         }
         tokio::time::sleep(POLL_EVERY).await;
     }
+}
+
+/// How much of a command's stored output has been handed on. Once the row outgrows its cap the
+/// head is dropped, so a byte offset no longer says what is new; the tail last sent finds the place.
+#[derive(Default)]
+struct Delivered {
+    len: usize,
+    tail: String,
+}
+
+const TAIL_LEN: usize = 512;
+
+/// The output not yet delivered, cut at a character boundary.
+fn new_output(output: Option<&str>, sent: &mut Delivered) -> Vec<u8> {
+    let output = output.unwrap_or_default();
+    let mut from = if output.len() >= MAX_OUTPUT_BYTES && !sent.tail.is_empty() {
+        output.rfind(sent.tail.as_str()).map_or(0, |at| at + sent.tail.len())
+    } else {
+        sent.len.min(output.len())
+    };
+    while !output.is_char_boundary(from) {
+        from += 1;
+    }
+    sent.len = output.len();
+    let mut keep = output.len().saturating_sub(TAIL_LEN);
+    while !output.is_char_boundary(keep) {
+        keep += 1;
+    }
+    sent.tail = output[keep..].to_string();
+    output[from..].as_bytes().to_vec()
 }
 
 struct CancelOnDrop {

@@ -38,6 +38,21 @@ export function deploymentTone(status: string | null | undefined): DeploymentTon
     return 'queued';
 }
 
+/** The service status a deployment implies; a running deployment is a build, never a running service. */
+export function serviceStatusForDeployment(status: string | null | undefined): string {
+    const raw = (status || '').toLowerCase();
+    switch (deploymentTone(status)) {
+        case 'running':
+            return /deploy|start/.test(raw) ? 'deploying' : 'building';
+        case 'queued':
+            return 'queued';
+        case 'failed':
+            return 'failed';
+        default:
+            return raw;
+    }
+}
+
 export function formatWhen(raw?: string | null): string {
     if (!raw) return '—';
     const ms = new Date(raw).getTime();

@@ -1,18 +1,18 @@
 import { RowMenu } from '../components/ListKit';
 import { Head, router, useHttp } from '@inertiajs/react';
 import {
-    AlertCircle,
     CheckCircle2,
     ChevronDown,
     Copy,
     ExternalLink,
+    Filter,
     GitBranch,
     KeyRound,
     Loader2,
     Plus,
     Search,
 } from 'lucide-react';
-import { type FormEvent, type ReactNode, useMemo, useState } from 'react';
+import { type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { connectionTestFeedback } from '../lib/connectionTest';
 import { copyText } from '../lib/clipboard';
 import {
@@ -47,7 +47,7 @@ import {
     GitProviderIcon,
 } from '../components/icons/GitProviderIcons';
 import { FormErrors } from '../components/shared/FormErrors';
-import { WizardField } from '../components/shared/StepTimeline';
+import { Disclosure, SHEET_INPUT_CLS, SheetField, SwitchRow } from '../components/shared/SheetFields';
 import { Button } from '../components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../components/ui/dropdown';
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '../components/ui/sheet';
@@ -63,6 +63,7 @@ import {
     Chip,
     StatusBadge,
 } from '../components/ui/table';
+import { allOption } from '../components/shared/OptionIcons';
 
 type GitProviderKind = 'github' | 'gitlab' | 'gitea' | 'bitbucket';
 
@@ -78,6 +79,10 @@ interface GitProviderItem {
     installation_id?: string | null;
     install_url?: string | null;
     client_id?: string | null;
+    account_login?: string | null;
+    account_avatar_url?: string | null;
+    account_url?: string | null;
+    account_type?: string | null;
     username?: string | null;
     workspace?: string | null;
     email?: string | null;
@@ -88,8 +93,7 @@ interface GitProviderItem {
     updated_at?: string;
 }
 
-const INPUT_CLASS =
-    'h-9 w-full rounded-md border border-input bg-card px-3 font-mono text-sm text-foreground focus:border-ring focus:outline-none';
+const INPUT_CLASS = `${SHEET_INPUT_CLS} font-mono`;
 
 const canAuthorize = (p: GitProviderItem) =>
     (p.provider_type === 'gitlab' || p.provider_type === 'gitea') &&
@@ -98,15 +102,11 @@ const canAuthorize = (p: GitProviderItem) =>
 
 const authorizeUrl = (p: GitProviderItem) => `/git-providers/${p.id}/oauth/authorize`;
 
-function Hint({ children }: { children: ReactNode }) {
-    return <p className="text-[11px] leading-snug text-muted-foreground">{children}</p>;
-}
-
 function CopyField({ id, label, value }: { id: string; label: string; value: string }) {
     const [copied, setCopied] = useState(false);
 
     return (
-        <WizardField label={label} htmlFor={id}>
+        <SheetField label={label} htmlFor={id}>
             <div className="flex gap-2">
                 <input id={id} readOnly value={value} onFocus={(e) => e.target.select()} className={INPUT_CLASS} />
                 <Button
@@ -122,7 +122,7 @@ function CopyField({ id, label, value }: { id: string; label: string; value: str
                     {copied ? <CheckCircle2 className="size-3.5" /> : <Copy className="size-3.5" />}
                 </Button>
             </div>
-        </WizardField>
+        </SheetField>
     );
 }
 
@@ -184,6 +184,31 @@ function connectionState(p: GitProviderItem): { ok: boolean; label: string } {
         return { ok: false, label: 'Not verified' };
     }
     return { ok: true, label: 'Connected' };
+}
+
+function ProviderIcon({ p, className }: { p: GitProviderItem; className: string }) {
+    if (p.account_avatar_url) {
+        return (
+            <img
+                src={p.account_avatar_url}
+                alt={p.account_login ?? p.name}
+                className="size-full rounded-[inherit] object-cover"
+            />
+        );
+    }
+    return <GitProviderIcon kind={p.provider_type} className={className} />;
+}
+
+function AccountLink({ p }: { p: GitProviderItem }) {
+    if (!p.account_login) return null;
+    const label = `@${p.account_login}${p.account_type === 'Organization' ? ' · org' : ''}`;
+    return p.account_url ? (
+        <a href={p.account_url} target="_blank" rel="noreferrer" className="hover:text-foreground hover:underline">
+            {label}
+        </a>
+    ) : (
+        <span>{label}</span>
+    );
 }
 
 function hostLine(p: GitProviderItem): string {
@@ -293,7 +318,7 @@ export default function GitProviders({
 
     const submit = (e: FormEvent) => {
         e.preventDefault();
-        if (!name.trim()) return;
+        if (editing && !name.trim()) return;
         setBusy(true);
         setErrors({});
 
@@ -304,7 +329,7 @@ export default function GitProviders({
         router.visit(editing ? `/git-providers/${editing.id}` : '/git-providers', {
             method: editing ? 'patch' : 'post',
             data: {
-                name,
+                name: name.trim(),
                 provider_type: kind,
                 ...(sendUrl && { url: publicUrl }),
                 config_json: JSON.stringify(fields),
@@ -319,6 +344,20 @@ export default function GitProviders({
             },
         });
     };
+
+    // GitHub's profile is only known after one successful call, so fetch it quietly once per provider.
+    const profileHttp = useHttp<Record<string, never>>({});
+    const profileTried = useRef(new Set<number>());
+    useEffect(() => {
+        const next = providers.find(
+            (p) => p.provider_type === 'github' && p.configured && !p.account_login && !profileTried.current.has(p.id),
+        );
+        if (!next || profileHttp.processing) return;
+        profileTried.current.add(next.id);
+        void profileHttp.post(`/git-providers/${next.id}/test`, {
+            onSuccess: () => router.reload({ only: ['providers'] }),
+        });
+    }, [providers, profileHttp]);
 
     const handleTest = (p: GitProviderItem) => {
         setTestingId(p.id);
@@ -384,16 +423,18 @@ export default function GitProviders({
         {
             type = 'text',
             placeholder = '',
+            optional = false,
             required = false,
             description,
         }: {
             type?: 'text' | 'password' | 'email' | 'url';
             placeholder?: string;
+            optional?: boolean;
             required?: boolean;
             description?: string;
         } = {},
     ) => (
-        <WizardField key={key} label={label} htmlFor={`git-${key}`} required={required && !stored(key)}>
+        <SheetField key={key} label={label} htmlFor={`git-${key}`} optional={optional} hint={description}>
             <input
                 id={`git-${key}`}
                 name={`git_${key}`}
@@ -405,118 +446,142 @@ export default function GitProviders({
                 onChange={(e) => (key === 'url' ? setUrl(e.target.value) : setField(key, e.target.value))}
                 className={INPUT_CLASS}
             />
-            {description && <Hint>{description}</Hint>}
-        </WizardField>
+        </SheetField>
+    );
+
+    const isSet = (...keys: string[]) => keys.some((key) => stored(key) || !!(key === 'url' ? url : fields[key]));
+
+    const pair = (...children: ReactNode[]) => <div className="flex flex-col gap-4">{children}</div>;
+
+    const advanced = (keys: string[], ...children: ReactNode[]) => (
+        <Disclosure key={editing?.id ?? 'new'} defaultOpen={!!editing && isSet(...keys)}>
+            {children}
+        </Disclosure>
     );
 
     const renderInternalUrl = (host: string, port: number) =>
-        renderField('internal_url', 'Internal URL (Optional)', {
+        renderField('internal_url', 'Internal URL', {
             type: 'url',
+            optional: true,
             placeholder: `http://${host.toLowerCase()}:${port}`,
-            description: `Use when ${host} runs on the same instance as OpenOxide. Used for OAuth token exchange to reach ${host} via internal network (e.g. Docker service name).`,
+            description: `Used when ${host} runs next to OpenOxide, e.g. a Docker service name.`,
         });
 
     const renderRedirectUri = () => <CopyField id="git-redirect-uri" label="Redirect URI" value={oauthRedirectUri} />;
 
     const renderGroupName = () =>
-        renderField('group_name', 'Group Name (Optional, Comma-Separated List)', {
-            placeholder: 'For organization/group access use the slug name of the group eg: my-org',
+        renderField('group_name', 'Group Names', {
+            optional: true,
+            placeholder: 'my-org, other-group',
+            description: 'Comma-separated group slugs for organization access.',
         });
 
-    const renderProviderFields = () => {
+    const renderProviderFields = (nameField: ReactNode) => {
         switch (kind) {
             case 'github':
                 return (
                     <>
-                        {renderField('app_name', 'App Name')}
-                        <WizardField label="GitHub URL" htmlFor="git-url">
+                        {pair(nameField, renderField('app_name', 'App Name'))}
+                        <SheetField
+                            label="GitHub URL"
+                            htmlFor="git-url"
+                            hint="Fixed when the app was created; its credentials belong to this instance."
+                        >
                             <input id="git-url" readOnly value={url || defaultUrl(kind)} className={INPUT_CLASS} />
-                            <Hint>
-                                Set when the app was created and not editable, the app credentials belong to this
-                                instance.
-                            </Hint>
-                        </WizardField>
-                        {renderField('installation_id', 'Installation ID (Optional)', {
-                            description:
-                                'The numeric ID of one App installation. Leave blank to find it from each repository.',
-                        })}
-                        {renderField('access_token', 'Personal Access Token (Optional)', {
-                            type: 'password',
-                            description: 'When set, it is used instead of the App to list and clone repositories.',
-                        })}
+                        </SheetField>
+                        {advanced(
+                            ['installation_id', 'access_token'],
+                            renderField('installation_id', 'Installation ID', {
+                                optional: true,
+                                description: 'Leave blank to find it from each repository.',
+                            }),
+                            renderField('access_token', 'Personal Access Token', {
+                                type: 'password',
+                                optional: true,
+                                description: 'When set, used instead of the App to list and clone repositories.',
+                            }),
+                        )}
                     </>
                 );
             case 'gitlab':
                 return (
                     <>
-                        {renderField('url', editing ? 'Gitlab Url' : 'Gitlab URL', {
-                            type: 'url',
-                            placeholder: defaultUrl(kind),
-                        })}
-                        {renderInternalUrl('GitLab', 80)}
+                        {pair(
+                            nameField,
+                            renderField('url', 'GitLab URL', {
+                                type: 'url',
+                                placeholder: defaultUrl(kind),
+                            }),
+                        )}
                         {!editing && (
                             <>
                                 {renderRedirectUri()}
-                                {renderField('client_id', 'Application ID', { required: true })}
-                                {renderField('client_secret', 'Application Secret', {
-                                    type: 'password',
-                                    required: true,
-                                })}
+                                {pair(
+                                    renderField('client_id', 'Application ID', {
+                                        required: true,
+                                    }),
+                                    renderField('client_secret', 'Application Secret', {
+                                        type: 'password',
+                                        required: true,
+                                    }),
+                                )}
                             </>
                         )}
-                        {renderGroupName()}
+                        {advanced(['internal_url', 'group_name'], renderInternalUrl('GitLab', 80), renderGroupName())}
                     </>
                 );
             case 'gitea':
                 return (
                     <>
-                        {renderField('url', 'Gitea URL', {
-                            type: 'url',
-                            placeholder: defaultUrl(kind),
-                        })}
-                        {renderInternalUrl('Gitea', 3000)}
+                        {pair(
+                            nameField,
+                            renderField('url', 'Gitea URL', {
+                                type: 'url',
+                                placeholder: defaultUrl(kind),
+                            }),
+                        )}
                         {!editing && renderRedirectUri()}
-                        {renderField('client_id', 'Client ID', { required: true })}
-                        {renderField('client_secret', 'Client Secret', {
-                            type: 'password',
-                            required: true,
-                        })}
+                        {pair(
+                            renderField('client_id', 'Client ID', { required: true }),
+                            renderField('client_secret', 'Client Secret', {
+                                type: 'password',
+                                required: true,
+                            }),
+                        )}
+                        {advanced(['internal_url'], renderInternalUrl('Gitea', 3000))}
                     </>
                 );
-            case 'bitbucket': {
-                const username = renderField('username', 'Bitbucket Username', {
-                    required: true,
-                });
-                return editing ? (
+            case 'bitbucket':
+                return (
                     <>
-                        {username}
-                        {renderField('email', 'Email (Required for API Tokens)', {
-                            type: 'email',
-                        })}
-                        {renderField('workspace', 'Workspace Name (Optional)', {
-                            placeholder: 'For organization accounts',
-                        })}
-                        {renderField('api_token', 'API Token (Recommended)', {
-                            type: 'password',
-                        })}
-                        {renderField('app_password', 'App Password (Legacy - will be deprecated June 2026)', {
-                            type: 'password',
-                        })}
-                    </>
-                ) : (
-                    <>
-                        {username}
-                        {renderField('email', 'Bitbucket Email', { type: 'email' })}
-                        {renderField('api_token', 'API Token', {
-                            type: 'password',
-                            required: true,
-                        })}
-                        {renderField('workspace', 'Workspace Name (optional)', {
-                            placeholder: 'For organization accounts',
-                        })}
+                        {pair(nameField, renderField('username', 'Username', { required: true }))}
+                        {pair(
+                            renderField('email', 'Email', {
+                                type: 'email',
+                                optional: true,
+                                description: 'Required for API tokens.',
+                            }),
+                            renderField('api_token', 'API Token', {
+                                type: 'password',
+                                required: !editing,
+                                optional: !!editing,
+                            }),
+                        )}
+                        {advanced(
+                            ['workspace', 'app_password'],
+                            renderField('workspace', 'Workspace', {
+                                optional: true,
+                                placeholder: 'For organization accounts',
+                            }),
+                            editing &&
+                                renderField('app_password', 'App Password', {
+                                    type: 'password',
+                                    optional: true,
+                                    description: 'Legacy; Atlassian is deprecating app passwords. Prefer an API token.',
+                                }),
+                        )}
                     </>
                 );
-            }
         }
     };
 
@@ -577,7 +642,7 @@ export default function GitProviders({
                             value={typeFilter}
                             onChange={setTypeFilter}
                             options={[
-                                { value: 'All', label: 'All Providers' },
+                                allOption('All', 'All Providers', Filter),
                                 ...KINDS.map((k) => ({
                                     value: k as string,
                                     label: GIT_PROVIDER_LABELS[k],
@@ -650,8 +715,8 @@ export default function GitProviders({
                                 <ViewCard key={p.id}>
                                     <CardHeader
                                         icon={
-                                            <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-foreground/[0.05] text-foreground">
-                                                <GitProviderIcon kind={p.provider_type} className="size-4.5" />
+                                            <div className="flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-foreground/[0.05] text-foreground">
+                                                <ProviderIcon p={p} className="size-4.5" />
                                             </div>
                                         }
                                         title={p.name}
@@ -687,17 +752,16 @@ export default function GitProviders({
                                             </DropdownMenuItem>
                                         </CardMenu>
                                     </CardHeader>
-                                    <CardBody className="truncate font-mono">{hostLine(p)}</CardBody>
+                                    <CardBody className="flex flex-col gap-0.5 truncate font-mono">
+                                        <AccountLink p={p} />
+                                        <span className="truncate">{hostLine(p)}</span>
+                                    </CardBody>
                                     <CardFooter at={p.updated_at ?? p.created_at}>
-                                        {connectionState(p).ok ? (
-                                            <span className="flex items-center gap-1 text-emerald-700 dark:text-emerald-400">
-                                                <CheckCircle2 className="size-3" /> Connected
-                                            </span>
-                                        ) : (
-                                            <span className="flex items-center gap-1 text-amber-600 dark:text-amber-400">
-                                                <AlertCircle className="size-3" /> {connectionState(p).label}
-                                            </span>
-                                        )}
+                                        <span
+                                            aria-hidden
+                                            className={`size-1.5 shrink-0 rounded-full ${connectionState(p).ok ? 'bg-emerald-500' : 'bg-amber-500'}`}
+                                        />
+                                        <span className="truncate">{connectionState(p).label}</span>
                                     </CardFooter>
                                 </ViewCard>
                             );
@@ -728,11 +792,13 @@ export default function GitProviders({
                                         <CellTitle
                                             icon={
                                                 <CellIcon>
-                                                    <GitProviderIcon kind={p.provider_type} className="size-4" />
+                                                    <ProviderIcon p={p} className="size-4" />
                                                 </CellIcon>
                                             }
                                             title={p.name}
-                                            subtitle={hostLine(p)}
+                                            subtitle={
+                                                p.account_login ? `@${p.account_login} · ${hostLine(p)}` : hostLine(p)
+                                            }
                                             mono
                                         />
                                     </Td>
@@ -793,8 +859,12 @@ export default function GitProviders({
                         </SheetDescription>
                     </SheetHeader>
 
-                    <div className="flex flex-1 flex-col gap-5 overflow-y-auto px-6 py-6">
-                        <WizardField label="GitHub URL" htmlFor="gh-base-url">
+                    <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-6 py-6">
+                        <SheetField
+                            label="GitHub URL"
+                            htmlFor="gh-base-url"
+                            hint="Leave as is for github.com. For GitHub Enterprise, use your instance URL."
+                        >
                             <input
                                 id="gh-base-url"
                                 type="url"
@@ -804,40 +874,30 @@ export default function GitProviders({
                                 placeholder="https://github.com"
                                 className={INPUT_CLASS}
                             />
-                            <Hint>
-                                Leave as is for github.com. For GitHub Enterprise, use your instance URL (e.g.
-                                https://acme.ghe.com or https://github.acme.com).
-                            </Hint>
-                        </WizardField>
-
-                        <label className="flex items-center gap-3 text-xs font-semibold text-foreground">
-                            Organization?
-                            <input
-                                type="checkbox"
-                                role="switch"
-                                checked={ghIsOrg}
-                                onChange={(e) => setGhIsOrg(e.target.checked)}
-                                className="size-4 accent-primary"
-                            />
-                        </label>
-
+                        </SheetField>
+                        <SwitchRow
+                            label="Organization"
+                            hint="Create the app under an organization instead of your account."
+                            checked={ghIsOrg}
+                            onChange={setGhIsOrg}
+                        />
                         {ghIsOrg && (
-                            <input
-                                aria-label="Organization name"
-                                type="text"
-                                autoComplete="off"
-                                value={ghOrgName}
-                                onChange={(e) => setGhOrgName(e.target.value)}
-                                placeholder="Organization name"
-                                className={INPUT_CLASS}
-                            />
+                            <SheetField label="Organization name" htmlFor="gh-org-name">
+                                <input
+                                    id="gh-org-name"
+                                    autoComplete="off"
+                                    value={ghOrgName}
+                                    onChange={(e) => setGhOrgName(e.target.value)}
+                                    placeholder="acme"
+                                    className={INPUT_CLASS}
+                                />
+                            </SheetField>
                         )}
-
                         <a
                             href={githubInstallationsUrl}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="text-xs text-muted-foreground hover:underline"
+                            className="w-fit text-xs text-muted-foreground hover:underline"
                         >
                             Unsure if you already have an app?
                         </a>
@@ -889,23 +949,22 @@ export default function GitProviders({
                         autoComplete="off"
                         className="flex min-h-0 flex-1 flex-col"
                     >
-                        <div className="flex flex-1 flex-col gap-5 overflow-y-auto px-6 py-6">
-                            <WizardField label="Name" htmlFor="git-name" required>
-                                <input
-                                    id="git-name"
-                                    name="git_provider_name"
-                                    type="text"
-                                    autoComplete="off"
-                                    value={name}
-                                    onChange={(e) => setName(e.target.value)}
-                                    placeholder="Random Name eg(my-personal-account)"
-                                    className="h-9 w-full rounded-md border border-input bg-card px-3 font-mono text-sm text-foreground focus:border-ring focus:outline-none"
-                                    required
-                                    autoFocus
-                                />
-                            </WizardField>
-
-                            {renderProviderFields()}
+                        <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-6 py-6">
+                            {renderProviderFields(
+                                <SheetField label="Name" htmlFor="git-name" optional={!editing}>
+                                    <input
+                                        id="git-name"
+                                        name="git_provider_name"
+                                        autoComplete="off"
+                                        value={name}
+                                        onChange={(e) => setName(e.target.value)}
+                                        placeholder={editing ? 'Provider name' : 'Auto-set from profile'}
+                                        className={INPUT_CLASS}
+                                        required={!!editing}
+                                        autoFocus
+                                    />
+                                </SheetField>,
+                            )}
                         </div>
 
                         <FormErrors errors={errors} />
@@ -928,7 +987,11 @@ export default function GitProviders({
                                     </Button>
                                 )}
                             </div>
-                            <Button type="submit" form="git-provider-form" disabled={busy || !name.trim()}>
+                            <Button
+                                type="submit"
+                                form="git-provider-form"
+                                disabled={busy || (!!editing && !name.trim())}
+                            >
                                 {busy ? (
                                     <>
                                         <Loader2 className="mr-2 size-4 animate-spin" />

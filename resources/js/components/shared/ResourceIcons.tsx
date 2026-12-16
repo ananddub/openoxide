@@ -43,11 +43,22 @@ export const registryOption = (r: Named & { registry_url?: string | null }): Sea
     icon: <RegistryIcon url={r.registry_url} />,
 });
 
-export const gitProviderOption = (p: Named & { provider_type: string }): SearchSelectOption => ({
+type AccountFields = {
+    account_login?: string | null;
+    account_avatar_url?: string | null;
+    account_type?: string | null;
+};
+
+/** A connected account shows its profile avatar and `@login`; unlinked providers keep their brand icon. */
+export const gitProviderOption = (p: Named & { provider_type: string } & AccountFields): SearchSelectOption => ({
     value: String(p.id),
-    label: p.name,
-    detail: p.provider_type,
-    icon: <GitProviderIcon kind={p.provider_type} className="size-4" />,
+    label: p.account_login ? `@${p.account_login}` : p.name,
+    detail: p.account_login ? `${p.name}${p.account_type === 'Organization' ? ' · org' : ''}` : p.provider_type,
+    icon: p.account_avatar_url ? (
+        <img src={p.account_avatar_url} alt={p.account_login ?? p.name} className="size-4 rounded-full object-cover" />
+    ) : (
+        <GitProviderIcon kind={p.provider_type} className="size-4" />
+    ),
 });
 
 export const destinationOption = (d: Named & { provider?: string | null; bucket?: string }): SearchSelectOption => ({

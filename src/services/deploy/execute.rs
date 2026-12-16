@@ -1,23 +1,31 @@
+use std::time::Duration;
+
 use laravel::storage;
 use os::OsCli;
 use os::archive::tar::TarCompression;
 use os::docker::DockerCli;
+use os::docker::core::Mount;
 use os::exec::{CommandExecutor, ExecError};
 use os::file::FileMode;
 use os::git::types::GitAuth;
 use tokio_util::sync::CancellationToken;
 
 use super::archive::{self, ArchiveKind, MAX_ARCHIVE_BYTES};
+use super::detect;
 use super::plan::{ComposePlan, ComposeSource, ContainerPlan, DeployPlan, DropSource, Released};
 use super::registry::RegistryLogin;
 use super::rollout::{STARTUP_LOG_LINES, Swap, roll_out, sync_repository};
 use super::source::RepositoryAuth;
 use super::stack::{self, is_stale_network_error};
+use super::stream::{follow, follow_plan};
 use crate::jobs::deploy_log::DeployLog;
+use crate::services::agent::types::TRAEFIK_IMAGE;
 use crate::services::proxy::ensure_network;
-use crate::services::server_executor::ServerExecutor;
+use crate::services::server_executor::{Route, ServerExecutor};
 
 const KEY_DIR: &str = "/opt/openoxide/keys";
+const MANIFEST_BYTES: u64 = 256 * 1024;
+const MANIFEST_TIMEOUT: Duration = Duration::from_secs(60);
 
 async fn ensure_dir(cli: &OsCli<'_>, dir: &str) -> Result<(), String> {
     let out = cli
@@ -61,11 +69,11 @@ async fn write_mount_files(cli: &OsCli<'_>, container: &ContainerPlan) -> Result
 /// A failed pull is not fatal: `docker run` can still use a cached image, and reports a missing one.
 async fn pull_image(docker: &DockerCli, image: &str, log: &mut DeployLog) {
     log.step(format!("Pulling image {image}")).await;
-    match docker.images().pull(image).pull().await {
-        Ok(out) => {
-            log.output(&out.stdout);
-            log.output(&out.stderr);
-        }
+    let cancel = CancellationToken::new();
+    let images = docker.images();
+    let pull = images.pull(image).cancel_with(cancel);
+    match follow(log, |sender| pull.stream(sender)).await {
+        Ok(()) => {}
         Err(error) => log.output(&format!("Pull failed, trying the image already on the host: {error}")),
     }
 }
@@ -76,9 +84,13 @@ async fn git_auth(cli: &OsCli<'_>, auth: Option<&RepositoryAuth>) -> Result<Opti
     Ok(match auth {
         None => None,
         Some(RepositoryAuth::Token { token, .. }) => Some(GitAuth::Token(token.clone())),
-        Some(RepositoryAuth::SshKey { provider_id, key }) => {
+        Some(RepositoryAuth::SshKey { provider_id: id, key })
+        | Some(RepositoryAuth::ServiceKey { key_id: id, key }) => {
             ensure_dir(cli, KEY_DIR).await?;
-            let path = format!("{KEY_DIR}/git-{provider_id}");
+            let path = match auth {
+                Some(RepositoryAuth::ServiceKey { .. }) => format!("{KEY_DIR}/git-key-{id}"),
+                _ => format!("{KEY_DIR}/git-{id}"),
+            };
             cli.file_api()
                 .file(path.as_str())
                 .write_stdin()
@@ -211,8 +223,9 @@ async fn report_compose(docker: &DockerCli, plan: &ComposePlan, log: &mut Deploy
 
 async fn compose_up(docker: &DockerCli, compose: &ComposePlan, log: &mut DeployLog) -> Result<(), String> {
     let compose_cli = docker.compose();
-    let out = if compose.command.is_empty() {
+    if compose.command.is_empty() {
         log.step("Running docker compose up").await;
+        let cancel = CancellationToken::new();
         let up = || {
             let mut up = compose_cli
                 .up()
@@ -220,7 +233,8 @@ async fn compose_up(docker: &DockerCli, compose: &ComposePlan, log: &mut DeployL
                 .file(&compose.file)
                 .env_file(&compose.env_path)
                 .detach()
-                .remove_orphans();
+                .remove_orphans()
+                .cancel_with(cancel.clone());
             // Images built from the repository would otherwise be reused from the last commit.
             if matches!(compose.source, ComposeSource::Git { .. }) {
                 up = up.build();
@@ -230,7 +244,7 @@ async fn compose_up(docker: &DockerCli, compose: &ComposePlan, log: &mut DeployL
             }
             up
         };
-        match up().run().await {
+        match follow(log, |sender| up().stream(sender)).await {
             Err(ExecError::CommandFailed { stderr, .. }) if is_stale_network_error(&stderr) => {
                 log.step("Containers are attached to a deleted network; removing them (volumes are kept)")
                     .await;
@@ -244,7 +258,9 @@ async fn compose_up(docker: &DockerCli, compose: &ComposePlan, log: &mut DeployL
                     .await
                     .map_err(|e| format!("docker compose down failed: {e}"))?;
                 log.step("Running docker compose up again").await;
-                up().run().await.map_err(|e| format!("docker compose up failed: {e}"))?
+                follow(log, |sender| up().stream(sender))
+                    .await
+                    .map_err(|e| format!("docker compose up failed: {e}"))?;
             }
             result => result.map_err(|e| format!("docker compose up failed: {e}"))?,
         }
@@ -254,17 +270,17 @@ async fn compose_up(docker: &DockerCli, compose: &ComposePlan, log: &mut DeployL
             compose.command.join(" ")
         ))
         .await;
-        compose_cli
+        let out = compose_cli
             .custom(compose.command.iter().cloned())
             .project(&compose.project)
             .file(&compose.file)
             .env_file(&compose.env_path)
             .run()
             .await
-            .map_err(|e| format!("docker compose command failed: {e}"))?
-    };
-    log.output(&out.stdout);
-    log.output(&out.stderr);
+            .map_err(|e| format!("docker compose command failed: {e}"))?;
+        log.output(&out.stdout);
+        log.output(&out.stderr);
+    }
 
     report_compose(docker, compose, log).await;
     log.step("Compose stack started").await;
@@ -327,6 +343,7 @@ pub(crate) async fn execute(
             builder,
             notes,
             container,
+            ..
         } => {
             if let Some(source) = drop {
                 unpack_drop(&cli, uploader, dir, source, log).await?;
@@ -335,7 +352,7 @@ pub(crate) async fn execute(
                 ensure_dir(&cli, dir).await?;
                 let git_auth = git_auth(&cli, auth).await?;
                 let url = repository_url(repo_url, auth);
-                log.output(&sync_repository(&cli, dir, url, branch, *submodules, git_auth.as_ref()).await?);
+                sync_repository(&cli, dir, url, branch, *submodules, git_auth.as_ref(), log).await?;
             }
 
             log.step(format!("Building image {} with {builder}", container.image))
@@ -344,11 +361,7 @@ pub(crate) async fn execute(
                 log.output(note);
             }
             // Cancelling a deployment drops this future, which stops the command.
-            build
-                .run_with(executor, &CancellationToken::new(), |out| {
-                    log.output(&out.stdout);
-                    log.output(&out.stderr);
-                })
+            follow_plan(build, executor, log)
                 .await
                 .map_err(|e| format!("{builder} build failed: {e}"))?;
 
@@ -376,7 +389,7 @@ pub(crate) async fn execute(
                     ensure_dir(&cli, checkout).await?;
                     let git_auth = git_auth(&cli, auth).await?;
                     let url = repository_url(repo_url, auth);
-                    log.output(&sync_repository(&cli, checkout, url, branch, *submodules, git_auth.as_ref()).await?);
+                    sync_repository(&cli, checkout, url, branch, *submodules, git_auth.as_ref(), log).await?;
                     if let Some(revision) = &compose.revision {
                         log.step(format!("Checking out commit {revision}")).await;
                         Clone::clone(&cli.git())
@@ -448,14 +461,57 @@ async fn head_commit(cli: &OsCli<'_>, dir: &str) -> Option<String> {
     head.ok().filter(|sha| !sha.is_empty())
 }
 
+/// The runtime named by the manifest files at the top of `dir`; unreadable files count as absent.
+async fn detect_runtime_in(server: &ServerExecutor, cli: &OsCli<'_>, dir: &str) -> Option<String> {
+    let mut manifests = Vec::new();
+    for name in detect::MANIFESTS {
+        if let Some(content) = read_manifest(server, cli, dir, name).await {
+            manifests.push((name.to_string(), content));
+        }
+    }
+    detect::detect_runtime(&manifests).map(str::to_string)
+}
+
+async fn read_manifest(server: &ServerExecutor, cli: &OsCli<'_>, dir: &str, name: &str) -> Option<String> {
+    let read = cli
+        .file_api()
+        .file(format!("{dir}/{name}"))
+        .read()
+        .max_bytes(MANIFEST_BYTES);
+    let out = match server.route() {
+        Route::Ssh => read.execute().await,
+        // The gRPC host only runs allow-listed programs, so the file is read in a throwaway container.
+        Route::Grpc => {
+            let (program, args) = read.command();
+            server
+                .docker(MANIFEST_TIMEOUT)
+                .containers()
+                .create(TRAEFIK_IMAGE)
+                .rm()
+                .entrypoint([program])
+                .mount(Mount::bind_ro(dir, dir))
+                .command(args)
+                .run()
+                .await
+        }
+    };
+    out.ok().filter(|out| out.status.success()).map(|out| out.stdout)
+}
+
 /// Read after a successful `execute`. Anything that cannot be read only disables rollback.
-pub(crate) async fn released(plan: &DeployPlan, executor: &CommandExecutor) -> Released {
+pub(crate) async fn released(plan: &DeployPlan, executor: &CommandExecutor, server: &ServerExecutor) -> Released {
     let cli = OsCli::new(executor);
     let mut release = Released::default();
     match plan {
-        DeployPlan::App { dir, container, .. } => {
+        DeployPlan::App {
+            dir,
+            source_dir,
+            container,
+            ..
+        } => {
             release.image_ref = Some(container.image.clone());
             release.commit_sha = head_commit(&cli, dir).await;
+            release.runtime = detect_runtime_in(server, &cli, source_dir).await;
         }
         // A tag can move, so the image the container actually runs is kept.
         DeployPlan::Image { container } => {

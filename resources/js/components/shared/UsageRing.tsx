@@ -36,7 +36,7 @@ export function UsageRing({
 }: {
     percent: number;
     ready: boolean;
-    title: string;
+    title?: string;
     kind: 'cpu' | 'mem';
 }) {
     const Glyph = kind === 'cpu' ? Cpu : MemoryStick;

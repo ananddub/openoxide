@@ -33,7 +33,6 @@ import forgejo from '../../assets/brands/forgejo.svg';
 import git from '../../assets/brands/git.svg';
 import gitea from '../../assets/brands/gitea.svg';
 import github from '../../assets/brands/github.svg';
-import githubDark from '../../assets/brands/github-dark.svg';
 import gitlab from '../../assets/brands/gitlab.svg';
 import golang from '../../assets/brands/golang.svg';
 import golangDark from '../../assets/brands/golang-dark.svg';
@@ -112,7 +111,22 @@ export const BunIcon = logo('Bun', bun);
 export const DenoIcon = logo('Deno', deno, denoDark);
 export const NginxIcon = logo('Nginx', nginx);
 export const GitIcon = logo('Git', git);
-export const GithubIcon = logo('GitHub', github, githubDark);
+/** Single-colour mark painted with the surrounding text colour, so it contrasts on any surface or theme. */
+function currentColorLogo(title: string, src: string) {
+    return function Logo({ className }: Props) {
+        const mask = `url(${src}) center / contain no-repeat`;
+        return (
+            <span
+                role="img"
+                aria-label={title}
+                className={cn('inline-block shrink-0 bg-current', className)}
+                style={{ WebkitMask: mask, mask }}
+            />
+        );
+    };
+}
+
+export const GithubIcon = currentColorLogo('GitHub', github);
 export const GitlabIcon = logo('GitLab', gitlab);
 
 export const LibsqlIcon = logo('LibSQL', libsql);

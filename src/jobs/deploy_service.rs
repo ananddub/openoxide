@@ -91,6 +91,7 @@ async fn deploy(
                 image_ref: source.image_ref,
                 compose_snapshot: source.compose_snapshot,
                 commit_sha: source.commit_sha,
+                runtime: None,
             }),
             _ => {
                 return Ok(Some(refused(
@@ -135,7 +136,7 @@ async fn deploy(
     };
 
     secrets.extend(auth.iter().flat_map(RepositoryAuth::secrets));
-    let mut log = DeployLog::new(deployment_id, secrets);
+    let mut log = DeployLog::new(deployment_id, secrets).for_user(owner);
     log.step(format!("Deploying via {via}")).await;
     let swap = Swap::default();
     // Dropping the deploy future stops further steps and kills the local command or SSH client...
@@ -154,7 +155,7 @@ async fn deploy(
                 }
                 Err(error) => log.step(format!("Domain routing was not updated: {error}")).await,
             }
-            let mut kept = released(&plan, &executor).await;
+            let mut kept = released(&plan, &executor, &server_executor).await;
             // The checkout is not touched by an image rollback, so its commit is carried over.
             if let (DeployPlan::Release { .. }, Some(source)) = (&plan, &rollback) {
                 kept.commit_sha = source.commit_sha.clone();
@@ -288,6 +289,10 @@ impl DeployService {
             return Ok(());
         }
         if status == DeploymentStatus::Succeeded {
+            if let Some(runtime) = released.runtime.clone() {
+                let mut service = Service::query().find_or_fail(service.id).await?;
+                update!(service { runtime: Some(runtime) }).await?;
+            }
             keep_release(deployment_id, service.kind, released).await?;
         }
         announce(&service, deployment_id, final_status, summary).await;

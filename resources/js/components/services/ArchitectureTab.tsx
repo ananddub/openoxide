@@ -1,5 +1,9 @@
 import { router } from '@inertiajs/react';
 import { useState } from 'react';
+import { ServiceIcon } from '../shared/ServiceIcon';
+import type { LiveContainer } from '../shared/liveContainers';
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../ui/sheet';
+import { ServiceLogViewer } from './ServiceLogViewer';
 import { ConfirmDialog, SectionHeader } from '../ListKit';
 import { ArchitectureCanvas, ServerTerminalModal } from '../lazy';
 import { terminalTarget } from '../shared/compose';
@@ -16,6 +20,7 @@ import type {
     ScheduleItem,
     ServerItem,
     ServiceBackupItem,
+    ServiceDependency,
     ServiceDetail,
     ServiceDomainItem,
     ServiceMountItem,
@@ -23,6 +28,7 @@ import type {
 
 interface ArchitectureTabProps {
     service: ServiceDetail;
+    dependencies: ServiceDependency[];
     domains: ServiceDomainItem[];
     schedules: ScheduleItem[];
     backups: ServiceBackupItem[];
@@ -32,6 +38,7 @@ interface ArchitectureTabProps {
     destinations: DestinationItem[];
     mounts: ServiceMountItem[];
     onOpenLogs: () => void;
+    dependencyContainers: (dependency: ServiceDependency) => LiveContainer[] | null;
 }
 
 type Panel =
@@ -44,7 +51,9 @@ type Panel =
     | { type: 'cron'; schedule: ScheduleItem | null; composeService?: string }
     | { type: 'backup'; backup: ServiceBackupItem | null }
     | { type: 'config'; sheet: ConfigSheet }
-    | { type: 'terminal'; composeService?: string };
+    | { type: 'terminal'; composeService?: string }
+    | { type: 'dependencyTerminal'; dependency: ServiceDependency }
+    | { type: 'dependencyLogs'; dependency: ServiceDependency };
 
 type DeleteTarget =
     | { type: 'domain'; id: number; name: string }
@@ -68,6 +77,7 @@ const DELETE_COPY: Record<DeleteTarget['type'], { title: (name: string) => strin
 
 export function ArchitectureTab({
     service,
+    dependencies,
     domains,
     schedules,
     backups,
@@ -77,6 +87,7 @@ export function ArchitectureTab({
     destinations,
     mounts,
     onOpenLogs,
+    dependencyContainers,
 }: ArchitectureTabProps) {
     const [panel, setPanel] = useState<Panel | null>(null);
     const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
@@ -99,8 +110,22 @@ export function ArchitectureTab({
     const addBackup = () => show({ type: 'backup', backup: null });
     const openTerminal = (composeService?: string) => show({ type: 'terminal', composeService });
 
+    const dependencyById = (serviceId: number) => dependencies.find((d) => d.service_id === serviceId);
+    const openDependencyTerminal = (serviceId: number) => {
+        const dependency = dependencyById(serviceId);
+        if (dependency) show({ type: 'dependencyTerminal', dependency });
+    };
+    const openDependencyLogs = (serviceId: number) => {
+        const dependency = dependencyById(serviceId);
+        if (dependency) show({ type: 'dependencyLogs', dependency });
+    };
+    const terminalDependency = shown.dependencyTerminal?.dependency;
+    const terminalDependencyServer = servers.find((s) => s.id === terminalDependency?.server_id) ?? null;
+    const logsDependency = shown.dependencyLogs?.dependency;
+
     const selectNode = (node: CanvasNode) => {
         if (node.type === 'service') return show({ type: 'service', node });
+        if (node.type === 'dependency') return router.visit(`/services/${node.serviceId}`);
         if (node.type === 'domain') {
             const domain = domains.find((d) => d.id === node.id);
             if (domain) show({ type: 'domain', domain });
@@ -192,14 +217,16 @@ export function ArchitectureTab({
               : "Live map of this application's service, domains, volume backups and cron jobs. Click any node to view or edit it.";
 
     return (
-        <div className="flex w-full animate-in flex-col gap-5 duration-200 fade-in">
+        <div className="flex min-h-0 w-full flex-1 animate-in flex-col gap-5 duration-200 fade-in">
             <SectionHeader title="Architecture" description={description} />
 
             <ArchitectureCanvas
+                wrapperClassName="min-h-[420px] flex-1"
                 service={service}
                 domains={domains}
                 schedules={schedules}
                 backups={backups}
+                dependencies={dependencies}
                 onSelectNode={selectNode}
                 onDeleteNode={requestDeleteNode}
                 onAddDomain={addDomain}
@@ -207,6 +234,8 @@ export function ArchitectureTab({
                 onAddBackup={addBackup}
                 onOpenLogs={onOpenLogs}
                 onOpenTerminal={server ? openTerminal : undefined}
+                onOpenDependencyLogs={openDependencyLogs}
+                onOpenDependencyTerminal={openDependencyTerminal}
             />
 
             <ServiceNodeSheet
@@ -254,6 +283,54 @@ export function ArchitectureTab({
                 container={terminalTarget(service, shown.terminal?.composeService)}
                 onClose={close}
             />
+            <ServerTerminalModal
+                server={panel?.type === 'dependencyTerminal' ? terminalDependencyServer : null}
+                container={
+                    terminalDependency
+                        ? {
+                              ...terminalTarget({
+                                  ...terminalDependency,
+                                  id: terminalDependency.service_id,
+                                  kind: terminalDependency.service_kind,
+                              }),
+                              composeServices: (dependencyContainers(terminalDependency) ?? []).flatMap((c) =>
+                                  c.service ? [c.service] : [],
+                              ),
+                          }
+                        : null
+                }
+                onClose={close}
+            />
+            <Sheet open={panel?.type === 'dependencyLogs'} onOpenChange={onOpenChange}>
+                <SheetContent side="right" className="overflow-hidden p-0 sm:data-[side=right]:max-w-[920px]">
+                    <SheetHeader className="gap-2.5 pr-14">
+                        <SheetTitle className="flex items-center gap-2">
+                            {logsDependency && (
+                                <ServiceIcon
+                                    service={{
+                                        ...logsDependency,
+                                        kind: logsDependency.service_kind,
+                                    }}
+                                />
+                            )}
+                            Container Logs — {logsDependency?.name}
+                        </SheetTitle>
+                        <SheetDescription>Recent docker logs fetched via SSH from the target server.</SheetDescription>
+                    </SheetHeader>
+                    {logsDependency && (
+                        <ServiceLogViewer
+                            key={logsDependency.service_id}
+                            service={{
+                                ...logsDependency,
+                                id: logsDependency.service_id,
+                                kind: logsDependency.service_kind,
+                            }}
+                            containers={dependencyContainers(logsDependency)}
+                            className="flex-1"
+                        />
+                    )}
+                </SheetContent>
+            </Sheet>
             <ConfirmDialog
                 open={!!deleteTarget}
                 onClose={() => setDeleteTarget(null)}

@@ -46,7 +46,7 @@ fn is_configured(kind: &str, cfg: &BTreeMap<String, String>) -> bool {
     }
 }
 
-fn to_view(p: GitProvider) -> GitProviderView {
+pub(crate) fn to_view(p: GitProvider) -> GitProviderView {
     let get = |k: &str| p.config_json.get(k).filter(|v| !v.trim().is_empty()).cloned();
     let stored_secrets = SECRET_KEYS.iter().copied().filter(|key| get(key).is_some()).collect();
     let install_url = get("app_slug").and_then(|slug| github_install_url(p.url.as_deref(), &slug));
@@ -67,6 +67,10 @@ fn to_view(p: GitProvider) -> GitProviderView {
         installation_id: get("installation_id"),
         install_url,
         client_id: get("client_id"),
+        account_login: get("account_login"),
+        account_avatar_url: get("account_avatar_url"),
+        account_url: get("account_url"),
+        account_type: get("account_type"),
         username: get("username"),
         workspace: get("workspace"),
         created_at: p.created_at,
@@ -131,17 +135,26 @@ pub async fn store(
     Authenticated(user): Authenticated<User>,
     Valid(form): Valid<SaveGitProvider>,
 ) -> laravel::Result<Redirect> {
-    let name = form.name.as_str();
     let provider_type = form.provider_type.as_deref().unwrap_or("github").to_ascii_lowercase();
-    let cfg = parse_config_map(form.config_json.as_deref().unwrap_or("{}"));
+    let mut name = match form.name.as_deref().map(str::trim).filter(|name| !name.is_empty()) {
+        Some(name) => name.to_string(),
+        None => default_name(user.id, &provider_type).await?,
+    };
+    let mut cfg = parse_config_map(form.config_json.as_deref().unwrap_or("{}"));
     let configured = is_configured(&provider_type, &cfg);
     if let Some(key_id) = form.ssh_key_id {
         servers::selectable_key(&user, key_id).await?;
     }
 
+    if provider_type == "github" && cfg.get("access_token").is_some_and(|token| !token.trim().is_empty()) {
+        if let Some(login) = fetch_github_account(form.url.as_deref(), &mut cfg).await {
+            name = available_name(user.id, 0, &login, &name).await?;
+        }
+    }
+
     create!(GitProvider {
         user_id: user.id,
-        name: name,
+        name: &name,
         provider_type: &provider_type,
         url: form.url.as_deref(),
         ssh_key_id: form.ssh_key_id,
@@ -150,7 +163,7 @@ pub async fn store(
     })
     .await?;
 
-    audit(&user, "git_provider.created", name).await;
+    audit(&user, "git_provider.created", &name).await;
 
     Ok(redirect!(index).with("status", "Git provider added."))
 }
@@ -284,13 +297,16 @@ pub async fn github_manifest_callback(
         .filter(GitProvider::user_id.eq(user.id) & GitProvider::name.eq(app_name.as_str()))
         .exists()
         .await?;
-    let name = if taken {
+    let mut name = if taken {
         format!("{app_name} ({})", conv.id)
     } else {
         app_name.clone()
     };
 
     let mut cfg = BTreeMap::new();
+    if let Some(login) = conv.owner.and_then(|owner| store_account(owner, &mut cfg)) {
+        name = available_name(user.id, 0, &login, &name).await?;
+    }
     cfg.insert("app_name".to_string(), app_name.clone());
     cfg.insert("app_id".to_string(), conv.id.to_string());
     if let Some(slug) = &conv.slug {
@@ -328,6 +344,62 @@ pub async fn github_manifest_callback(
     Ok(redirect.with("status", "GitHub App created. Install it to give it repositories."))
 }
 
+/// Stores the GitHub profile on `config` and returns its login.
+async fn fetch_github_account(url: Option<&str>, config: &mut BTreeMap<String, String>) -> Option<String> {
+    let account = git::github_account(url, config).await.ok()?;
+    store_account(account, config)
+}
+
+fn store_account(account: git::GithubAccount, config: &mut BTreeMap<String, String>) -> Option<String> {
+    let login = account.login.trim().to_string();
+    if login.is_empty() {
+        return None;
+    }
+    config.insert("account_login".into(), login.clone());
+    for (key, value) in [
+        ("account_avatar_url", account.avatar_url),
+        ("account_url", account.html_url),
+        ("account_type", account.kind),
+    ] {
+        match value {
+            Some(value) => config.insert(key.into(), value),
+            None => config.remove(key),
+        };
+    }
+    Some(login)
+}
+
+/// The provider label, numbered when the user already has one with that name.
+async fn default_name(user_id: u64, provider_type: &str) -> laravel::Result<String> {
+    let label = match provider_type {
+        "github" => "GitHub",
+        "gitlab" => "GitLab",
+        "bitbucket" => "Bitbucket",
+        "gitea" => "Gitea",
+        _ => "Git",
+    };
+    let mut name = label.to_string();
+    let mut n = 1;
+    while GitProvider::query()
+        .filter(GitProvider::user_id.eq(user_id) & GitProvider::name.eq(name.as_str()))
+        .exists()
+        .await?
+    {
+        n += 1;
+        name = format!("{label} {n}");
+    }
+    Ok(name)
+}
+
+/// `login`, unless another provider of the user already has that name.
+async fn available_name(user_id: u64, provider_id: u64, login: &str, current: &str) -> laravel::Result<String> {
+    let taken = GitProvider::query()
+        .filter(GitProvider::user_id.eq(user_id) & GitProvider::name.eq(login) & GitProvider::id.ne(provider_id))
+        .exists()
+        .await?;
+    Ok(if taken { current.to_string() } else { login.to_string() })
+}
+
 pub async fn test_raw(
     Authenticated(_user): Authenticated<User>,
     Valid(form): Valid<TestGitProviderInput>,
@@ -358,7 +430,19 @@ pub async fn test_saved(
         Err(error) => Err(error),
     };
     let result = ConnectionTest::from(outcome);
+    let mut config = (*git_provider.config_json).clone();
+    let mut name = git_provider.name.clone();
+    if git_provider.provider_type == "github" && result.status() == "succeeded" {
+        let first_fetch = config.get("account_login").is_none_or(|login| login.trim().is_empty());
+        if let Some(login) = fetch_github_account(git_provider.url.as_deref(), &mut config).await {
+            if first_fetch {
+                name = available_name(git_provider.user_id, git_provider.id, &login, &name).await?;
+            }
+        }
+    }
     update!(git_provider {
+        name: &name,
+        config_json: &config,
         last_test_status: Some(result.status()),
         last_tested_at: Some(laravel::now()),
     })

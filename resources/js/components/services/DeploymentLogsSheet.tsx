@@ -1,9 +1,10 @@
-import { Link } from '@inertiajs/react';
+import { Link, router } from '@inertiajs/react';
 import { Clock, ExternalLink, GitCommitHorizontal, Timer } from 'lucide-react';
 import { deploymentTone, formatDuration, formatWhen, fullDate, TONE_STYLE } from '../../lib/deployment-format';
 import { cn } from '../../lib/utils';
 import { buttonVariants } from '../ui/button';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../ui/sheet';
+import { useDeploymentLogs } from '../../hooks/useDeploymentFallbackPolling';
 import { LogViewer } from './LogViewer';
 import { CancelDeploymentButton } from './CancelDeploymentButton';
 import type { DeploymentItem } from './types';
@@ -22,7 +23,7 @@ export function DeploymentLogsSheet({
 }) {
     return (
         <Sheet open={open && !!deployment} onOpenChange={onOpenChange}>
-            <SheetContent side="right" className="overflow-hidden p-0 sm:data-[side=right]:max-w-[760px]">
+            <SheetContent side="right" className="overflow-hidden p-0 sm:data-[side=right]:max-w-[920px]">
                 {deployment && <DeploymentLogs deployment={deployment} service={service} />}
             </SheetContent>
         </Sheet>
@@ -31,6 +32,7 @@ export function DeploymentLogsSheet({
 
 function DeploymentLogs({ deployment, service }: { deployment: DeploymentItem; service?: ServiceIconSource }) {
     const tone = TONE_STYLE[deploymentTone(deployment.status)];
+    const logs = useDeploymentLogs(deployment, tone.pulse, () => router.reload());
 
     return (
         <>
@@ -39,8 +41,7 @@ function DeploymentLogs({ deployment, service }: { deployment: DeploymentItem; s
                     <SheetTitle>Deployment #{deployment.id}</SheetTitle>
                     {(() => {
                         const pillClass = cn(
-                            'inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium',
-                            tone.pill,
+                            'inline-flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground',
                         );
                         const content = (
                             <>
@@ -83,7 +84,7 @@ function DeploymentLogs({ deployment, service }: { deployment: DeploymentItem; s
 
             <LogViewer
                 key={deployment.id}
-                logs={deployment.logs}
+                logs={logs}
                 live={tone.pulse}
                 emptyText={tone.pulse ? 'Waiting for deployment output...' : 'No logs recorded for this deployment.'}
                 className="flex-1"

@@ -1,19 +1,6 @@
 import { RowMenu } from '../components/ListKit';
 import { Head, router, useForm, useHttp } from '@inertiajs/react';
-import {
-    Check,
-    Copy,
-    Eye,
-    EyeOff,
-    KeyRound,
-    Loader2,
-    MoreVertical,
-    Pencil,
-    Plus,
-    Search,
-    Filter,
-    Trash2,
-} from 'lucide-react';
+import { Check, Copy, KeyRound, Loader2, MoreVertical, Pencil, Plus, Search, Filter, Trash2 } from 'lucide-react';
 import { type FormEvent, useMemo, useState } from 'react';
 import phaseLogo from '../assets/brands/phase.svg';
 import { toast } from '../lib/toast';
@@ -37,7 +24,8 @@ import {
     TEST_OPTIONS,
     testOutcome,
 } from '../components/ListKit';
-import { WizardField } from '../components/shared/StepTimeline';
+import { Advanced, Field, FieldRow, INPUT_CLS, SecretInput } from '../components/shared/FormKit';
+import { cn } from '../lib/utils';
 import { FormErrors } from '../components/shared/FormErrors';
 import { Button } from '../components/ui/button';
 import {
@@ -69,6 +57,7 @@ import {
     testConnectionLabel,
 } from '../components/shared/TestConnectionButton';
 import { SearchSelect } from '../components/ui/search-select';
+import { allOption } from '../components/shared/OptionIcons';
 
 interface VaultProvider {
     id: number;
@@ -90,7 +79,11 @@ const VAULT_PROVIDERS = [
         chip: 'HashiCorp Vault',
         token: 'Vault Token',
         reference: '<path>:<field>',
-        brand: { src: 'https://thesvg.org/icons/vault/mono.svg', mono: true, fallback: KeyRound },
+        brand: {
+            src: 'https://thesvg.org/icons/vault/mono.svg',
+            mono: true,
+            fallback: KeyRound,
+        },
     },
     {
         id: 'DOPPLER',
@@ -122,7 +115,10 @@ const VAULT_PROVIDERS = [
         chip: 'AWS Parameter Store',
         token: 'Secret Access Key',
         reference: '</path/name>',
-        brand: { slug: 'aws-res-aws-systems-manager-parameter-store', fallback: KeyRound },
+        brand: {
+            slug: 'aws-res-aws-systems-manager-parameter-store',
+            fallback: KeyRound,
+        },
     },
     {
         id: 'AZURE',
@@ -148,7 +144,14 @@ const VAULT_PROVIDERS = [
         reference: '<KEY>',
         brand: { src: phaseLogo, mono: true, fallback: KeyRound },
     },
-] satisfies { id: string; label: string; chip: string; token: string; reference: string; brand: Brand }[];
+] satisfies {
+    id: string;
+    label: string;
+    chip: string;
+    token: string;
+    reference: string;
+    brand: Brand;
+}[];
 
 const VAULT_FIELD_DEFINITIONS: Record<string, Array<[string, string, string]>> = {
     INFISICAL: [
@@ -234,7 +237,6 @@ export default function Vault({
     const [editing, setEditing] = useState<VaultProvider | null>(null);
     const [deleteTarget, setDeleteTarget] = useState<VaultProvider | null>(null);
     const [copiedId, setCopiedId] = useState<number | null>(null);
-    const [showToken, setShowToken] = useState(false);
     const [cardTestStatus, setCardTestStatus] = useState<Record<number, TestStatus>>({});
     const [formTestStatus, setFormTestStatus] = useState<TestStatus>(undefined);
     const [mount, setMount] = useState('secret');
@@ -303,7 +305,6 @@ export default function Vault({
             namespace: '',
             config_json: JSON.stringify({ mount: 'secret' }),
         });
-        setShowToken(false);
         setFormTestStatus(undefined);
         setSheetOpen(true);
     };
@@ -326,7 +327,6 @@ export default function Vault({
             namespace: p.namespace ?? '',
             config_json: p.config_json ?? '{}',
         });
-        setShowToken(false);
         setFormTestStatus(undefined);
         setSheetOpen(true);
     };
@@ -404,6 +404,25 @@ export default function Vault({
 
     const hasFilters = search.trim().length > 0 || typeFilter !== 'All';
     const dynamicDefs = VAULT_FIELD_DEFINITIONS[data.provider_type] ?? [];
+    const optionalDefs = dynamicDefs.filter(([, label]) => label.includes('(optional)'));
+    const requiredDefs = dynamicDefs.filter(([, label]) => !label.includes('(optional)'));
+
+    const renderConfigField = ([key, label, placeholder]: [string, string, string]) => (
+        <Field key={key} label={label.replace(' (optional)', '')}>
+            <input
+                name={`vault_${key}`}
+                autoComplete="off"
+                value={extraFields[key] ?? ''}
+                onChange={(e) => {
+                    const next = { ...extraFields, [key]: e.target.value };
+                    setExtraFields(next);
+                    setData('config_json', buildConfigJson(data.provider_type, mount, next));
+                }}
+                placeholder={placeholder}
+                className={cn(INPUT_CLS, 'font-mono')}
+            />
+        </Field>
+    );
 
     return (
         <>
@@ -429,7 +448,7 @@ export default function Vault({
                             value={typeFilter}
                             onChange={setTypeFilter}
                             options={[
-                                { value: 'All', label: 'All Providers' },
+                                allOption('All', 'All Providers', Filter),
                                 ...VAULT_PROVIDERS.map((p) => ({
                                     value: p.id,
                                     label: p.chip,
@@ -674,11 +693,10 @@ export default function Vault({
                         autoComplete="off"
                         className="flex min-h-0 flex-1 flex-col"
                     >
-                        <div className="flex-1 overflow-y-auto px-6 py-6">
-                            <div className="flex flex-col gap-5">
-                                <WizardField
+                        <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-6 py-6">
+                            <FieldRow>
+                                <Field
                                     label="Provider Type"
-                                    required
                                     hint={editing ? 'The type cannot be changed after creation.' : undefined}
                                 >
                                     <SearchSelect
@@ -703,139 +721,101 @@ export default function Vault({
                                             icon: <BrandIcon brand={p.brand} />,
                                         }))}
                                     />
-                                </WizardField>
-
-                                <WizardField label="Name" htmlFor="vault-name" required>
+                                </Field>
+                                <Field label="Name">
                                     <input
-                                        id="vault-name"
                                         name="vault_name"
-                                        type="text"
                                         autoComplete="off"
                                         value={data.name}
                                         onChange={(e) => setData('name', e.target.value)}
                                         placeholder="prod-vault"
                                         title="Letters, numbers, hyphens and underscores"
-                                        className="h-9 w-full rounded-md border border-input bg-card px-3 text-sm text-foreground focus:border-ring focus:outline-none"
+                                        className={INPUT_CLS}
                                         required
                                         autoFocus
                                     />
-                                </WizardField>
+                                </Field>
+                            </FieldRow>
 
-                                {editing && usage[editing.id] && (
-                                    <p className="rounded-lg bg-muted/30 p-2.5 text-[11px] text-muted-foreground">
-                                        Referenced by {usage[editing.id].join(', ')}. Remove those references before
-                                        renaming this provider.
-                                    </p>
-                                )}
+                            {editing && usage[editing.id] && (
+                                <p className="rounded-md bg-muted/30 p-2.5 text-[11px] text-muted-foreground">
+                                    Referenced by {usage[editing.id].join(', ')}. Remove those references before
+                                    renaming this provider.
+                                </p>
+                            )}
 
-                                {data.provider_type === 'HASHICORP' && (
-                                    <>
-                                        <WizardField label="API URL" htmlFor="vault-url" required>
-                                            <input
-                                                id="vault-url"
-                                                name="vault_api_url"
-                                                type="url"
-                                                autoComplete="off"
-                                                value={data.api_url}
-                                                onChange={(e) => setData('api_url', e.target.value)}
-                                                placeholder="https://vault.example.com:8200"
-                                                className="h-9 w-full rounded-md border border-input bg-card px-3 font-mono text-sm text-foreground focus:border-ring focus:outline-none"
-                                            />
-                                        </WizardField>
-
-                                        <div className="grid grid-cols-2 gap-3">
-                                            <WizardField label="KV Mount" htmlFor="vault-mount">
-                                                <input
-                                                    id="vault-mount"
-                                                    type="text"
-                                                    autoComplete="off"
-                                                    value={mount}
-                                                    onChange={(e) => {
-                                                        const v = e.target.value;
-                                                        setMount(v);
-                                                        setData(
-                                                            'config_json',
-                                                            buildConfigJson('HASHICORP', v, extraFields),
-                                                        );
-                                                    }}
-                                                    placeholder="secret"
-                                                    className="h-9 w-full rounded-md border border-input bg-card px-3 font-mono text-sm text-foreground focus:border-ring focus:outline-none"
-                                                />
-                                            </WizardField>
-                                            <WizardField label="Namespace" htmlFor="vault-ns" optional>
-                                                <input
-                                                    id="vault-ns"
-                                                    type="text"
-                                                    autoComplete="off"
-                                                    value={data.namespace}
-                                                    onChange={(e) => setData('namespace', e.target.value)}
-                                                    placeholder="admin"
-                                                    className="h-9 w-full rounded-md border border-input bg-card px-3 font-mono text-sm text-foreground focus:border-ring focus:outline-none"
-                                                />
-                                            </WizardField>
-                                        </div>
-                                    </>
-                                )}
-
-                                {dynamicDefs.map(([key, label, placeholder]) => (
-                                    <WizardField key={key} label={label} htmlFor={`vault-field-${key}`}>
+                            {data.provider_type === 'HASHICORP' && (
+                                <>
+                                    <Field label="API URL">
                                         <input
-                                            id={`vault-field-${key}`}
-                                            name={`vault_${key}`}
-                                            type="text"
+                                            name="vault_api_url"
+                                            type="url"
                                             autoComplete="off"
-                                            value={extraFields[key] ?? ''}
-                                            onChange={(e) => {
-                                                const next = {
-                                                    ...extraFields,
-                                                    [key]: e.target.value,
-                                                };
-                                                setExtraFields(next);
-                                                setData(
-                                                    'config_json',
-                                                    buildConfigJson(data.provider_type, mount, next),
-                                                );
-                                            }}
-                                            placeholder={placeholder}
-                                            className="h-9 w-full rounded-md border border-input bg-card px-3 font-mono text-sm text-foreground focus:border-ring focus:outline-none"
+                                            value={data.api_url}
+                                            onChange={(e) => setData('api_url', e.target.value)}
+                                            placeholder="https://vault.example.com:8200"
+                                            className={cn(INPUT_CLS, 'font-mono')}
                                         />
-                                    </WizardField>
-                                ))}
+                                    </Field>
+                                    <FieldRow>
+                                        <Field label="KV Mount">
+                                            <input
+                                                autoComplete="off"
+                                                value={mount}
+                                                onChange={(e) => {
+                                                    setMount(e.target.value);
+                                                    setData(
+                                                        'config_json',
+                                                        buildConfigJson('HASHICORP', e.target.value, extraFields),
+                                                    );
+                                                }}
+                                                placeholder="secret"
+                                                className={cn(INPUT_CLS, 'font-mono')}
+                                            />
+                                        </Field>
+                                        <Field label="Namespace" optional>
+                                            <input
+                                                autoComplete="off"
+                                                value={data.namespace}
+                                                onChange={(e) => setData('namespace', e.target.value)}
+                                                placeholder="admin"
+                                                className={cn(INPUT_CLS, 'font-mono')}
+                                            />
+                                        </Field>
+                                    </FieldRow>
+                                </>
+                            )}
 
-                                <WizardField
-                                    label={getProvider(data.provider_type).token}
-                                    htmlFor="vault-token"
-                                    optional={!!editing}
-                                    hint={editing ? 'Leave blank to keep the existing encrypted token.' : undefined}
+                            <Field
+                                label={getProvider(data.provider_type).token}
+                                optional={!!editing}
+                                hint={editing ? 'Leave blank to keep the existing encrypted token.' : undefined}
+                            >
+                                <SecretInput
+                                    name="vault_auth_token"
+                                    label="token"
+                                    value={data.auth_token}
+                                    onChange={(value) => setData('auth_token', value)}
+                                    placeholder="Enter token / secret"
+                                />
+                            </Field>
+
+                            {requiredDefs.length > 0 && <FieldRow>{requiredDefs.map(renderConfigField)}</FieldRow>}
+
+                            {optionalDefs.length > 0 && (
+                                <Advanced
+                                    key={editing?.id ?? 'new'}
+                                    defaultOpen={optionalDefs.some(([key]) => !!extraFields[key])}
                                 >
-                                    <div className="relative flex w-full items-center">
-                                        <input
-                                            id="vault-token"
-                                            name="vault_auth_token"
-                                            type={showToken ? 'text' : 'password'}
-                                            autoComplete="new-password"
-                                            value={data.auth_token}
-                                            onChange={(e) => setData('auth_token', e.target.value)}
-                                            placeholder="Enter token / secret"
-                                            className="h-9 w-full rounded-md border border-input bg-card pr-10 pl-3 font-mono text-sm text-foreground focus:border-ring focus:outline-none"
-                                        />
-                                        <button
-                                            type="button"
-                                            aria-label={showToken ? 'Hide token' : 'Show token'}
-                                            onClick={() => setShowToken((v) => !v)}
-                                            className="absolute right-2 flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"
-                                        >
-                                            {showToken ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
-                                        </button>
-                                    </div>
-                                </WizardField>
+                                    <FieldRow>{optionalDefs.map(renderConfigField)}</FieldRow>
+                                </Advanced>
+                            )}
 
-                                <div className="rounded-lg bg-muted/30 p-2.5 text-[11px] text-muted-foreground">
-                                    Reference format:{' '}
-                                    <code className="font-mono font-semibold text-primary">
-                                        {vaultReferenceSyntax(data.name, data.provider_type)}
-                                    </code>
-                                </div>
+                            <div className="rounded-md bg-muted/30 p-2.5 text-[11px] text-muted-foreground">
+                                Reference format:{' '}
+                                <code className="font-mono font-semibold text-primary">
+                                    {vaultReferenceSyntax(data.name, data.provider_type)}
+                                </code>
                             </div>
                         </div>
 

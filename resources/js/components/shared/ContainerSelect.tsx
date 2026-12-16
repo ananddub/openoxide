@@ -1,10 +1,9 @@
-import { Pencil, Server } from 'lucide-react';
+import { Pencil } from 'lucide-react';
 import { useState } from 'react';
 import { SearchSelect } from '../ui/search-select';
 import { parseComposeServiceNames, pastedCompose } from './compose';
 import { ServiceIcon, type ServiceIconSource } from './ServiceIcon';
 
-const HOST = '__host__';
 const OTHER = '__other__';
 
 export interface ContainerHost {
@@ -17,6 +16,7 @@ export interface ContainerHost {
     image?: string | null;
     template_id?: string | null;
     template_logo?: string | null;
+    runtime?: string | null;
 }
 
 function containerEntries(service: ContainerHost): { name: string; image?: string }[] {
@@ -29,7 +29,7 @@ export function defaultContainer(service: ContainerHost): string {
     return containerEntries(service)[0]?.name ?? '';
 }
 
-/** Where a command runs. An empty value is the server itself. */
+/** Which of the service's containers a command runs in. An empty value means the default container. */
 export function ContainerSelect({
     service,
     value,
@@ -45,7 +45,7 @@ export function ContainerSelect({
     const [other, setOther] = useState(false);
     const custom = service.kind === 'compose' && (other || (value !== '' && !names.includes(value)));
     // A non-compose service has one container, whatever name the schedule was saved under.
-    const selected = custom ? OTHER : value === '' ? HOST : service.kind === 'compose' ? value : service.name;
+    const selected = custom ? OTHER : service.kind === 'compose' ? value || defaultContainer(service) : service.name;
     const label = (name: string) => (service.kind === 'compose' ? name : `${name} container`);
 
     return (
@@ -58,7 +58,7 @@ export function ContainerSelect({
                 value={selected}
                 onValueChange={(v) => {
                     setOther(v === OTHER);
-                    onChange(v === HOST || v === OTHER ? '' : v);
+                    onChange(v === OTHER ? '' : v);
                 }}
                 options={[
                     ...entries.map((entry) => ({
@@ -78,11 +78,6 @@ export function ContainerSelect({
                                 />
                             ),
                     })),
-                    {
-                        value: HOST,
-                        label: 'Server host',
-                        icon: <Server className="size-4 text-muted-foreground" />,
-                    },
                     ...(service.kind === 'compose'
                         ? [
                               {

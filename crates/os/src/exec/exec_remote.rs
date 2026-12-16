@@ -391,6 +391,20 @@ impl RemoteExecutor {
         Ok(self.execute(program, args, &[], Some(sender), None).await?.status)
     }
 
+    /// Streams output while running under the same cancellable pid-file wrapper as `run_cancelled`.
+    pub async fn run_stream_cancelled(
+        &self,
+        program: &str,
+        args: &[String],
+        sender: mpsc::Sender<ExecStreamEvent>,
+        cancel: &CancellationToken,
+    ) -> ExecResult<ExecExitStatus> {
+        Ok(self
+            .execute(program, args, &[], Some(sender), Some(cancel))
+            .await?
+            .status)
+    }
+
     async fn execute(
         &self,
         program: &str,

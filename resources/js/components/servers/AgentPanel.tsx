@@ -1,8 +1,24 @@
 import { router, useHttp } from '@inertiajs/react';
 import { useEcho } from '@laravel/echo-react';
 import { LogViewer } from '../services/LogViewer';
-import { Bot, Check, Copy, Loader2, Play, RefreshCw, Trash2 } from 'lucide-react';
+import {
+    Activity,
+    Bot,
+    Boxes,
+    Check,
+    Copy,
+    GitPullRequestArrow,
+    Loader2,
+    type LucideIcon,
+    Play,
+    RefreshCw,
+    RotateCw,
+    ScrollText,
+    Square,
+    Trash2,
+} from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useLiveServerMetrics } from '../../hooks/useLiveServerMetrics';
 import { useRetained } from '../../hooks/useRetained';
 import { errorMessage } from '../../lib/errorMessage';
 import { echoEnabled } from '../../lib/reverb';
@@ -10,10 +26,11 @@ import { useEventSource } from '../../hooks/useEventSource';
 import { copyText } from '../../lib/clipboard';
 import { toast } from '../../lib/toast';
 import type { AgentCommandRun, AgentMetrics, AgentOverview, AgentStatus, CommandKind } from '../../types/agent';
-import { formatBytes } from '../shared/serviceStats';
+import { formatBytes, formatMemoryPair } from '../shared/serviceStats';
 import { Button } from '../ui/button';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../ui/sheet';
 import { SearchSelect } from '../ui/search-select';
+import { iconOption } from '../shared/OptionIcons';
 
 const STATUS_STYLE: Record<AgentStatus, string> = {
     connected: 'border-success-border bg-success-bg text-success',
@@ -26,13 +43,14 @@ const COMMANDS: Array<{
     kind: CommandKind;
     label: string;
     field?: 'name' | 'dir';
+    icon: LucideIcon;
 }> = [
-    { kind: 'ping', label: 'Ping' },
-    { kind: 'docker_ps', label: 'docker ps' },
-    { kind: 'docker_logs', label: 'docker logs', field: 'name' },
-    { kind: 'docker_restart', label: 'docker restart', field: 'name' },
-    { kind: 'docker_stop', label: 'docker stop', field: 'name' },
-    { kind: 'git_pull', label: 'git pull', field: 'dir' },
+    { kind: 'ping', label: 'Ping', icon: Activity },
+    { kind: 'docker_ps', label: 'docker ps', icon: Boxes },
+    { kind: 'docker_logs', label: 'docker logs', field: 'name', icon: ScrollText },
+    { kind: 'docker_restart', label: 'docker restart', field: 'name', icon: RotateCw },
+    { kind: 'docker_stop', label: 'docker stop', field: 'name', icon: Square },
+    { kind: 'git_pull', label: 'git pull', field: 'dir', icon: GitPullRequestArrow },
 ];
 
 export function AgentStatusBadge({ status }: { status: AgentStatus | undefined }) {
@@ -73,11 +91,7 @@ function Metrics({ metrics }: { metrics: AgentMetrics }) {
     return (
         <div className="space-y-3">
             <Meter label="CPU" percent={metrics.cpu_percent} detail={`${metrics.cpu_percent.toFixed(1)}%`} />
-            <Meter
-                label="Memory"
-                percent={memPercent}
-                detail={`${formatBytes(metrics.mem_used)} / ${formatBytes(metrics.mem_total)}`}
-            />
+            <Meter label="Memory" percent={memPercent} detail={formatMemoryPair(metrics.mem_used, metrics.mem_total)} />
             <Meter
                 label="Disk"
                 percent={diskPercent}
@@ -88,16 +102,7 @@ function Metrics({ metrics }: { metrics: AgentMetrics }) {
 }
 
 /** Subscribes to the private server channel; mounted only when Echo is configured. */
-function LiveChannel({
-    serverId,
-    onMetrics,
-    onStatus,
-}: {
-    serverId: number;
-    onMetrics: (metrics: AgentMetrics) => void;
-    onStatus: () => void;
-}) {
-    useEcho<AgentMetrics>(`servers.${serverId}`, '.agent.metrics', onMetrics);
+function LiveChannel({ serverId, onStatus }: { serverId: number; onStatus: () => void }) {
     useEcho(`servers.${serverId}`, '.agent.status', onStatus);
 
     return null;
@@ -219,10 +224,7 @@ function CommandRunner({ serverId, disabled }: { serverId: number; disabled: boo
                     searchPlaceholder="Search commands…"
                     value={http.data.kind}
                     onValueChange={(value) => http.setData('kind', value as CommandKind)}
-                    options={COMMANDS.map((command) => ({
-                        value: command.kind,
-                        label: command.label,
-                    }))}
+                    options={COMMANDS.map((command) => iconOption(command.kind, command.label, command.icon))}
                 />
                 {selected.field && (
                     <input
@@ -253,9 +255,11 @@ function CommandRunner({ serverId, disabled }: { serverId: number; disabled: boo
 export function AgentPanel({ server, onClose }: { server: { id: number; name: string } | null; onClose: () => void }) {
     const overviewHttp = useHttp<Record<string, never>, AgentOverview>({});
     const [overview, setOverview] = useState<AgentOverview | null>(null);
-    const [metrics, setMetrics] = useState<AgentMetrics | null>(null);
+    const [fetchedMetrics, setMetrics] = useState<AgentMetrics | null>(null);
     const [loading, setLoading] = useState(false);
     const serverId = server?.id;
+    const { metricsFor, feeds } = useLiveServerMetrics([serverId]);
+    const metrics = metricsFor(serverId) ?? fetchedMetrics;
     const shown = useRetained(server);
     const shownServerId = useRef(serverId);
     shownServerId.current = serverId;
@@ -303,7 +307,8 @@ export function AgentPanel({ server, onClose }: { server: { id: number; name: st
                     <SheetDescription>Host service status, live metrics, and typed commands.</SheetDescription>
                 </SheetHeader>
 
-                {server && echoEnabled && <LiveChannel serverId={server.id} onMetrics={setMetrics} onStatus={load} />}
+                {feeds}
+                {server && echoEnabled && <LiveChannel serverId={server.id} onStatus={load} />}
 
                 <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-6 py-5">
                     <div className="overflow-hidden rounded-lg border border-border bg-card">

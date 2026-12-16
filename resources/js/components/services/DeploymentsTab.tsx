@@ -1,17 +1,34 @@
 import { RowMenu } from '../ListKit';
+import { Checkbox } from '../ui/checkbox';
 import { DropdownMenuItem } from '../ui/dropdown';
 import { router } from '@inertiajs/react';
-import { Activity, History, Loader2, RefreshCw, Search, Trash2, Zap } from 'lucide-react';
-import { useState } from 'react';
-import { deploymentTone, formatDuration, formatWhen, fullDate, TONE_STYLE } from '../../lib/deployment-format';
+import { Activity, Ban, History, Loader2, RefreshCw, Search, Trash2, Zap } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import {
+    deploymentTone,
+    formatDuration,
+    formatWhen,
+    fullDate,
+    TONE_STYLE,
+    type DeploymentTone,
+} from '../../lib/deployment-format';
 import { cn } from '../../lib/utils';
-import { ClearFilters, ConfirmDialog, FilterMenu, SectionHeader, Toolbar, ToolbarSearch } from '../ListKit';
+import {
+    ClearFilters,
+    ConfirmDialog,
+    FilterMenu,
+    SectionHeader,
+    Toolbar,
+    ToolbarButton,
+    ToolbarSearch,
+} from '../ListKit';
 import { ListEmpty } from './SettingsSheet';
 import { Button } from '../ui/button';
 import { DataTable, TableFooter, Td, Th, Tr, usePagination } from '../ui/table';
 import { DeploymentLogsSheet } from './DeploymentLogsSheet';
 import { CancelDeploymentButton } from './CancelDeploymentButton';
 import type { DeploymentItem, ServiceDetail } from './types';
+import { allStatusesOption, deploymentToneOption } from '../shared/OptionIcons';
 
 export function DeploymentsTab({
     service,
@@ -55,6 +72,35 @@ export function DeploymentsTab({
     const pagination = usePagination(visible, 'service-deployments');
 
     const isProcessing = busy !== null;
+
+    const [checked, setChecked] = useState<number[]>([]);
+    const [deleteTarget, setDeleteTarget] = useState<DeploymentItem | null>(null);
+    const [bulkDelete, setBulkDelete] = useState(false);
+    const isActive = (d: DeploymentItem) => d.status === 'queued' || d.status === 'running';
+    const pageIds = pagination.paged.map((d) => d.id);
+    const allChecked = pageIds.length > 0 && pageIds.every((id) => checked.includes(id));
+    const chosen = deployments.filter((d) => checked.includes(d.id));
+    const chosenActive = chosen.filter(isActive).length;
+
+    useEffect(() => setChecked([]), [pagination.page, pagination.pageSize, search, statusFilter]);
+
+    const deleteOptions = (onFinish: () => void) => ({
+        preserveScroll: true,
+        preserveState: true,
+        onSuccess: () => setChecked([]),
+        onFinish,
+    });
+    const deleteOne = () =>
+        deleteTarget &&
+        router.delete(
+            `/deployments/${deleteTarget.id}${isActive(deleteTarget) ? '?force=true' : ''}`,
+            deleteOptions(() => setDeleteTarget(null)),
+        );
+    const deleteChosen = () =>
+        router.delete(`/deployments${chosenActive > 0 ? '?force=true' : ''}`, {
+            data: { ids: chosen.map((d) => d.id) },
+            ...deleteOptions(() => setBulkDelete(false)),
+        });
 
     const openLogs = (id: number) => {
         setSelectedId(id);
@@ -151,13 +197,22 @@ export function DeploymentsTab({
                     value={statusFilter}
                     onChange={setStatusFilter}
                     options={[
-                        { value: 'all', label: 'All statuses' },
-                        ...Object.entries(TONE_STYLE).map(([value, tone]) => ({
-                            value,
-                            label: tone.label,
-                        })),
+                        allStatusesOption(),
+                        ...(Object.keys(TONE_STYLE) as DeploymentTone[]).map((tone) =>
+                            deploymentToneOption(tone, tone),
+                        ),
                     ]}
                 />
+                {chosen.length > 0 && (
+                    <ToolbarButton
+                        icon={Trash2}
+                        label={chosen.length}
+                        tone="destructive"
+                        title={`Delete ${chosen.length} selected`}
+                        aria-label={`Delete ${chosen.length} selected`}
+                        onClick={() => setBulkDelete(true)}
+                    />
+                )}
                 {(search || statusFilter !== 'all') && (
                     <ClearFilters
                         onClick={() => {
@@ -181,9 +236,14 @@ export function DeploymentsTab({
                     storageKey="service-deployments"
                     head={
                         <>
-                            <Th first width={150}>
-                                Deployment
+                            <Th first width={56} minWidth={56}>
+                                <Checkbox
+                                    aria-label="Select all deployments on this page"
+                                    checked={allChecked}
+                                    onCheckedChange={(on) => setChecked(on ? pageIds : [])}
+                                />
                             </Th>
+                            <Th width={150}>Deployment</Th>
                             <Th width={130}>Status</Th>
                             <Th width={110}>Commit</Th>
                             <Th width={110}>Duration</Th>
@@ -212,6 +272,19 @@ export function DeploymentsTab({
                         return (
                             <Tr key={d.id} onClick={() => openLogs(d.id)}>
                                 <Td first>
+                                    <span onClick={(event) => event.stopPropagation()} className="inline-flex">
+                                        <Checkbox
+                                            aria-label={`Select deployment #${d.id}`}
+                                            checked={checked.includes(d.id)}
+                                            onCheckedChange={(on) =>
+                                                setChecked(
+                                                    on ? [...checked, d.id] : checked.filter((id) => id !== d.id),
+                                                )
+                                            }
+                                        />
+                                    </span>
+                                </Td>
+                                <Td>
                                     <button
                                         type="button"
                                         aria-label={`View logs for deployment #${d.id}`}
@@ -244,8 +317,22 @@ export function DeploymentsTab({
                                     <span title={fullDate(d.created_at)}>{formatWhen(d.created_at)}</span>
                                 </Td>
                                 <Td align="right">
-                                    {canRollBack(d) ? (
-                                        <RowMenu label={`Deployment #${d.id}`}>
+                                    <RowMenu label={`Deployment #${d.id}`} onDelete={() => setDeleteTarget(d)}>
+                                        {isActive(d) && (
+                                            <DropdownMenuItem
+                                                className="gap-2 text-xs"
+                                                onClick={() =>
+                                                    router.post(
+                                                        `/deployments/${d.id}/cancel`,
+                                                        {},
+                                                        { preserveScroll: true, preserveState: true },
+                                                    )
+                                                }
+                                            >
+                                                <Ban className="size-3.5" /> Cancel deployment
+                                            </DropdownMenuItem>
+                                        )}
+                                        {canRollBack(d) && (
                                             <DropdownMenuItem
                                                 disabled={isDeploying || isProcessing}
                                                 onClick={() => setRollbackTarget(d)}
@@ -253,10 +340,11 @@ export function DeploymentsTab({
                                             >
                                                 <History className="size-3.5" /> Roll back to this deployment
                                             </DropdownMenuItem>
-                                        </RowMenu>
-                                    ) : d.id === currentId ? (
-                                        <span className="text-[11px] text-muted-foreground">Current</span>
-                                    ) : null}
+                                        )}
+                                    </RowMenu>
+                                    {d.id === currentId && (
+                                        <span className="ml-2 text-[11px] text-muted-foreground">Current</span>
+                                    )}
                                 </Td>
                             </Tr>
                         );
@@ -275,6 +363,28 @@ export function DeploymentsTab({
                         : 'Restarts the image that deployment ran. Variables and settings stay as they are now, and data is not reverted.'
                 }
                 confirmLabel="Roll back"
+            />
+
+            <ConfirmDialog
+                open={!!deleteTarget}
+                onClose={() => setDeleteTarget(null)}
+                title={`Delete Deployment #${deleteTarget?.id ?? ''}`}
+                description={
+                    deleteTarget && isActive(deleteTarget)
+                        ? 'This deployment is still running. It will be cancelled, then deleted along with its logs.'
+                        : 'Its build logs are deleted too. This cannot be undone.'
+                }
+                confirmLabel="Delete"
+                onConfirm={deleteOne}
+            />
+
+            <ConfirmDialog
+                open={bulkDelete}
+                onClose={() => setBulkDelete(false)}
+                title="Delete Deployments"
+                description={`Delete ${chosen.length} deployments and their logs?${chosenActive > 0 ? ` ${chosenActive} still active will be cancelled first.` : ''} This cannot be undone.`}
+                confirmLabel="Delete"
+                onConfirm={deleteChosen}
             />
 
             <DeploymentLogsSheet

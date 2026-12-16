@@ -6,6 +6,7 @@
 //! health feeds the same `servers` columns the SSH fallback consults (`agent::is_live`), so a
 //! dead `host_runner` silently routes deploys, proxy work and terminals back over SSH (`ServerExecutor`).
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -41,7 +42,14 @@ pub const KIND_MODULE_ROLLBACK: &str = "module_rollback";
 
 const HEARTBEAT_EVERY: Duration = Duration::from_secs(10);
 const METRICS_EVERY: Duration = Duration::from_secs(15);
+const OUTPUT_FLUSH_EVERY: Duration = Duration::from_millis(250);
+const OUTPUT_FLUSH_BYTES: usize = 4096;
 const RPC_TIMEOUT: Duration = Duration::from_secs(20);
+/// How often the metrics stream asks Reverb whether anyone is still watching.
+const VIEWER_CHECK_EVERY: Duration = Duration::from_secs(3);
+/// The host sends a point every second; a stream this quiet is closed and reopened.
+const METRICS_QUIET_LIMIT: Duration = Duration::from_secs(10);
+const METRICS_RETRY_PAUSE: Duration = Duration::from_secs(5);
 
 /// `agent_commands.payload` for `invoke`.
 #[derive(Serialize, Deserialize)]
@@ -273,15 +281,36 @@ pub async fn run_session(server: Server, mut client: Client, instance_hint: Stri
     let live_containers =
         Context::current().map(|context| tokio::spawn(context.scope(containers::publish(session.server().clone()))));
 
+    // While someone watches, the host streams a point every second and the poll below only
+    // feeds the container count.
+    let streaming = Arc::new(AtomicBool::new(false));
+    let live_metrics = Context::current().map(|context| {
+        let task = follow_metrics(
+            client.clone(),
+            session.server_id(),
+            streaming.clone(),
+            events_tx.clone(),
+        );
+        tokio::spawn(context.scope(task))
+    });
+
     let (mut metrics_busy, mut metrics_due) = (false, Instant::now() - METRICS_EVERY);
     let mut running_containers = 0u32;
     let mut tick = interval(Duration::from_secs(1));
     tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let mut output_tick = interval(OUTPUT_FLUSH_EVERY);
+    output_tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
 
     loop {
         tokio::select! {
             Some(event) = events.recv() => match event {
-                Event::Output(id, text) => session.output.entry(id).or_default().push_str(&text),
+                Event::Output(id, text) => {
+                    let pending = session.output.entry(id).or_default();
+                    pending.push_str(&text);
+                    if pending.len() >= OUTPUT_FLUSH_BYTES {
+                        session.flush_output().await;
+                    }
+                }
                 Event::Done(id, exit, error) => session.finish_command(id, exit, error).await,
                 Event::Beat => {
                     session.touch_heartbeat().await;
@@ -308,13 +337,13 @@ pub async fn run_session(server: Server, mut client: Client, instance_hint: Stri
             },
             _ = &mut replaced => break,
             _ = &mut module_sync, if syncing_modules => syncing_modules = false,
+            _ = output_tick.tick() => session.flush_output().await,
             _ = tick.tick() => {
                 if !syncing_modules && !metrics_busy && metrics_due.elapsed() >= METRICS_EVERY {
-                    metrics_busy = true;
                     metrics_due = Instant::now();
-                    spawn_collectors(client.clone(), events_tx.clone());
+                    metrics_busy = !streaming.load(Ordering::Relaxed);
+                    spawn_collectors(client.clone(), events_tx.clone(), metrics_busy);
                 }
-                session.flush_output().await;
                 session.stop_cancelled().await;
                 dispatch_pending(&mut session, &client, &events_tx).await;
             }
@@ -322,6 +351,9 @@ pub async fn run_session(server: Server, mut client: Client, instance_hint: Stri
     }
     if let Some(sampler) = live_containers {
         sampler.abort();
+    }
+    if let Some(stream) = live_metrics {
+        stream.abort();
     }
     module_sync.abort();
     session.finish().await;
@@ -359,28 +391,73 @@ fn spawn_heartbeat(mut client: Client, events: mpsc::Sender<Event>) {
 
 /// Host metrics and per-container usage, collected off the session loop so a slow Docker
 /// never delays command dispatch.
-fn spawn_collectors(client: Client, events: mpsc::Sender<Event>) {
-    let mut metrics_client = client.clone();
-    let metrics_events = events.clone();
-    tokio::spawn(async move {
-        let call = metrics_client.get_server_metrics(GetMetricsRequest::default());
-        let result = match timeout(RPC_TIMEOUT, call).await {
-            Ok(Ok(response)) => response
-                .into_inner()
-                .metrics
-                .last()
-                .map(metrics_from_point)
-                .ok_or_else(|| "GetServerMetrics returned no samples".into()),
-            Ok(Err(error)) => Err(format!("GetServerMetrics: {error}")),
-            Err(_) => Err("GetServerMetrics timed out".into()),
-        };
-        let _ = metrics_events.send(Event::Metrics(result)).await;
-    });
+fn spawn_collectors(client: Client, events: mpsc::Sender<Event>, with_metrics: bool) {
+    if with_metrics {
+        let mut metrics_client = client.clone();
+        let metrics_events = events.clone();
+        tokio::spawn(async move {
+            let call = metrics_client.get_server_metrics(GetMetricsRequest::default());
+            let result = match timeout(RPC_TIMEOUT, call).await {
+                Ok(Ok(response)) => response
+                    .into_inner()
+                    .metrics
+                    .last()
+                    .map(metrics_from_point)
+                    .ok_or_else(|| "GetServerMetrics returned no samples".into()),
+                Ok(Err(error)) => Err(format!("GetServerMetrics: {error}")),
+                Err(_) => Err("GetServerMetrics timed out".into()),
+            };
+            let _ = metrics_events.send(Event::Metrics(result)).await;
+        });
+    }
     tokio::spawn(async move {
         if let Some(containers) = collect_stats(client).await {
             let _ = events.send(Event::Stats(containers)).await;
         }
     });
+}
+
+/// Opens `StreamServerMetrics` while a page is subscribed to the server's channel and forwards
+/// each point to the session. `streaming` tells the session the background poll can rest.
+async fn follow_metrics(mut client: Client, server_id: u64, streaming: Arc<AtomicBool>, events: mpsc::Sender<Event>) {
+    loop {
+        if !containers::has_viewers(server_id).await {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            continue;
+        }
+        streaming.store(true, Ordering::Relaxed);
+        let ended = stream_metrics(&mut client, server_id, &events).await;
+        streaming.store(false, Ordering::Relaxed);
+        if let Err(error) = ended {
+            tracing::debug!(server_id, %error, "Metrics stream stopped");
+            tokio::time::sleep(METRICS_RETRY_PAUSE).await;
+        }
+    }
+}
+
+/// `Ok` once the last viewer leaves; dropping the stream tells the host to stop sampling.
+async fn stream_metrics(client: &mut Client, server_id: u64, events: &mpsc::Sender<Event>) -> Result<(), String> {
+    let response = client.stream_server_metrics(GetMetricsRequest::default()).await;
+    let mut points = response.map_err(|status| status.message().to_string())?.into_inner();
+    let mut check = interval(VIEWER_CHECK_EVERY);
+    check.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    check.tick().await;
+    loop {
+        tokio::select! {
+            point = timeout(METRICS_QUIET_LIMIT, points.message()) => {
+                let point = point
+                    .map_err(|_| "the host stopped sending metrics".to_string())?
+                    .map_err(|status| status.message().to_string())?
+                    .ok_or("the host closed the metrics stream")?;
+                if events.send(Event::Metrics(Ok(metrics_from_point(&point)))).await.is_err() {
+                    return Ok(());
+                }
+            }
+            _ = check.tick() => if !containers::has_viewers(server_id).await {
+                return Ok(());
+            },
+        }
+    }
 }
 
 /// One usage sample of every running container, read from the Docker socket by the host.
@@ -408,7 +485,7 @@ fn metrics_from_point(p: &agent_grpc::v1::ServerMetricPoint) -> Metrics {
         mem_total: gb(p.mem_total_gb),
         disk_used: gb(p.disk_used_gb),
         disk_total: gb(p.disk_total_gb),
-        load1: 0.0,
+        load1: p.load1,
         uptime_seconds: p.uptime,
         net_rx: p.network_in as u64,
         net_tx: p.network_out as u64,

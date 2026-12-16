@@ -1,6 +1,6 @@
 import { RowMenu } from '../components/ListKit';
 import { Head, router, useForm } from '@inertiajs/react';
-import { Cloud, Loader2, Lock, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { Cloud, Globe, Layers, Loader2, Lock, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { type FormEvent, useEffect, useState } from 'react';
 import {
     ConfirmDialog,
@@ -29,7 +29,7 @@ import {
     TTL_RULES,
 } from '../components/shared/dnsRecords';
 import { FormErrors } from '../components/shared/FormErrors';
-import { WizardField } from '../components/shared/StepTimeline';
+import { Advanced, Field, FieldRow } from '../components/shared/FormKit';
 import { Button } from '../components/ui/button';
 import { Checkbox } from '../components/ui/checkbox';
 import { SearchSelect } from '../components/ui/search-select';
@@ -38,6 +38,7 @@ import { Switch } from '../components/ui/switch';
 import { Chip, DataTable, PaginationFooter, TableEmpty, Td, Th, Tr, usePagination } from '../components/ui/table';
 import { setPageContext } from '../lib/pageContextNav';
 import { cn } from '../lib/utils';
+import { allOption, iconOption } from '../components/shared/OptionIcons';
 
 interface DnsRecord {
     id: number;
@@ -80,7 +81,10 @@ export default function DnsRecords({
     records: DnsRecord[];
     sync_error: string | null;
 }) {
-    const [sort, setSort] = useState<{ by: Sort; desc: boolean }>({ by: 'name', desc: false });
+    const [sort, setSort] = useState<{ by: Sort; desc: boolean }>({
+        by: 'name',
+        desc: false,
+    });
     const [selected, setSelected] = useState<number[]>([]);
     const [bulkDelete, setBulkDelete] = useState(false);
     const [actionErrors, setActionErrors] = useState<Record<string, string>>({});
@@ -271,9 +275,9 @@ export default function DnsRecords({
                         value={proxyFilter}
                         onChange={setProxyFilter}
                         options={[
-                            { value: 'all', label: 'Any proxy mode' },
-                            { value: 'proxied', label: 'Proxied' },
-                            { value: 'direct', label: 'DNS only' },
+                            allOption('all', 'Any proxy mode', Layers),
+                            iconOption('proxied', 'Proxied', Cloud),
+                            iconOption('direct', 'DNS only', Globe),
                         ]}
                     />
                 )}
@@ -424,54 +428,54 @@ export default function DnsRecords({
 
                     <form noValidate onSubmit={submit} autoComplete="off" className="flex min-h-0 flex-1 flex-col">
                         <div className="flex flex-1 flex-col gap-5 overflow-y-auto px-6 py-6">
-                            {!editing && (
-                                <WizardField label="Type" required hint={typeDetail}>
-                                    <SearchSelect
-                                        aria-label="Record type"
-                                        options={recordTypesFor(provider.provider_type)}
-                                        value={type}
-                                        onValueChange={(value) =>
-                                            form.setData({
-                                                ...form.data,
-                                                record_type: value,
-                                                content: '',
-                                                proxied: false,
-                                            })
-                                        }
-                                    />
-                                </WizardField>
-                            )}
+                            <FieldRow>
+                                {!editing && (
+                                    <Field label="Type" hint={typeDetail}>
+                                        <SearchSelect
+                                            aria-label="Record type"
+                                            options={recordTypesFor(provider.provider_type)}
+                                            value={type}
+                                            onValueChange={(value) =>
+                                                form.setData({
+                                                    ...form.data,
+                                                    record_type: value,
+                                                    content: '',
+                                                    proxied: false,
+                                                })
+                                            }
+                                        />
+                                    </Field>
+                                )}
 
-                            <WizardField
-                                label="Name"
-                                htmlFor="record-name"
-                                required
-                                error={form.errors.name}
-                                hint={
-                                    rootCname ? (
-                                        'Most providers reject a CNAME at the zone root. Use A/AAAA or a subdomain.'
-                                    ) : fullName ? (
-                                        <>
-                                            Resolves to{' '}
-                                            <span className="font-mono break-all text-foreground">{fullName}</span>
-                                        </>
-                                    ) : (
-                                        `Use @ for ${zone.name} itself.`
-                                    )
-                                }
-                            >
-                                <input
-                                    id="record-name"
-                                    value={form.data.name}
-                                    onChange={(e) => form.setData('name', e.target.value)}
-                                    placeholder="www"
-                                    aria-invalid={!!form.errors.name}
-                                    className={FIELD_CLS}
-                                />
-                            </WizardField>
+                                <Field
+                                    label="Name"
+                                    error={form.errors.name}
+                                    hint={
+                                        rootCname ? (
+                                            'Most providers reject a CNAME at the zone root. Use A/AAAA or a subdomain.'
+                                        ) : fullName ? (
+                                            <>
+                                                Resolves to{' '}
+                                                <span className="font-mono break-all text-foreground">{fullName}</span>
+                                            </>
+                                        ) : (
+                                            `Use @ for ${zone.name} itself.`
+                                        )
+                                    }
+                                >
+                                    <input
+                                        id="record-name"
+                                        value={form.data.name}
+                                        onChange={(e) => form.setData('name', e.target.value)}
+                                        placeholder="www"
+                                        aria-invalid={!!form.errors.name}
+                                        className={FIELD_CLS}
+                                    />
+                                </Field>
+                            </FieldRow>
 
                             {parts ? (
-                                <WizardField label="Value" required error={form.errors.content}>
+                                <Field label="Value" error={form.errors.content}>
                                     <div className={cn('grid gap-2.5', PART_COLUMNS[type])}>
                                         {PARTS[type].map((part, index) => (
                                             <label
@@ -507,12 +511,10 @@ export default function DnsRecords({
                                             </label>
                                         ))}
                                     </div>
-                                </WizardField>
+                                </Field>
                             ) : (
-                                <WizardField
+                                <Field
                                     label="Value"
-                                    htmlFor="record-content"
-                                    required
                                     error={form.errors.content}
                                     hint={
                                         PARTS[type]
@@ -545,7 +547,7 @@ export default function DnsRecords({
                                             className={FIELD_CLS}
                                         />
                                     )}
-                                </WizardField>
+                                </Field>
                             )}
 
                             {proxiable && (
@@ -577,29 +579,33 @@ export default function DnsRecords({
                                 </label>
                             )}
 
-                            <WizardField
-                                label="TTL"
-                                htmlFor="record-ttl"
-                                optional
-                                error={autoTtl ? undefined : form.errors.ttl}
-                                hint={autoTtl ? 'Proxied records always use Auto.' : ttlRule.hint}
+                            <Advanced
+                                defaultOpen={!!editing && (!!form.data.ttl || autoTtl)}
+                                invalid={!autoTtl && !!form.errors.ttl}
                             >
-                                <div className="relative">
-                                    <input
-                                        id="record-ttl"
-                                        type="number"
-                                        disabled={autoTtl}
-                                        value={autoTtl ? '' : form.data.ttl}
-                                        onChange={(e) => form.setData('ttl', e.target.value)}
-                                        placeholder={autoTtl ? 'Auto' : 'Provider default'}
-                                        aria-invalid={!autoTtl && !!form.errors.ttl}
-                                        className={cn(FIELD_CLS, 'pr-20 disabled:border-dashed disabled:bg-muted')}
-                                    />
-                                    <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center gap-1.5 text-xs text-muted-foreground">
-                                        {autoTtl ? <Lock className="size-3.5" aria-hidden /> : 'seconds'}
-                                    </span>
-                                </div>
-                            </WizardField>
+                                <Field
+                                    label="TTL"
+                                    optional
+                                    error={autoTtl ? undefined : form.errors.ttl}
+                                    hint={autoTtl ? 'Proxied records always use Auto.' : ttlRule.hint}
+                                >
+                                    <div className="relative">
+                                        <input
+                                            id="record-ttl"
+                                            type="number"
+                                            disabled={autoTtl}
+                                            value={autoTtl ? '' : form.data.ttl}
+                                            onChange={(e) => form.setData('ttl', e.target.value)}
+                                            placeholder={autoTtl ? 'Auto' : 'Provider default'}
+                                            aria-invalid={!autoTtl && !!form.errors.ttl}
+                                            className={cn(FIELD_CLS, 'pr-20 disabled:border-dashed disabled:bg-muted')}
+                                        />
+                                        <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center gap-1.5 text-xs text-muted-foreground">
+                                            {autoTtl ? <Lock className="size-3.5" aria-hidden /> : 'seconds'}
+                                        </span>
+                                    </div>
+                                </Field>
+                            </Advanced>
                         </div>
                         <FormErrors errors={otherErrors} />
 

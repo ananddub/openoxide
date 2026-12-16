@@ -14,7 +14,15 @@ import {
     Sparkles,
     SquareTerminal,
 } from 'lucide-react';
-import { type CSSProperties, type FormEvent, type ReactNode, useMemo, useState } from 'react';
+import {
+    type CSSProperties,
+    Fragment,
+    type FormEvent,
+    type ReactNode,
+    type TextareaHTMLAttributes,
+    useMemo,
+    useState,
+} from 'react';
 import { useRetained } from '../hooks/useRetained';
 import { toast } from '../lib/toast';
 import {
@@ -42,6 +50,7 @@ import { cn } from '../lib/utils';
 import { DataTable, PaginationFooter, Th, Tr, Td, usePagination, CellTitle } from '../components/ui/table';
 import { type SearchSelectOption } from '../components/ui/search-select';
 import { SshKeyIcon } from '../components/shared/ResourceIcons';
+import { allOption } from '../components/shared/OptionIcons';
 
 interface SshKeyDetails {
     id: number;
@@ -89,7 +98,7 @@ function KeyTypeDot({ keyType }: { keyType: string }) {
 }
 
 const TYPE_FILTERS: ReadonlyArray<SearchSelectOption & { value: TypeFilter }> = [
-    { value: 'All', label: 'All Types' },
+    allOption('All', 'All Types', Filter),
     { value: 'RSA', label: 'RSA', icon: <KeyTypeDot keyType="RSA" /> },
     { value: 'ED25519', label: 'Ed25519', icon: <KeyTypeDot keyType="ED25519" /> },
 ];
@@ -126,19 +135,6 @@ function PublicKeyPreview({ pubKey }: { pubKey: string }) {
             <span className="shrink-0 font-medium text-primary">{algorithm}</span>
             <span className="min-w-0 truncate">{trimmed.slice(algorithm.length).trimStart()}</span>
         </div>
-    );
-}
-
-function PublicKeyText({ pubKey }: { pubKey: string }) {
-    const trimmed = pubKey.trim();
-    if (!trimmed) return <span className="text-muted-foreground">No public key stored.</span>;
-
-    const [algorithm] = trimmed.split(/\s+/, 1);
-    return (
-        <>
-            <span className="font-semibold text-primary">{algorithm}</span>
-            {trimmed.slice(algorithm.length)}
-        </>
     );
 }
 
@@ -249,8 +245,92 @@ function keySize(value: string): string | undefined {
     return `${lines} ${lines === 1 ? 'line' : 'lines'} · ${trimmed.length.toLocaleString()} chars`;
 }
 
-const KEY_TEXTAREA_CLS =
-    'block field-sizing-content w-full resize-none border-0 bg-transparent p-3 font-mono text-[11px] leading-[1.7] break-all text-foreground placeholder:text-muted-foreground/60 focus:outline-none disabled:opacity-60';
+const KEY_TEXT_CLS = 'p-3 font-mono text-[11px] leading-[1.7] break-all whitespace-pre-wrap';
+const PEM_MARKER = /^-----(BEGIN|END) [A-Z0-9 ]+-----$/;
+
+function highlightPrivateKey(value: string): ReactNode[] {
+    return value.split('\n').map((line, i, all) => {
+        const marker = PEM_MARKER.test(line.trim());
+        return (
+            <Fragment key={i}>
+                <span className={marker ? 'font-semibold text-primary' : 'text-foreground/70'}>{line}</span>
+                {i < all.length - 1 && '\n'}
+            </Fragment>
+        );
+    });
+}
+
+function highlightPublicKey(value: string): ReactNode[] {
+    return value.split('\n').map((line, i, all) => {
+        const match = /^(\s*)(\S+)(\s+)?(\S+)?(\s+[\s\S]*)?$/.exec(line);
+        return (
+            <Fragment key={i}>
+                {match ? (
+                    <>
+                        {match[1]}
+                        <span className="font-semibold text-primary">{match[2]}</span>
+                        {match[3]}
+                        <span className="text-foreground/70">{match[4]}</span>
+                        <span className="text-success">{match[5]}</span>
+                    </>
+                ) : (
+                    line
+                )}
+                {i < all.length - 1 && '\n'}
+            </Fragment>
+        );
+    });
+}
+
+/** Read-only highlighted key text; scrolls inside its own max height. */
+function KeyCode({ children, className }: { children: ReactNode; className: string }) {
+    return <pre className={cn(KEY_TEXT_CLS, 'overflow-y-auto text-foreground', className)}>{children}</pre>;
+}
+
+/**
+ * Editable textarea with a highlighted <pre> layered underneath in the same grid cell.
+ * Both share identical metrics and the wrapper (not the textarea) scrolls, so they cannot drift apart.
+ */
+function HighlightedTextarea({
+    highlighted,
+    plain,
+    wrapperClassName,
+    className,
+    style,
+    ...props
+}: Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, 'value'> & {
+    value: string;
+    highlighted: ReactNode;
+    plain?: boolean;
+    wrapperClassName: string;
+}) {
+    const { value } = props;
+    const overlay = !plain && !!value;
+
+    return (
+        <div className={cn('grid overflow-y-auto', wrapperClassName)}>
+            {overlay && (
+                <pre
+                    aria-hidden="true"
+                    className={cn(KEY_TEXT_CLS, 'pointer-events-none col-start-1 row-start-1 min-w-0 text-foreground')}
+                >
+                    {highlighted}
+                    {'\n'}
+                </pre>
+            )}
+            <textarea
+                {...props}
+                style={style}
+                className={cn(
+                    KEY_TEXT_CLS,
+                    'col-start-1 row-start-1 block field-sizing-content h-full min-h-full w-full min-w-0 resize-none overflow-hidden border-0 bg-transparent placeholder:text-muted-foreground/60 focus:outline-none disabled:opacity-60',
+                    overlay ? 'text-transparent caret-foreground' : 'text-foreground',
+                    className,
+                )}
+            />
+        </div>
+    );
+}
 
 interface KeyEditorProps {
     id: string;
@@ -306,7 +386,7 @@ function PrivateKeyEditor({
             meta={keySize(value)}
             error={error}
         >
-            <textarea
+            <HighlightedTextarea
                 id={id}
                 placeholder={placeholder}
                 value={value}
@@ -316,9 +396,11 @@ function PrivateKeyEditor({
                 rows={6}
                 spellCheck={false}
                 autoComplete="off"
+                highlighted={highlightPrivateKey(value)}
+                plain={!revealed}
+                wrapperClassName="max-h-52 min-h-28"
                 // The mask would also turn the placeholder into dots.
                 style={revealed || !value ? undefined : ({ WebkitTextSecurity: 'disc' } as CSSProperties)}
-                className={cn(KEY_TEXTAREA_CLS, 'max-h-52 min-h-28')}
             />
         </KeyPanel>
     );
@@ -334,7 +416,7 @@ function PublicKeyEditor({ id, value, onChange, disabled, error }: KeyEditorProp
             meta={value.trim() ? `${value.trim().length.toLocaleString()} chars` : undefined}
             error={error}
         >
-            <textarea
+            <HighlightedTextarea
                 id={id}
                 placeholder="ssh-rsa AAAAB3NzaC1yc2E…"
                 value={value}
@@ -343,7 +425,8 @@ function PublicKeyEditor({ id, value, onChange, disabled, error }: KeyEditorProp
                 rows={3}
                 spellCheck={false}
                 autoComplete="off"
-                className={cn(KEY_TEXTAREA_CLS, 'max-h-40 min-h-[4.5rem]')}
+                highlighted={highlightPublicKey(value)}
+                wrapperClassName="max-h-40 min-h-[4.5rem]"
             />
         </KeyPanel>
     );
@@ -366,17 +449,17 @@ function PrivateKeyViewer({ value, loading }: { value: string; loading: boolean 
             }
             meta={keySize(value)}
         >
-            <pre className="max-h-52 overflow-y-auto p-3 font-mono text-[11px] leading-[1.7] break-all whitespace-pre-wrap text-foreground">
+            <KeyCode className="max-h-52">
                 {value ? (
                     revealed ? (
-                        value.trim()
+                        highlightPrivateKey(value.trim())
                     ) : (
                         <span className="tracking-widest text-muted-foreground select-none">{'•'.repeat(32)}</span>
                     )
                 ) : (
                     <span className="text-muted-foreground">{loading ? 'Loading…' : 'Unavailable'}</span>
                 )}
-            </pre>
+            </KeyCode>
         </KeyPanel>
     );
 }
@@ -919,9 +1002,13 @@ export default function SshKeys({ keys }: { keys: SshKey[] }) {
                                         </>
                                     }
                                 >
-                                    <pre className="max-h-40 overflow-y-auto p-3 font-mono text-[11px] leading-[1.7] break-all whitespace-pre-wrap text-foreground">
-                                        <PublicKeyText pubKey={shownView.public_key} />
-                                    </pre>
+                                    <KeyCode className="max-h-40">
+                                        {shownView.public_key.trim() ? (
+                                            highlightPublicKey(shownView.public_key.trim())
+                                        ) : (
+                                            <span className="text-muted-foreground">No public key stored.</span>
+                                        )}
+                                    </KeyCode>
                                 </KeyPanel>
                                 <AuthorizeCommand pubKey={shownView.public_key} />
                             </div>

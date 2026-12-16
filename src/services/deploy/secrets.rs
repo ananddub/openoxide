@@ -88,7 +88,7 @@ pub(crate) fn secret_values(service: &Service, env_text: &str) -> Vec<String> {
         .collect()
 }
 
-/// Whether the database would refuse to boot unless a password is generated for it.
+/// Whether a password must be generated: the image refuses to boot without one, or (Redis) would run open to the network.
 pub(crate) fn needs_password(service: &Service, env_text: &str) -> bool {
     if service.kind != ServiceKind::Database
         || service
@@ -101,6 +101,9 @@ pub(crate) fn needs_password(service: &Service, env_text: &str) -> bool {
     let Ok(engine) = Engine::of(service.db_kind.as_deref(), service.image.as_deref()) else {
         return false;
     };
+    if matches!(engine, Engine::Redis) {
+        return true;
+    }
     let accepted = engine.password_variables();
     let env = parse_env_pairs(env_text);
 

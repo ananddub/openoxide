@@ -86,9 +86,85 @@ export function parseJsonLine(text: string): JsonLine | null {
     }
 }
 
-/** Renders a log message; only colours emitted by the process itself (ANSI) are applied. */
+const SKY = 'text-sky-600 dark:text-sky-400';
+const METHODS = 'GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS';
+
+/** One alternation per token kind; the named group that matched picks the style. */
+const PLAIN_TOKEN = new RegExp(
+    [
+        String.raw`(?<url>https?:\/\/[^\s"'<>)\]]+)`,
+        String.raw`(?<err>(?<![\w])(?:ERROR|FATAL|PANIC|ERR!|ERR_[A-Z_]+)(?![a-z])|\bnpm error\b|[✗✘❌])`,
+        String.raw`(?<warn>(?<![\w])(?:WARN(?:ING)?)(?![a-z])|\bnpm warn\b|⚠️?)`,
+        String.raw`(?<info>(?<![\w])(?:INFO|NOTICE)(?![a-z])|\bnpm notice\b)`,
+        String.raw`(?<debug>(?<![\w])(?:DEBUG|TRACE)(?![a-z]))`,
+        String.raw`(?<ok>[✓✔✅]|\b(?:Ready|DONE|PASS(?:ED)?|SUCCESS)\b)`,
+        String.raw`(?<method>\b(?:${METHODS})\b(?=\s+[/\w]))`,
+        String.raw`(?<status>(?<=\b(?:${METHODS})\s+\S+\s+(?:\S+\s+)?)[1-5]\d{2}\b|(?<=" )[1-5]\d{2}(?= ))`,
+        String.raw`(?<dur>(?<![\w.])\d+(?:\.\d+)?(?:ms|µs|ns|s)\b)`,
+        String.raw`(?<kv>\b[A-Za-z_][\w.-]*=(?:"[^"]*"|[^\s"]+))`,
+    ].join('|'),
+    'gu',
+);
+
+const PLAIN_PREFIX = /^(\s*)(>>>|==>|-----> |\$ |> |▲ |#\d+ |Step \d+\/\d+|\[\+\])/;
+
+const statusClass = (code: string) =>
+    code[0] === '2' ? 'text-success' : code[0] === '3' ? SKY : code[0] === '4' ? 'text-warning' : 'text-destructive';
+
+function tokenClass(groups: Record<string, string | undefined>, text: string): string {
+    if (groups.url) return SKY;
+    if (groups.err) return 'font-semibold text-destructive';
+    if (groups.warn) return 'font-semibold text-warning';
+    if (groups.info) return `font-semibold ${SKY}`;
+    if (groups.debug) return 'font-semibold text-muted-foreground';
+    if (groups.ok) return 'text-success';
+    if (groups.method) return 'font-semibold';
+    if (groups.status) return `font-semibold ${statusClass(text)}`;
+    return 'text-muted-foreground';
+}
+
+/** Colours the tokens of a plain (non-ANSI) line; ordinary words keep the default text colour. */
+function renderPlain(text: string, mark: (part: string) => ReactNode): ReactNode {
+    const parts: ReactNode[] = [];
+    let rest = text;
+    const prefix = PLAIN_PREFIX.exec(text);
+    if (prefix) {
+        parts.push(
+            prefix[1],
+            <span key="prefix" className="text-muted-foreground">
+                {mark(prefix[2])}
+            </span>,
+        );
+        rest = text.slice(prefix[0].length);
+    }
+    let last = 0;
+    for (const m of rest.matchAll(PLAIN_TOKEN)) {
+        if (m.index > last) parts.push(mark(rest.slice(last, m.index)));
+        const [token] = m;
+        if (m.groups?.kv) {
+            const eq = token.indexOf('=');
+            parts.push(
+                <span key={m.index}>
+                    <span className="text-muted-foreground">{mark(token.slice(0, eq + 1))}</span>
+                    <span className="text-foreground/80">{mark(token.slice(eq + 1))}</span>
+                </span>,
+            );
+        } else {
+            parts.push(
+                <span key={m.index} className={tokenClass(m.groups ?? {}, token)}>
+                    {mark(token)}
+                </span>,
+            );
+        }
+        last = m.index + token.length;
+    }
+    if (last < rest.length) parts.push(mark(rest.slice(last)));
+    return parts.map((p, i) => (typeof p === 'string' ? <span key={`t${i}`}>{p}</span> : p));
+}
+
+/** Renders a log message: ANSI colours when the process emitted them, token colouring otherwise. */
 export function renderMessage(text: string, mark: (part: string) => ReactNode): ReactNode {
-    if (!hasAnsi(text)) return mark(text);
+    if (!hasAnsi(text)) return renderPlain(text, mark);
     return parseAnsi(text).map((s, i) => (
         <span key={i} className={s.className}>
             {mark(s.text)}

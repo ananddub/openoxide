@@ -20,6 +20,11 @@ pub enum RepositoryAuth {
         provider_id: u64,
         key: String,
     },
+    /// The key chosen on the service itself, for a Git URL with no provider.
+    ServiceKey {
+        key_id: u64,
+        key: String,
+    },
 }
 
 impl RepositoryAuth {
@@ -240,6 +245,24 @@ pub(crate) async fn resolve_auth(service: &Service, plan: &DeployPlan) -> Result
         },
         DeployPlan::Image { .. } | DeployPlan::Database { .. } | DeployPlan::Release { .. } => return Ok(None),
     };
+    if is_ssh(repo_url)
+        && let Some(key_id) = service.ssh_key_id
+    {
+        let project = Project::find_or_fail(service.project_id)
+            .await
+            .map_err(|error| format!("Could not load the project: {error}"))?;
+        let key = SshKey::query()
+            .filter(SshKey::id.eq(key_id) & SshKey::user_id.eq(project.user_id) & SshKey::is_local.is_null())
+            .first()
+            .await
+            .map_err(|error| format!("Could not load the service's SSH key: {error}"))?
+            .ok_or("The service's SSH key is not available.")?;
+
+        return Ok(Some(RepositoryAuth::ServiceKey {
+            key_id,
+            key: (*key.private_key_encrypted).clone(),
+        }));
+    }
     let Some(provider_id) = service.git_provider_id else {
         return Ok(None);
     };

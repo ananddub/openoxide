@@ -1,14 +1,26 @@
 import { CancelDeploymentButton } from '../components/services/CancelDeploymentButton';
 import { Head, Link, router } from '@inertiajs/react';
-import { useMemo, useState } from 'react';
-import { AppWindow, CircleHelp, Database, Layers, type LucideIcon } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { AppWindow, Ban, CircleHelp, Database, Layers, type LucideIcon, Trash2 } from 'lucide-react';
 import { DataTable, TableFooter, Td, Th, Tr, usePagination } from '../components/ui/table';
 import { deploymentTone, fullDate, formatWhen, TONE_STYLE } from '../lib/deployment-format';
-import { ClearFilters, FilterMenu, ListRegion, SectionHeader, Toolbar, ToolbarSearch } from '../components/ListKit';
+import {
+    ClearFilters,
+    ConfirmDialog,
+    FilterMenu,
+    ListRegion,
+    RowMenu,
+    SectionHeader,
+    Toolbar,
+    ToolbarButton,
+    ToolbarSearch,
+} from '../components/ListKit';
+import { Checkbox } from '../components/ui/checkbox';
+import { DropdownMenuItem } from '../components/ui/dropdown';
 import { DeploymentLogsSheet } from '../components/services/DeploymentLogsSheet';
 import type { DeploymentItem } from '../components/services/types';
-import { useDeploymentFallbackPolling } from '../hooks/useDeploymentFallbackPolling';
 import { ServiceIcon, type ServiceIconSource } from '../components/shared/ServiceIcon';
+import { allOption, allStatusesOption, deploymentToneOption } from '../components/shared/OptionIcons';
 
 interface Deployment extends DeploymentItem {
     service?: (ServiceIconSource & { id: number; name: string }) | null;
@@ -79,9 +91,9 @@ export default function Deployments({
     const [selectedId, setSelectedId] = useState<number | null>(null);
     const [logsOpen, setLogsOpen] = useState(false);
     const selected = deployments.find((d) => d.id === selectedId);
-    useDeploymentFallbackPolling(logsOpen && !!selected && TONE_STYLE[deploymentTone(selected.status)].pulse, [
-        'deployments',
-    ]);
+    const [checked, setChecked] = useState<number[]>([]);
+    const [deleteTarget, setDeleteTarget] = useState<Deployment | null>(null);
+    const [bulkDelete, setBulkDelete] = useState(false);
 
     const filtered = useMemo(() => {
         const q = search.trim().toLowerCase();
@@ -96,6 +108,36 @@ export default function Deployments({
 
     const pagination = usePagination(filtered, 'deployments');
     const isFiltered = !!(filters.status || filters.kind);
+    const isActive = (d: Deployment) => d.status === 'queued' || d.status === 'running';
+
+    const pageIds = pagination.paged.map((d) => d.id);
+    const allChecked = pageIds.length > 0 && pageIds.every((id) => checked.includes(id));
+    // Ids that vanished from the list (deleted elsewhere) are not counted.
+    const chosen = deployments.filter((d) => checked.includes(d.id));
+    const chosenActive = chosen.filter(isActive).length;
+
+    useEffect(
+        () => setChecked([]),
+        [pagination.page, pagination.pageSize, search, filters.status, filters.kind, nextPageToken, isFirstPage],
+    );
+
+    const options = (onFinish: () => void) => ({
+        preserveScroll: true,
+        preserveState: true,
+        onSuccess: () => setChecked([]),
+        onFinish,
+    });
+    const deleteOne = () =>
+        deleteTarget &&
+        router.delete(
+            `/deployments/${deleteTarget.id}${isActive(deleteTarget) ? '?force=true' : ''}`,
+            options(() => setDeleteTarget(null)),
+        );
+    const deleteChosen = () =>
+        router.delete(`/deployments${chosenActive > 0 ? '?force=true' : ''}`, {
+            data: { ids: chosen.map((d) => d.id) },
+            ...options(() => setBulkDelete(false)),
+        });
 
     const applyFilters = (next: Partial<Filters>) => {
         pagination.setPage(1);
@@ -121,12 +163,12 @@ export default function Deployments({
                     value={filters.status ?? 'all'}
                     onChange={(status) => applyFilters({ status: status === 'all' ? null : status })}
                     options={[
-                        { value: 'all', label: 'All statuses' },
-                        { value: 'queued', label: 'Queued' },
-                        { value: 'running', label: 'Running' },
-                        { value: 'succeeded', label: 'Success' },
-                        { value: 'failed', label: 'Failed' },
-                        { value: 'cancelled', label: 'Cancelled' },
+                        allStatusesOption(),
+                        deploymentToneOption('queued', 'queued'),
+                        deploymentToneOption('running', 'running'),
+                        deploymentToneOption('succeeded', 'success'),
+                        deploymentToneOption('failed', 'failed'),
+                        deploymentToneOption('cancelled', 'cancelled'),
                     ]}
                 />
                 <FilterMenu
@@ -134,7 +176,7 @@ export default function Deployments({
                     value={filters.kind ?? 'all'}
                     onChange={(kind) => applyFilters({ kind: kind === 'all' ? null : kind })}
                     options={[
-                        { value: 'all', label: 'All types' },
+                        allOption('all', 'All types', Layers),
                         ...Object.entries(SERVICE_TYPES).map(([value, { label, icon: TypeIcon }]) => ({
                             value,
                             label,
@@ -142,6 +184,16 @@ export default function Deployments({
                         })),
                     ]}
                 />
+                {chosen.length > 0 && (
+                    <ToolbarButton
+                        icon={Trash2}
+                        label={chosen.length}
+                        tone="destructive"
+                        title={`Delete ${chosen.length} selected`}
+                        aria-label={`Delete ${chosen.length} selected`}
+                        onClick={() => setBulkDelete(true)}
+                    />
+                )}
                 {(search || isFiltered) && (
                     <ClearFilters
                         onClick={() => {
@@ -164,13 +216,21 @@ export default function Deployments({
                         storageKey="deployments-by-service"
                         head={
                             <>
-                                <Th first width={320}>
-                                    Service
+                                <Th first width={56} minWidth={56}>
+                                    <Checkbox
+                                        aria-label="Select all deployments on this page"
+                                        checked={allChecked}
+                                        onCheckedChange={(on) => setChecked(on ? pageIds : [])}
+                                    />
                                 </Th>
+                                <Th width={320}>Service</Th>
                                 <Th width={160}>Type</Th>
                                 <Th width={160}>Status</Th>
                                 <Th width={150} align="right">
                                     Last Updated
+                                </Th>
+                                <Th width={64} align="right">
+                                    Actions
                                 </Th>
                             </>
                         }
@@ -195,6 +255,19 @@ export default function Deployments({
                                 }}
                             >
                                 <Td first>
+                                    <span onClick={(event) => event.stopPropagation()} className="inline-flex">
+                                        <Checkbox
+                                            aria-label={`Select deployment #${d.id}`}
+                                            checked={checked.includes(d.id)}
+                                            onCheckedChange={(on) =>
+                                                setChecked(
+                                                    on ? [...checked, d.id] : checked.filter((id) => id !== d.id),
+                                                )
+                                            }
+                                        />
+                                    </span>
+                                </Td>
+                                <Td>
                                     {/* No handler: the button's click, including Enter and Space, bubbles to the row. */}
                                     <button
                                         type="button"
@@ -215,6 +288,24 @@ export default function Deployments({
                                 <Td align="right" muted>
                                     <span title={fullDate(d.updated_at)}>{formatWhen(d.updated_at)}</span>
                                 </Td>
+                                <Td align="right">
+                                    <RowMenu label={`Deployment #${d.id}`} onDelete={() => setDeleteTarget(d)}>
+                                        {isActive(d) && (
+                                            <DropdownMenuItem
+                                                className="gap-2 text-xs"
+                                                onClick={() =>
+                                                    router.post(
+                                                        `/deployments/${d.id}/cancel`,
+                                                        {},
+                                                        { preserveScroll: true, preserveState: true },
+                                                    )
+                                                }
+                                            >
+                                                <Ban className="size-3.5" /> Cancel deployment
+                                            </DropdownMenuItem>
+                                        )}
+                                    </RowMenu>
+                                </Td>
                             </Tr>
                         ))}
                     </DataTable>
@@ -234,6 +325,28 @@ export default function Deployments({
                     </div>
                 )}
             </ListRegion>
+
+            <ConfirmDialog
+                open={!!deleteTarget}
+                onClose={() => setDeleteTarget(null)}
+                title={`Delete Deployment #${deleteTarget?.id ?? ''}`}
+                description={
+                    deleteTarget && isActive(deleteTarget)
+                        ? 'This deployment is still running. It will be cancelled, then deleted along with its logs.'
+                        : 'Its build logs are deleted too. This cannot be undone.'
+                }
+                confirmLabel="Delete"
+                onConfirm={deleteOne}
+            />
+
+            <ConfirmDialog
+                open={bulkDelete}
+                onClose={() => setBulkDelete(false)}
+                title="Delete Deployments"
+                description={`Delete ${chosen.length} deployments and their logs?${chosenActive > 0 ? ` ${chosenActive} still active will be cancelled first.` : ''} This cannot be undone.`}
+                confirmLabel="Delete"
+                onConfirm={deleteChosen}
+            />
 
             <DeploymentLogsSheet
                 deployment={selected}

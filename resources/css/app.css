@@ -5,6 +5,35 @@
 @source not '../../storage';
 @source not '../../target';
 
+/* Shared enter/exit motion for Base UI popups (menu, popover, select, combobox, autocomplete).
+   Base UI keeps the popup mounted until the ending-style transition finishes. */
+.popup-motion {
+    --popup-slide: 0px;
+    transform-origin: var(--transform-origin, center);
+    transition:
+        opacity 160ms cubic-bezier(0.32, 0.72, 0, 1),
+        transform 160ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+.popup-motion[data-side='bottom'] {
+    --popup-slide: -4px;
+}
+.popup-motion[data-side='top'] {
+    --popup-slide: 4px;
+}
+.popup-motion[data-starting-style],
+.popup-motion[data-ending-style] {
+    opacity: 0;
+    transform: translateY(var(--popup-slide)) scale(0.96);
+}
+.popup-motion[data-ending-style] {
+    transition-duration: 110ms;
+}
+@media (prefers-reduced-motion: reduce) {
+    .popup-motion {
+        transition: none;
+    }
+}
+
 input:-webkit-autofill,
 input:-webkit-autofill:hover,
 input:-webkit-autofill:focus,
@@ -341,5 +370,115 @@ html.dark:not([data-palette]) {
     }
     .sidebar-pill {
         transition: none !important;
+    }
+}
+
+/* Mount-driven variant for hand-rolled popups (context menus); `data-closed` plays the exit. */
+@keyframes popup-pop-in {
+    from {
+        opacity: 0;
+        transform: translateY(-4px) scale(0.96);
+    }
+}
+@keyframes popup-pop-out {
+    to {
+        opacity: 0;
+        transform: translateY(-4px) scale(0.96);
+    }
+}
+.popup-pop {
+    transform-origin: top left;
+    animation: popup-pop-in 160ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+.popup-pop[data-closed] {
+    animation: popup-pop-out 110ms cubic-bezier(0.32, 0.72, 0, 1) forwards;
+    pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+    .popup-pop,
+    .popup-pop[data-closed] {
+        animation: none;
+    }
+}
+
+/* Calm indeterminate activity line: soft-edged glint gliding across a hairline
+   track (Vercel/Linear style). Reduced motion falls back to a static faint line. */
+@keyframes log-live-sweep {
+    from {
+        transform: translateX(-100%);
+    }
+    to {
+        transform: translateX(250%);
+    }
+}
+
+/* Overlays the toolbar's own bottom border, so there is no extra stripe or double border. */
+.log-live-track {
+    background: transparent;
+}
+
+.log-live-bar {
+    background: linear-gradient(
+        90deg,
+        transparent,
+        color-mix(in oklab, var(--color-emerald-500) 45%, transparent) 25%,
+        color-mix(in oklab, var(--color-emerald-500) 98%, transparent) 50%,
+        color-mix(in oklab, var(--color-emerald-500) 45%, transparent) 75%,
+        transparent
+    );
+    border-radius: 9999px;
+    filter: drop-shadow(0 0 3px color-mix(in oklab, var(--color-emerald-500) 70%, transparent));
+    animation: log-live-sweep 2.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+    will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .log-live-bar {
+        animation: none;
+        inset: 0;
+        width: 100%;
+        transform: none;
+        opacity: 0.7;
+    }
+}
+
+/* Grid cards: resting look is plain (CARD_SURFACE). On hover they take the sidebar update card's feel: the normal
+   border token, a soft muted gradient and the footer arrow sliding in.
+   Colour/opacity/transform only, so nothing reflows. */
+.card-hover {
+    overflow: clip;
+    overflow-clip-margin: border-box;
+    transition:
+        border-color 150ms ease-out,
+        box-shadow 150ms ease-out;
+}
+
+.card-hover:hover,
+.card-hover:focus-within {
+    border-color: var(--border);
+    background-image: linear-gradient(
+        to bottom,
+        color-mix(in oklab, var(--muted) 50%, transparent),
+        color-mix(in oklab, var(--muted) 20%, transparent)
+    );
+    box-shadow:
+        0 1px 2px 0 rgb(0 0 0 / 0.06),
+        0 4px 12px -4px rgb(0 0 0 / 0.1);
+}
+
+.dark .card-hover:hover,
+.dark .card-hover:focus-within {
+    box-shadow:
+        0 1px 2px 0 rgb(0 0 0 / 0.4),
+        0 6px 16px -6px rgb(0 0 0 / 0.5);
+}
+
+.card-hover:active {
+    box-shadow: 0 1px 1px 0 rgb(0 0 0 / 0.06);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .card-hover {
+        transition: none;
     }
 }

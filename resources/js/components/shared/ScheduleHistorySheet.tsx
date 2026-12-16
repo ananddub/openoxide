@@ -106,7 +106,7 @@ export function ScheduleHistorySheet({
 
     return (
         <Sheet open={!!schedule} onOpenChange={(open) => !open && onClose()}>
-            <SheetContent side="right" className="sm:data-[side=right]:max-w-[760px]">
+            <SheetContent side="right" className="sm:data-[side=right]:max-w-[920px]">
                 <SheetHeader>
                     <SheetTitle>Run history — {shown?.name}</SheetTitle>
                     <SheetDescription>The last 100 runs are kept.</SheetDescription>

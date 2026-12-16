@@ -2,10 +2,25 @@ import { RowMenu } from '../components/ListKit';
 import { Head, Link, router, useForm, useHttp } from '@inertiajs/react';
 import { connectionTestFeedback } from '../lib/connectionTest';
 import { TestConnectionButton, TestConnectionIcon } from '../components/shared/TestConnectionButton';
+import { memoryPercent, useLiveServerMetrics } from '../hooks/useLiveServerMetrics';
 import { useRetained } from '../hooks/useRetained';
 import { toast } from '../lib/toast';
 import { CellTitle, DataTable, PaginationFooter, StatusBadge, Td, Th, Tr, usePagination } from '../components/ui/table';
-import { Bot, CheckCircle2, Loader2, Pencil, Plus, Server, Terminal, Trash2, Wrench, XCircle } from 'lucide-react';
+import {
+    Activity,
+    Bot,
+    CheckCircle2,
+    Loader2,
+    Network,
+    Pencil,
+    Plus,
+    Server,
+    Terminal,
+    Trash2,
+    Wrench,
+    XCircle,
+    Zap,
+} from 'lucide-react';
 import { type FormEvent, useEffect, useMemo, useState } from 'react';
 import { LogViewer } from '../components/services/LogViewer';
 import { TONE_STYLE } from '../lib/deployment-format';
@@ -35,6 +50,7 @@ import { SearchSelect } from '../components/ui/search-select';
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '../components/ui/sheet';
 import { DropdownMenuItem } from '../components/ui/dropdown';
 import { SshKeyIcon, sshKeyOption } from '../components/shared/ResourceIcons';
+import { allOption, dotOption, iconOption } from '../components/shared/OptionIcons';
 
 const MAX_RECONNECTS = 10;
 
@@ -81,11 +97,35 @@ interface Server {
     transport?: 'auto' | 'agent' | 'ssh';
     cpu_percent: number | null;
     memory_percent: number | null;
+    mem_used?: number | null;
+    mem_total?: number | null;
     created_at?: string;
     updated_at?: string;
 }
 
-export default function Servers({ servers, sshKeys }: { servers: Server[]; sshKeys: SshKey[] }) {
+export default function Servers({ servers: listed, sshKeys }: { servers: Server[]; sshKeys: SshKey[] }) {
+    const { metrics: liveMetrics, feeds: metricFeeds } = useLiveServerMetrics(
+        listed.map((server) => server.id),
+        true,
+    );
+    // Pushed figures replace the page's as they arrive, so cards, rows and the sheet move together.
+    const servers = useMemo(
+        () =>
+            listed.map((server) => {
+                const live = liveMetrics[server.id];
+                return live
+                    ? {
+                          ...server,
+                          cpu_percent: live.cpu_percent,
+                          memory_percent: memoryPercent(live),
+                          mem_used: live.mem_used,
+                          mem_total: live.mem_total,
+                      }
+                    : server;
+            }),
+        [listed, liveMetrics],
+    );
+
     const [search, setSearch] = useState('');
     const [statusFilter, setStatusFilter] = useState('all');
     const [transportFilter, setTransportFilter] = useState('all');
@@ -115,6 +155,7 @@ export default function Servers({ servers, sshKeys }: { servers: Server[]; sshKe
         y: number;
         server: Server;
     } | null>(null);
+    const shownMenu = useRetained(contextMenu);
     const [testResult, setTestResult] = useState<{
         ok: boolean;
         message: string;
@@ -358,6 +399,7 @@ export default function Servers({ servers, sshKeys }: { servers: Server[]; sshKe
 
     return (
         <>
+            {metricFeeds}
             <Head title="Remote Servers" />
             <SectionHeader
                 title="Remote Servers"
@@ -381,10 +423,10 @@ export default function Servers({ servers, sshKeys }: { servers: Server[]; sshKe
                     value={statusFilter}
                     onChange={setStatusFilter}
                     options={[
-                        { value: 'all', label: 'All statuses' },
-                        { value: 'online', label: 'Online' },
-                        { value: 'offline', label: 'Offline' },
-                        { value: 'pending', label: 'Pending' },
+                        allOption('all', 'All statuses', Activity),
+                        dotOption('online', 'Online', 'success'),
+                        dotOption('offline', 'Offline', 'danger'),
+                        dotOption('pending', 'Pending', 'warning', true),
                     ]}
                 />
                 <FilterMenu
@@ -392,10 +434,10 @@ export default function Servers({ servers, sshKeys }: { servers: Server[]; sshKe
                     value={transportFilter}
                     onChange={setTransportFilter}
                     options={[
-                        { value: 'all', label: 'All transports' },
-                        { value: 'auto', label: 'Auto' },
-                        { value: 'agent', label: 'Agent' },
-                        { value: 'ssh', label: 'SSH' },
+                        allOption('all', 'All transports', Network),
+                        iconOption('auto', 'Auto', Zap),
+                        iconOption('agent', 'Agent', Bot),
+                        iconOption('ssh', 'SSH', Terminal),
                     ]}
                 />
                 {(search || statusFilter !== 'all' || transportFilter !== 'all') && (
@@ -736,16 +778,17 @@ export default function Servers({ servers, sshKeys }: { servers: Server[]; sshKe
                 </SheetContent>
             </Sheet>
 
-            {contextMenu && (
+            {shownMenu && (
                 <div
-                    style={{ top: `${contextMenu.y}px`, left: `${contextMenu.x}px` }}
-                    className="fixed z-50 w-44 rounded-lg border bg-popover/95 p-1 text-foreground shadow-md backdrop-blur-md"
+                    data-closed={contextMenu ? undefined : ''}
+                    style={{ top: `${shownMenu.y}px`, left: `${shownMenu.x}px` }}
+                    className="popup-pop fixed z-50 w-44 rounded-lg border bg-popover/95 p-1 text-foreground shadow-md backdrop-blur-md"
                     onClick={(e) => e.stopPropagation()}
                 >
                     <button
                         type="button"
                         onClick={() => {
-                            const srv = contextMenu.server;
+                            const srv = shownMenu.server;
                             setContextMenu(null);
                             openEdit(srv);
                         }}
@@ -757,7 +800,7 @@ export default function Servers({ servers, sshKeys }: { servers: Server[]; sshKe
                     <button
                         type="button"
                         onClick={() => {
-                            const srv = contextMenu.server;
+                            const srv = shownMenu.server;
                             setContextMenu(null);
                             setTerminalServer(srv);
                         }}
@@ -769,7 +812,7 @@ export default function Servers({ servers, sshKeys }: { servers: Server[]; sshKe
                     <button
                         type="button"
                         onClick={() => {
-                            const srv = contextMenu.server;
+                            const srv = shownMenu.server;
                             setContextMenu(null);
                             runSetup(srv);
                         }}
@@ -781,7 +824,7 @@ export default function Servers({ servers, sshKeys }: { servers: Server[]; sshKe
                     <button
                         type="button"
                         onClick={() => {
-                            const srv = contextMenu.server;
+                            const srv = shownMenu.server;
                             setContextMenu(null);
                             testConnection(srv.id);
                         }}
@@ -790,13 +833,13 @@ export default function Servers({ servers, sshKeys }: { servers: Server[]; sshKe
                         <TestConnectionIcon testing={false} />
                         Test connection
                     </button>
-                    {!contextMenu.server.is_local && (
+                    {!shownMenu.server.is_local && (
                         <>
                             <div className="my-1 h-px bg-border" />
                             <button
                                 type="button"
                                 onClick={() => {
-                                    const srv = contextMenu.server;
+                                    const srv = shownMenu.server;
                                     setContextMenu(null);
                                     setDeleteTarget(srv);
                                 }}
@@ -825,19 +868,14 @@ export default function Servers({ servers, sshKeys }: { servers: Server[]; sshKe
                     if (!open) setSetupServer(null);
                 }}
             >
-                <SheetContent side="right" className="overflow-hidden p-0 sm:data-[side=right]:max-w-[760px]">
+                <SheetContent side="right" className="overflow-hidden p-0 sm:data-[side=right]:max-w-[920px]">
                     {shownSetup && (
                         <>
                             <SheetHeader className="gap-2.5 pr-14">
                                 <div className="flex flex-wrap items-center gap-2.5">
                                     <SheetTitle>Setup — {shownSetup.name}</SheetTitle>
                                     {setupState !== 'idle' && (
-                                        <span
-                                            className={cn(
-                                                'inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium',
-                                                setupTone.pill,
-                                            )}
-                                        >
+                                        <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
                                             <span
                                                 className={cn(
                                                     'size-1.5 rounded-full',

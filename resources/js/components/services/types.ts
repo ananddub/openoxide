@@ -82,6 +82,10 @@ export interface GitProviderItem {
     id: number;
     name: string;
     provider_type: string;
+    account_login?: string | null;
+    account_avatar_url?: string | null;
+    account_url?: string | null;
+    account_type?: string | null;
 }
 
 export interface RegistryItem {
@@ -104,6 +108,7 @@ export interface ServiceDetail {
     environment_id: number | null;
     server_id: number | null;
     git_provider_id: number | null;
+    ssh_key_id: number | null;
     registry_id: number | null;
     name: string;
     description: string | null;
@@ -123,6 +128,7 @@ export interface ServiceDetail {
     pull_images: boolean;
     template_id?: string | null;
     template_logo?: string | null;
+    runtime?: string | null;
     cpu_limit: string | null;
     memory_limit: string | null;
     stats_cpu_percent?: number | null;
@@ -138,6 +144,11 @@ export interface ServiceDetail {
     db_password: string | null;
     has_db_password: boolean;
     external_port: number | null;
+    external_grpc_port: number | null;
+    external_admin_port: number | null;
+    sqld_node: 'primary' | 'replica' | 'standalone';
+    sqld_primary_url: string | null;
+    enable_namespaces: boolean;
     install_command: string | null;
     build_command: string | null;
     start_command: string | null;
@@ -306,6 +317,14 @@ export const INPUT_CLS =
 export const TEXTAREA_CLS =
     'flex w-full rounded-md border border-input bg-card px-3 py-2 text-sm text-foreground shadow-[0_1px_1px_rgba(0,0,0,0.02)] transition-colors duration-150 outline-none placeholder:text-muted-foreground focus:border-foreground/40 focus:ring-2 focus:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-50';
 
+export const SQLD_NODES = [
+    { id: 'primary', label: 'Primary' },
+    { id: 'replica', label: 'Replica' },
+] as const;
+
+export const SQLD_GRPC_PORT = 5001;
+export const SQLD_ADMIN_PORT = 5000;
+
 export function dbInternalPort(dbKind: string | null | undefined): number {
     switch ((dbKind || 'postgres').toLowerCase()) {
         case 'mysql':
@@ -341,6 +360,7 @@ export function baseUpdatePayload(service: ServiceDetail) {
         db_name: service.db_name,
         db_user: service.db_user,
         git_provider_id: service.git_provider_id,
+        ssh_key_id: service.ssh_key_id,
         registry_id: service.registry_id,
         install_command: service.install_command,
         build_command: service.build_command,
@@ -349,4 +369,31 @@ export function baseUpdatePayload(service: ServiceDetail) {
         port: service.port ?? 3000,
         domain: service.domain,
     };
+}
+
+export type DependencyKind = 'internal' | 'cross_vps';
+
+/** A service this one calls (outgoing) or that calls it (incoming); only the env variable's name is known. */
+export interface ServiceDependency {
+    direction: 'outgoing' | 'incoming';
+    kind: DependencyKind;
+    env_key: string;
+    protocol: string | null;
+    port: number | null;
+    service_id: number;
+    name: string;
+    status: string;
+    server_id: number | null;
+    server_name: string | null;
+    service_kind: ServiceKind;
+    db_kind: string | null;
+    image: string | null;
+    repo_url: string | null;
+    template_id: string | null;
+    template_logo: string | null;
+    runtime: string | null;
+    compose_yaml: string | null;
+    compose_type: string | null;
+    source_type: string | null;
+    container_id: string | null;
 }

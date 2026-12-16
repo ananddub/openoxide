@@ -18,6 +18,10 @@ pub struct GitProviderView {
     /// Where a manifest-created GitHub App is installed on accounts and repositories.
     pub install_url: Option<String>,
     pub client_id: Option<String>,
+    pub account_login: Option<String>,
+    pub account_avatar_url: Option<String>,
+    pub account_url: Option<String>,
+    pub account_type: Option<String>,
     pub username: Option<String>,
     pub workspace: Option<String>,
     pub email: Option<String>,
@@ -41,8 +45,9 @@ pub struct SshKeyOption {
 
 #[laravel::input]
 pub struct SaveGitProvider {
-    #[validate(required, max_length(120))]
-    pub name: String,
+    /// Blank names default to the provider label, then to the account login.
+    #[validate(max_length(120))]
+    pub name: Option<String>,
     #[validate(max_length(32))]
     pub provider_type: Option<String>,
     #[validate(max_length(255))]

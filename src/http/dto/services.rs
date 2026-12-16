@@ -2,8 +2,9 @@ use laravel::validation::{Field, RuleError, Sometimes, ValidationRule};
 use serde::Serialize;
 
 use crate::http::dto::schedules::{CronExpression, TimeZoneName};
-use crate::models::{Schedule, ScheduleShell, Service, ServiceKind};
+use crate::models::{Schedule, ScheduleShell, Service, ServiceKind, ServiceStatus};
 use crate::services::routing::valid_host;
+use crate::services::topology::EdgeKind;
 
 fn default_port() -> i32 {
     3000
@@ -55,6 +56,8 @@ pub struct StoreService {
     pub branch: Option<String>,
     pub dockerfile_path: Option<String>,
     pub build_type: Option<String>,
+    #[validate(max_length(40))]
+    pub runtime: Option<String>,
     pub compose_yaml: Option<String>,
     pub compose_type: Option<String>,
     pub cpu_limit: Option<String>,
@@ -64,6 +67,7 @@ pub struct StoreService {
     pub db_user: Option<String>,
     pub db_password: Option<String>,
     pub git_provider_id: Option<u64>,
+    pub ssh_key_id: Option<u64>,
     pub registry_id: Option<u64>,
     pub install_command: Option<String>,
     pub build_command: Option<String>,
@@ -74,6 +78,10 @@ pub struct StoreService {
     pub port: i32,
     pub domain: Option<String>,
     pub env_vars: Option<String>,
+    pub sqld_node: Option<String>,
+    pub sqld_primary_url: Option<String>,
+    #[serde(default)]
+    pub enable_namespaces: bool,
 }
 
 #[laravel::query]
@@ -150,6 +158,7 @@ pub struct UpdateService {
     #[fill(skip)]
     pub db_password: Option<String>,
     pub git_provider_id: Sometimes<Option<u64>>,
+    pub ssh_key_id: Sometimes<Option<u64>>,
     pub registry_id: Sometimes<Option<u64>>,
     pub install_command: Sometimes<Option<String>>,
     pub build_command: Sometimes<Option<String>>,
@@ -177,6 +186,11 @@ pub struct UpdateService {
     pub external_port: Sometimes<Option<i32>>,
     #[fill(skip)]
     pub clear_external_port: Option<bool>,
+    pub external_grpc_port: Sometimes<Option<i32>>,
+    pub external_admin_port: Sometimes<Option<i32>>,
+    pub sqld_node: Sometimes<String>,
+    pub sqld_primary_url: Sometimes<Option<String>>,
+    pub enable_namespaces: Sometimes<bool>,
     pub randomize_names: Sometimes<bool>,
     pub randomize_suffix: Sometimes<Option<String>>,
     pub custom_networks: Sometimes<Option<String>>,
@@ -494,4 +508,53 @@ pub struct SaveServiceDrop {
     pub archive: Option<laravel::http::UploadedFile>,
     #[validate(max_length(255))]
     pub drop_build_path: Option<String>,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct BulkServiceAction {
+    #[validate(required)]
+    pub ids: Vec<u64>,
+    #[validate(required, one_of("deploy", "restart", "stop"))]
+    pub action: String,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct DeleteServices {
+    #[validate(required)]
+    pub ids: Vec<u64>,
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DependencyDirection {
+    Outgoing,
+    Incoming,
+}
+
+/// A service this one calls (outgoing) or that calls it (incoming), found from environment variable names alone.
+#[derive(Serialize)]
+pub struct ServiceDependency {
+    pub direction: DependencyDirection,
+    pub kind: EdgeKind,
+    pub env_key: String,
+    pub protocol: Option<String>,
+    pub port: Option<u16>,
+    pub service_id: u64,
+    pub name: String,
+    pub status: ServiceStatus,
+    pub service_kind: ServiceKind,
+    pub db_kind: Option<String>,
+    pub image: Option<String>,
+    pub repo_url: Option<String>,
+    pub template_id: Option<String>,
+    pub template_logo: Option<String>,
+    pub runtime: Option<String>,
+    pub compose_yaml: Option<String>,
+    pub compose_type: Option<String>,
+    pub source_type: Option<String>,
+    pub container_id: Option<String>,
+    pub server_id: Option<u64>,
+    pub server_name: Option<String>,
 }

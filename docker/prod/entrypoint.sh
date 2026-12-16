@@ -4,6 +4,10 @@ set -eu
 # The dashboard updater runs Compose, whose interpolation would prefer a variable exported here over `.env`.
 [ "${1:-}" != update:run ] || exec openoxide-laravel "$@"
 
+# Return freed memory to the OS promptly instead of holding it in mimalloc's arenas.
+export MIMALLOC_PURGE_DELAY="${MIMALLOC_PURGE_DELAY:-0}"
+export MIMALLOC_ARENA_EAGER_COMMIT="${MIMALLOC_ARENA_EAGER_COMMIT:-0}"
+
 mkdir -p storage/app storage/logs
 touch storage/database.sqlite
 

@@ -4,6 +4,7 @@ import { useRetained } from '../hooks/useRetained';
 import { toast } from '../lib/toast';
 import { DataTable, TableFooter, Td, Th, Tr, usePagination } from '../components/ui/table';
 import {
+    CircleSlash,
     Clock3,
     FileKey,
     HardDrive,
@@ -13,6 +14,7 @@ import {
     Plus,
     RefreshCw,
     Search,
+    Server,
     ShieldCheck,
     Trash2,
 } from 'lucide-react';
@@ -33,9 +35,9 @@ import {
     FilterMenu,
     ClearFilters,
 } from '../components/ListKit';
-import { WizardField } from '../components/shared/StepTimeline';
+import { Advanced, Field, FieldRow, INPUT_CLS, SwitchRow, TEXTAREA_CLS } from '../components/shared/FormKit';
+import { cn } from '../lib/utils';
 import { Button } from '../components/ui/button';
-import { Checkbox } from '../components/ui/checkbox';
 import {
     DropdownMenu,
     DropdownMenuContent,
@@ -46,6 +48,7 @@ import {
 import { SearchSelect } from '../components/ui/search-select';
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '../components/ui/sheet';
 import { PaginationFooter, CellTitle, CellIcon, RowActions, Chip, StatusBadge } from '../components/ui/table';
+import { allOption, dotOption, iconOption } from '../components/shared/OptionIcons';
 
 interface CertificateItem {
     id: number;
@@ -81,6 +84,11 @@ interface CertificateRenewal {
     started_at: string;
     finished_at: string | null;
 }
+
+const SOURCE_OPTIONS = [
+    iconOption('custom', 'Upload PEM pair', FileKey),
+    iconOption('self_signed', 'Generate self-signed', ShieldCheck),
+];
 
 function slugifyPath(value: string): string {
     return value
@@ -399,7 +407,7 @@ export default function Certificates({
     };
 
     return (
-        <div data-slot="page-inset" className="mx-auto flex h-full w-full max-w-[1920px] flex-col gap-5 px-4 pt-4 pb-6">
+        <div data-slot="page-inset" className="mx-auto flex h-full w-full max-w-[1920px] flex-col gap-5">
             <Head title="Certificates" />
 
             <SectionHeader
@@ -427,16 +435,16 @@ export default function Certificates({
                     active={serverFilter !== 'all'}
                     value={serverFilter}
                     onValueChange={setServerFilter}
-                    options={[{ value: 'all', label: 'All servers' }, ...servers.map(serverOption)]}
+                    options={[allOption('all', 'All servers', Server), ...servers.map(serverOption)]}
                 />
                 <FilterMenu
                     title="Auto-renew"
                     value={renewFilter}
                     onChange={setRenewFilter}
                     options={[
-                        { value: 'all', label: 'Any renewal' },
-                        { value: 'on', label: 'Auto-renew on' },
-                        { value: 'off', label: 'Auto-renew off' },
+                        allOption('all', 'Any renewal', RefreshCw),
+                        dotOption('on', 'Auto-renew on', 'success'),
+                        dotOption('off', 'Auto-renew off', 'muted'),
                     ]}
                 />
                 {(search || serverFilter !== 'all' || renewFilter !== 'all') && (
@@ -603,8 +611,8 @@ export default function Certificates({
             </ListRegion>
 
             <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
-                <SheetContent className="flex flex-col p-0 sm:max-w-lg">
-                    <SheetHeader className="border-b border-border px-6 py-4">
+                <SheetContent side="right">
+                    <SheetHeader>
                         <SheetTitle>{editing ? 'Edit Certificate' : 'New Certificate'}</SheetTitle>
                         <SheetDescription>
                             {selfSigned
@@ -614,10 +622,9 @@ export default function Certificates({
                     </SheetHeader>
 
                     <form onSubmit={submitForm} className="flex min-h-0 flex-1 flex-col">
-                        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 py-5">
-                            <WizardField label="Name" required>
+                        <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-6 py-6">
+                            <Field label="Name" error={form.errors.name}>
                                 <input
-                                    type="text"
                                     value={form.data.name}
                                     onChange={(e) => {
                                         const val = e.target.value;
@@ -628,120 +635,74 @@ export default function Certificates({
                                         }));
                                     }}
                                     placeholder="Production wildcard"
-                                    className="h-9 w-full rounded-md border border-input bg-card px-3 text-xs text-foreground placeholder:text-muted-foreground focus:border-ring focus:outline-none"
+                                    className={INPUT_CLS}
                                 />
-                                {form.errors.name && (
-                                    <p className="mt-1 text-[11px] text-destructive">{form.errors.name}</p>
-                                )}
-                            </WizardField>
+                            </Field>
 
-                            <WizardField
-                                label="Directory"
-                                required
-                                hint="A unique identifier derived from the certificate name."
-                            >
-                                <input
-                                    type="text"
-                                    value={form.data.certificate_path}
-                                    onChange={(e) => form.setData('certificate_path', slugifyPath(e.target.value))}
-                                    placeholder="production-wildcard"
-                                    disabled={Boolean(editing)}
-                                    className="h-9 w-full rounded-md border border-input bg-card px-3 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-ring focus:outline-none disabled:opacity-60"
-                                />
-                                {form.errors.certificate_path && (
-                                    <p className="mt-1 text-[11px] text-destructive">{form.errors.certificate_path}</p>
-                                )}
-                            </WizardField>
-
-                            <WizardField
-                                label="Target server"
-                                hint="The certificate is installed on this server's proxy."
-                            >
-                                <SearchSelect
-                                    searchable
-                                    aria-label="Target server"
-                                    searchPlaceholder="Search servers…"
-                                    placeholder="Select target server"
-                                    className="bg-background"
-                                    value={form.data.server_id ? String(form.data.server_id) : 'none'}
-                                    onValueChange={(val) =>
-                                        form.setData('server_id', val !== 'none' ? Number(val) : null)
-                                    }
-                                    options={[
-                                        { value: 'none', label: 'No server (stored only)' },
-                                        ...servers.map((srv) => ({
-                                            ...serverOption(srv),
-                                            label: serverLabel(srv.id, servers),
-                                            detail: undefined,
-                                        })),
-                                    ]}
-                                />
-                                {form.errors.server_id && (
-                                    <p className="mt-1 text-[11px] text-destructive">{form.errors.server_id}</p>
-                                )}
-                            </WizardField>
-
-                            {!editing && (
-                                <WizardField label="Source">
+                            <FieldRow>
+                                <Field label="Target server" error={form.errors.server_id}>
                                     <SearchSelect
-                                        aria-label="Source"
-                                        value={form.data.source}
+                                        searchable
+                                        aria-label="Target server"
+                                        searchPlaceholder="Search servers…"
+                                        placeholder="Select target server"
+                                        value={form.data.server_id ? String(form.data.server_id) : 'none'}
                                         onValueChange={(val) =>
-                                            form.setData('source', val === 'self_signed' ? 'self_signed' : 'custom')
+                                            form.setData('server_id', val !== 'none' ? Number(val) : null)
                                         }
                                         options={[
-                                            {
-                                                value: 'custom',
-                                                label: 'Upload PEM pair',
-                                                icon: <FileKey className="size-4 shrink-0 text-muted-foreground" />,
-                                            },
-                                            {
-                                                value: 'self_signed',
-                                                label: 'Generate self-signed',
-                                                icon: <ShieldCheck className="size-4 shrink-0 text-muted-foreground" />,
-                                            },
+                                            iconOption('none', 'No server (stored only)', CircleSlash),
+                                            ...servers.map((srv) => ({
+                                                ...serverOption(srv),
+                                                label: serverLabel(srv.id, servers),
+                                                detail: undefined,
+                                            })),
                                         ]}
                                     />
-                                </WizardField>
-                            )}
+                                </Field>
+                                {!editing && (
+                                    <Field label="Source">
+                                        <SearchSelect
+                                            aria-label="Source"
+                                            value={form.data.source}
+                                            onValueChange={(val) =>
+                                                form.setData('source', val === 'self_signed' ? 'self_signed' : 'custom')
+                                            }
+                                            options={SOURCE_OPTIONS}
+                                        />
+                                    </Field>
+                                )}
+                            </FieldRow>
 
-                            {selfSigned && (
-                                <WizardField label="Domains" required hint="Comma separated. *.example.com is allowed.">
+                            {selfSigned ? (
+                                <Field
+                                    label="Domains"
+                                    hint="Comma separated. *.example.com is allowed."
+                                    error={form.errors.domains}
+                                >
                                     <input
-                                        type="text"
                                         aria-label="Domains"
                                         value={form.data.domains}
                                         onChange={(e) => form.setData('domains', e.target.value)}
                                         placeholder="app.example.com, *.example.com"
-                                        className="h-9 w-full rounded-md border border-input bg-card px-3 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-ring focus:outline-none"
+                                        className={cn(INPUT_CLS, 'font-mono')}
                                     />
-                                    {form.errors.domains && (
-                                        <p className="mt-1 text-[11px] text-destructive">{form.errors.domains}</p>
-                                    )}
-                                </WizardField>
-                            )}
-
-                            {!selfSigned && (
+                                </Field>
+                            ) : (
                                 <>
-                                    <WizardField label="Certificate chain" required>
+                                    <Field label="Certificate chain" error={form.errors.certificate_data}>
                                         <textarea
                                             value={form.data.certificate_data}
                                             onChange={(e) => form.setData('certificate_data', e.target.value)}
                                             placeholder="-----BEGIN CERTIFICATE-----"
                                             rows={6}
                                             spellCheck={false}
-                                            className="w-full resize-y rounded-md border border-input bg-card p-3 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-ring focus:outline-none"
+                                            className={cn(TEXTAREA_CLS, 'resize-y font-mono text-xs')}
                                         />
-                                        {form.errors.certificate_data && (
-                                            <p className="mt-1 text-[11px] text-destructive">
-                                                {form.errors.certificate_data}
-                                            </p>
-                                        )}
-                                    </WizardField>
-
-                                    <WizardField
+                                    </Field>
+                                    <Field
                                         label="Private key"
-                                        required={!editing}
+                                        error={form.errors.private_key}
                                         hint={
                                             editing
                                                 ? 'Leave blank to keep the current encrypted private key.'
@@ -754,37 +715,49 @@ export default function Certificates({
                                             placeholder="-----BEGIN PRIVATE KEY-----"
                                             rows={5}
                                             spellCheck={false}
-                                            className="w-full resize-y rounded-md border border-input bg-card p-3 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-ring focus:outline-none"
+                                            className={cn(TEXTAREA_CLS, 'resize-y font-mono text-xs')}
                                         />
-                                        {form.errors.private_key && (
-                                            <p className="mt-1 text-[11px] text-destructive">
-                                                {form.errors.private_key}
-                                            </p>
-                                        )}
-                                    </WizardField>
+                                    </Field>
                                 </>
                             )}
 
-                            <label className="flex cursor-pointer items-center justify-between gap-4 rounded-xl border border-border/70 px-4 py-3">
-                                <div className="min-w-0">
-                                    <p className="text-xs font-medium text-foreground">Auto-renew</p>
-                                    <p className="mt-0.5 text-[11px] text-muted-foreground">
-                                        {selfSigned
-                                            ? 'Regenerated and reinstalled 30 days before expiry.'
-                                            : 'Uploaded pairs cannot be reissued. You are warned 30 days before expiry.'}
-                                    </p>
-                                </div>
-                                <Checkbox
-                                    checked={form.data.auto_renew}
-                                    onCheckedChange={(checked) => form.setData('auto_renew', Boolean(checked))}
-                                />
-                            </label>
+                            <SwitchRow
+                                label="Auto-renew"
+                                hint={
+                                    selfSigned
+                                        ? 'Regenerated and reinstalled 30 days before expiry.'
+                                        : 'Uploaded pairs cannot be reissued. You are warned 30 days before expiry.'
+                                }
+                                checked={form.data.auto_renew}
+                                onChange={(checked) => form.setData('auto_renew', checked)}
+                            />
+
+                            <Advanced
+                                key={editing?.id ?? 'new'}
+                                invalid={
+                                    !!form.errors.certificate_path ||
+                                    (!!form.data.name.trim() && !form.data.certificate_path.trim())
+                                }
+                            >
+                                <Field
+                                    label="Directory"
+                                    hint="A unique identifier derived from the certificate name."
+                                    error={form.errors.certificate_path}
+                                >
+                                    <input
+                                        value={form.data.certificate_path}
+                                        onChange={(e) => form.setData('certificate_path', slugifyPath(e.target.value))}
+                                        placeholder="production-wildcard"
+                                        disabled={Boolean(editing)}
+                                        className={cn(INPUT_CLS, 'font-mono')}
+                                    />
+                                </Field>
+                            </Advanced>
                         </div>
 
-                        <SheetFooter className="border-t border-border px-6 py-4">
+                        <SheetFooter>
                             <Button
                                 type="submit"
-                                size="sm"
                                 disabled={
                                     form.processing ||
                                     !form.data.name.trim() ||
@@ -794,10 +767,9 @@ export default function Certificates({
                                         : !form.data.certificate_data.trim() ||
                                           (!editing && !form.data.private_key.trim()))
                                 }
-                                className="h-9 gap-1.5 px-4 text-xs"
                             >
-                                {form.processing && <Loader2 className="size-3.5 animate-spin" />}
-                                {editing ? 'Save changes' : 'Save certificate'}
+                                {form.processing && <Loader2 className="mr-2 size-4 animate-spin" />}
+                                {editing ? 'Save Changes' : 'Create'}
                             </Button>
                         </SheetFooter>
                     </form>
@@ -805,8 +777,8 @@ export default function Certificates({
             </Sheet>
 
             <Sheet open={Boolean(historyTarget)} onOpenChange={(open) => !open && setHistoryTarget(null)}>
-                <SheetContent className="flex flex-col p-0 sm:max-w-lg">
-                    <SheetHeader className="border-b border-border px-6 py-4">
+                <SheetContent side="right">
+                    <SheetHeader>
                         <SheetTitle>Replace certificate &amp; history</SheetTitle>
                         <SheetDescription>
                             {shownHistory
@@ -815,55 +787,48 @@ export default function Certificates({
                         </SheetDescription>
                     </SheetHeader>
 
-                    <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-6 py-5">
-                        <form onSubmit={submitRenew} className="space-y-4">
-                            <WizardField label="New certificate chain" required>
+                    <div className="flex flex-1 flex-col gap-6 overflow-y-auto px-6 py-6">
+                        <form onSubmit={submitRenew} className="flex flex-col gap-4">
+                            <Field label="New certificate chain">
                                 <textarea
                                     value={renewCertData}
                                     onChange={(e) => setRenewCertData(e.target.value)}
                                     placeholder="-----BEGIN CERTIFICATE-----"
                                     rows={5}
                                     spellCheck={false}
-                                    className="w-full resize-y rounded-md border border-input bg-card p-3 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-ring focus:outline-none"
+                                    className={cn(TEXTAREA_CLS, 'resize-y font-mono text-xs')}
                                 />
-                            </WizardField>
-
-                            <WizardField label="New private key" required>
+                            </Field>
+                            <Field label="New private key">
                                 <textarea
                                     value={renewPrivateKey}
                                     onChange={(e) => setRenewPrivateKey(e.target.value)}
                                     placeholder="-----BEGIN PRIVATE KEY-----"
                                     rows={4}
                                     spellCheck={false}
-                                    className="w-full resize-y rounded-md border border-input bg-card p-3 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-ring focus:outline-none"
+                                    className={cn(TEXTAREA_CLS, 'resize-y font-mono text-xs')}
                                 />
-                            </WizardField>
-
+                            </Field>
                             <Button
                                 type="submit"
-                                size="sm"
                                 disabled={renewHttp.processing || !renewCertData.trim() || !renewPrivateKey.trim()}
-                                className="h-9 w-full gap-1.5 text-xs"
                             >
                                 {renewHttp.processing ? (
-                                    <Loader2 className="size-3.5 animate-spin" />
+                                    <Loader2 className="mr-2 size-4 animate-spin" />
                                 ) : (
-                                    <RefreshCw className="size-3.5" />
+                                    <RefreshCw className="mr-2 size-4" />
                                 )}
                                 Replace certificate
                             </Button>
                         </form>
 
-                        <div className="space-y-2 border-t border-border pt-4">
-                            <h4 className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-                                Renewal History
-                            </h4>
+                        <Field label="Renewal history">
                             {renewalsHttp.processing && renewals.length === 0 ? (
                                 <div className="flex items-center gap-2 py-6 text-xs text-muted-foreground">
                                     <Loader2 className="size-3.5 animate-spin" /> Loading history...
                                 </div>
                             ) : renewals.length === 0 ? (
-                                <p className="py-4 text-xs text-muted-foreground">No renewals recorded yet.</p>
+                                <p className="py-2 text-xs text-muted-foreground">No renewals recorded yet.</p>
                             ) : (
                                 <DataTable
                                     storageKey="certificate-runs"
@@ -924,7 +889,7 @@ export default function Certificates({
                                     Load older renewals
                                 </Button>
                             )}
-                        </div>
+                        </Field>
                     </div>
                 </SheetContent>
             </Sheet>

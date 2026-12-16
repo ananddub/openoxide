@@ -1,3 +1,7 @@
+use base64::Engine as _;
+
+use crate::models::Service;
+
 #[derive(Clone, Copy)]
 pub(super) enum Engine {
     Postgres,
@@ -28,12 +32,12 @@ impl Engine {
 
     pub(super) fn default_image(self) -> &'static str {
         match self {
-            Self::Postgres => "postgres:17-alpine",
+            Self::Postgres => "postgres:18",
             Self::MySql => "mysql:8",
             Self::MariaDb => "mariadb:11",
-            Self::Mongo => "mongo:7",
-            Self::Redis => "redis:7",
-            Self::LibSql => "ghcr.io/tursodatabase/libsql-server:latest",
+            Self::Mongo => "mongo:8",
+            Self::Redis => "redis:8",
+            Self::LibSql => "ghcr.io/tursodatabase/libsql-server:v0.24.32",
         }
     }
 
@@ -148,4 +152,87 @@ fn major_version(image: &str) -> Option<u32> {
         .take_while(char::is_ascii_digit)
         .collect();
     digits.parse().ok()
+}
+
+pub const SQLD_NODES: [&str; 3] = ["standalone", "primary", "replica"];
+
+/// The field and message to reject, so a replica is never left without a primary to follow.
+pub fn sqld_error(node: &str, primary_url: Option<&str>) -> Option<(&'static str, String)> {
+    let primary_url = primary_url.map(str::trim).filter(|url| !url.is_empty());
+    if !SQLD_NODES.contains(&node) {
+        return Some(("sqld_node", "Node must be primary, replica or standalone.".to_string()));
+    }
+    match (node == "replica", primary_url) {
+        (true, None) => Some((
+            "sqld_primary_url",
+            "A replica needs the primary URL it follows.".to_string(),
+        )),
+        (false, Some(_)) => Some(("sqld_primary_url", "Only a replica follows a primary URL.".to_string())),
+        _ => None,
+    }
+}
+
+/// How `sqld` is started: the node role, its primary and the ports it listens on.
+pub(super) struct Sqld<'a> {
+    node: &'a str,
+    primary_url: Option<&'a str>,
+    namespaces: bool,
+}
+
+impl<'a> Sqld<'a> {
+    pub(super) const GRPC_PORT: u16 = 5001;
+    pub(super) const ADMIN_PORT: u16 = 5000;
+
+    pub(super) fn of(service: &'a Service) -> Result<Self, String> {
+        let primary_url = service
+            .sqld_primary_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|url| !url.is_empty());
+        if let Some((_, error)) = sqld_error(&service.sqld_node, primary_url) {
+            return Err(error);
+        }
+        Ok(Self {
+            node: &service.sqld_node,
+            primary_url,
+            namespaces: service.enable_namespaces,
+        })
+    }
+
+    pub(super) fn env(&self, user: Option<&str>, password: Option<&str>) -> Vec<(String, String)> {
+        let mut env = vec![("SQLD_NODE".to_string(), self.node.to_string())];
+        if let Some(url) = self.primary_url {
+            env.push(("SQLD_PRIMARY_URL".to_string(), url.to_string()));
+        }
+        if let Some(password) = password {
+            let credentials = format!("{}:{password}", user.unwrap_or("admin"));
+            env.push((
+                "SQLD_HTTP_AUTH".to_string(),
+                format!(
+                    "basic:{}",
+                    base64::engine::general_purpose::STANDARD.encode(credentials)
+                ),
+            ));
+        }
+        env
+    }
+
+    /// Run through a shell, as the image's entrypoint is replaced with `/bin/sh -c`.
+    pub(super) fn command(&self, custom: Option<&str>, arguments: Option<&str>) -> Vec<String> {
+        let mut line = custom.map(str::to_string).unwrap_or_else(|| {
+            format!(
+                "sqld --db-path iku.db --http-listen-addr 0.0.0.0:8080 --grpc-listen-addr 0.0.0.0:{} --admin-listen-addr 0.0.0.0:{}",
+                Self::GRPC_PORT,
+                Self::ADMIN_PORT
+            )
+        });
+        if self.namespaces && !line.contains("--enable-namespaces") {
+            line.push_str(" --enable-namespaces");
+        }
+        if let Some(arguments) = arguments {
+            line.push(' ');
+            line.push_str(arguments);
+        }
+        vec!["-c".to_string(), line]
+    }
 }

@@ -110,6 +110,20 @@ impl GitCli {
             .run_stream(&self.executable, self.arguments(args), sender)
             .await
     }
+    pub async fn run_stream_cancelled<I, S>(
+        &self,
+        args: I,
+        sender: mpsc::Sender<ExecStreamEvent>,
+        cancel: &CancellationToken,
+    ) -> ExecResult<ExecExitStatus>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<OsStr>,
+    {
+        self.executor
+            .run_stream_cancelled(&self.executable, self.arguments(args), sender, cancel)
+            .await
+    }
     /// The arguments [`run`](Self::run) passes to git, including the repository flags.
     pub fn arguments_for<I, S>(&self, args: I) -> Vec<String>
     where
@@ -179,6 +193,28 @@ impl GitCli {
                     .map(|v| v.as_ref().to_string_lossy().into_owned())
                     .collect::<Vec<_>>(),
                 sender,
+            )
+            .await
+    }
+
+    pub async fn run_raw_stream_cancelled<I, S>(
+        &self,
+        args: I,
+        sender: mpsc::Sender<ExecStreamEvent>,
+        cancel: &CancellationToken,
+    ) -> ExecResult<ExecExitStatus>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<OsStr>,
+    {
+        self.executor
+            .run_stream_cancelled(
+                &self.executable,
+                args.into_iter()
+                    .map(|v| v.as_ref().to_string_lossy().into_owned())
+                    .collect::<Vec<_>>(),
+                sender,
+                cancel,
             )
             .await
     }

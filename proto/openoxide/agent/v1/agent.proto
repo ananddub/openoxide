@@ -8,6 +8,8 @@ package openoxide.agent.v1;
 service AgentService {
   rpc GetAgentInfo(AgentInfoRequest) returns (AgentInfoResponse);
   rpc GetServerMetrics(GetMetricsRequest) returns (ServerMetricsResponse);
+  // One ServerMetricPoint per second until the caller hangs up.
+  rpc StreamServerMetrics(GetMetricsRequest) returns (stream ServerMetricPoint);
   rpc GetContainerStates(GetMetricsRequest) returns (ContainerStatesResponse);
   rpc WatchContainerStates(WatchRequest) returns (stream ContainerStatesResponse);
 
@@ -122,6 +124,7 @@ message ServerMetricPoint {
   double network_in = 7;
   double network_out = 8;
   uint64 uptime = 9;
+  double load1 = 10;
 }
 
 message HostInfo {

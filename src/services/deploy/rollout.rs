@@ -8,8 +8,10 @@ use os::docker::handles::RestartPolicy;
 use os::docker::query::filter::ContainerFilter;
 use os::exec::ExecError;
 use os::git::types::GitAuth;
+use tokio_util::sync::CancellationToken;
 
 use super::plan::ContainerPlan;
+use super::stream::follow;
 use crate::config::timeouts::Timeouts;
 use crate::jobs::deploy_log::DeployLog;
 
@@ -54,8 +56,10 @@ pub(super) async fn sync_repository(
     branch: &str,
     submodules: bool,
     auth: Option<&GitAuth>,
-) -> Result<String, String> {
+    log: &mut DeployLog,
+) -> Result<(), String> {
     let git = cli.git();
+    let cancel = CancellationToken::new();
     let has_clone = match cli.dir_api().dir(format!("{dir}/.git")).exists().run().await {
         Ok(_) => true,
         Err(ExecError::CommandFailed { code: Some(1), .. }) => false,
@@ -63,22 +67,30 @@ pub(super) async fn sync_repository(
     };
 
     if !has_clone {
-        let mut clone = git.clone(repo_url).branch(branch).destination(dir);
+        let mut clone = git.clone(repo_url).branch(branch).destination(dir).progress();
         if let Some(auth) = auth {
             clone = clone.auth(auth.clone());
         }
-        let out = clone.run().await.map_err(|e| format!("git clone failed: {e}"))?;
-        let cloned = out.stdout + &out.stderr;
-        return Ok(cloned + &update_submodules(&git, dir, submodules, auth).await?);
+        follow(log, |sender| clone.stream_cancelled(sender, &cancel))
+            .await
+            .map_err(|e| format!("git clone failed: {e}"))?;
+        return update_submodules(&git, dir, submodules, auth, log).await;
     }
 
     // Fetching by URL follows a changed remote, and a forced checkout follows a force-push.
     let repository = Clone::clone(&git).with_repository(dir);
-    let mut fetch = repository.fetch().end_of_options().remote(repo_url).refspec(branch);
+    let mut fetch = repository
+        .fetch()
+        .end_of_options()
+        .remote(repo_url)
+        .refspec(branch)
+        .progress();
     if let Some(auth) = auth {
         fetch = fetch.auth(auth.clone());
     }
-    let fetch = fetch.run().await.map_err(|e| format!("git fetch failed: {e}"))?;
+    follow(log, |sender| fetch.stream_cancelled(sender, &cancel))
+        .await
+        .map_err(|e| format!("git fetch failed: {e}"))?;
     let out = repository
         .checkout()
         .force()
@@ -88,8 +100,9 @@ pub(super) async fn sync_repository(
         .await
         .map_err(|e| format!("git checkout failed: {e}"))?;
 
-    let submodule_output = update_submodules(&git, dir, submodules, auth).await?;
-    Ok([fetch.stdout, fetch.stderr, out.stdout, out.stderr, submodule_output].concat())
+    log.output(&out.stdout);
+    log.output(&out.stderr);
+    update_submodules(&git, dir, submodules, auth, log).await
 }
 
 /// A checkout leaves submodule directories empty (or at an old commit) until they are updated.
@@ -98,9 +111,10 @@ async fn update_submodules(
     dir: &str,
     enabled: bool,
     auth: Option<&GitAuth>,
-) -> Result<String, String> {
+    log: &mut DeployLog,
+) -> Result<(), String> {
     if !enabled {
-        return Ok(String::new());
+        return Ok(());
     }
     let repository = Clone::clone(git).with_repository(dir);
     let mut update = repository.submodule().update().init().recursive();
@@ -111,7 +125,9 @@ async fn update_submodules(
         .run()
         .await
         .map_err(|e| format!("git submodule update failed: {e}"))?;
-    Ok(out.stdout + &out.stderr)
+    log.output(&out.stdout);
+    log.output(&out.stderr);
+    Ok(())
 }
 
 async fn container_exists(docker: &DockerCli, name: &str) -> Result<bool, String> {

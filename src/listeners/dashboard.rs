@@ -45,7 +45,7 @@ invalidate_owned!(MailProvider, Settings, Created => mail_provider_created, Upda
 invalidate_writes!(Schedule, [Created => schedule_created, Updated => schedule_updated, Deleted => schedule_deleted], |row| invalidate_schedule(row));
 invalidate_owned!(Destination, Backups, Created => destination_created, Updated => destination_updated, Deleted => destination_deleted);
 invalidate_writes!(Service, [Created => service_created, Deleted => service_deleted], |row| invalidate_service(row));
-invalidate_writes!(Deployment, [Created => deployment_created, Updated => deployment_updated, Deleted => deployment_deleted], |row| invalidate_service_resource(row.service_id, DashboardScope::Deployments, row.id));
+invalidate_writes!(Deployment, [Created => deployment_created, Deleted => deployment_deleted], |row| invalidate_service_resource(row.service_id, DashboardScope::Deployments, row.id));
 invalidate_writes!(ServiceBackup, [Created => service_backup_created, Updated => service_backup_updated, Deleted => service_backup_deleted], |row| invalidate_service_resource(row.service_id, DashboardScope::Backups, row.id));
 invalidate_writes!(ServiceDomain, [Created => service_domain_created, Updated => service_domain_updated, Deleted => service_domain_deleted], |row| invalidate_service_resource(row.service_id, DashboardScope::Services, row.service_id));
 invalidate_writes!(ServiceMount, [Created => service_mount_created, Updated => service_mount_updated, Deleted => service_mount_deleted], |row| invalidate_service_resource(row.service_id, DashboardScope::Services, row.service_id));
@@ -103,6 +103,19 @@ async fn service_updated(event: Event<Updated<Service>>) {
         )
     }) {
         invalidate_service(&event.model).await;
+    }
+}
+
+/// A running deployment saves its log many times a second; the page follows that through
+/// `deployment.log` deltas, so only other changes (status, timestamps) reload it.
+#[listener]
+async fn deployment_updated(event: Event<Updated<Deployment>>) {
+    if event
+        .changes
+        .columns()
+        .any(|column| !matches!(column, "logs" | "updated_at"))
+    {
+        invalidate_service_resource(event.model.service_id, DashboardScope::Deployments, event.model.id).await;
     }
 }
 

@@ -25,10 +25,6 @@ impl<'a> ComposePullBuilder<'a> {
         self.args.flag("--parallel");
         self
     }
-    pub fn quiet(mut self) -> Self {
-        self.args.flag("--quiet");
-        self
-    }
 
     pub async fn run(self) -> DockerResult<DockerOutput> {
         self.cli.execute(&self.args).await

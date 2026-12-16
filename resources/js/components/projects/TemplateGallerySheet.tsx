@@ -1,16 +1,34 @@
 import { router } from '@inertiajs/react';
-import { ChevronLeft, ExternalLink, Loader2, RefreshCw, Rocket, Search } from 'lucide-react';
+import {
+    BookOpen,
+    ChevronLeft,
+    ChevronRight,
+    Check,
+    Copy,
+    FileText,
+    Maximize2,
+    Minimize2,
+    Globe,
+    Loader2,
+    Link2,
+    RefreshCw,
+    Rocket,
+    Search,
+    SquareArrowOutUpRight,
+} from 'lucide-react';
+import { createPortal } from 'react-dom';
 import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { defaultServerId } from '../../lib/servers';
 import { cn } from '../../lib/utils';
 import { bundledTemplateLogo } from '../shared/ServiceIcon';
 import { StepTimeline, WizardField } from '../shared/StepTimeline';
-import { SearchInput, ToolbarButton, ViewToggle, useViewMode } from '../ListKit';
+import { CARD_SURFACE, FilterMenu, SearchInput, ToolbarButton, ViewToggle, useViewMode } from '../ListKit';
 import { Button } from '../ui/button';
+import { INPUT_SURFACE_CLS, Input } from '../ui/input';
 import { SearchSelect } from '../ui/search-select';
+import { Switch } from '../ui/switch';
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '../ui/sheet';
 import { YamlCodeEditor } from '../lazy';
-import { Disclosure } from './CreateServiceSheet';
 import { ServerOptionIcon } from '../OsLogo';
 
 export interface TemplateMeta {
@@ -36,9 +54,6 @@ interface ServerOption {
     os_info?: string | null;
     is_local?: boolean | null;
 }
-
-const INPUT_CLS =
-    'flex h-9 w-full rounded-md border border-input bg-card px-3 text-sm text-foreground shadow-[0_1px_1px_rgba(0,0,0,0.02)] transition-colors duration-150 outline-none placeholder:text-muted-foreground focus:border-foreground/40 focus:ring-2 focus:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-50';
 
 // Both pages stay mounted so the gallery keeps its scroll position when coming back.
 const PAGE_CLS =
@@ -67,6 +82,40 @@ function parseTemplateVariables(toml: string): TemplateVariable[] {
 
 function isGenerated(value: string) {
     return /^\$\{[^}]*\}$/.test(value);
+}
+
+const LINK_ICONS: Record<string, typeof Globe> = {
+    docs: BookOpen,
+    documentation: BookOpen,
+    website: Globe,
+    web: Globe,
+    homepage: Globe,
+};
+
+function Tag({ children }: { children: string }) {
+    return (
+        <span className="rounded-md border border-border/60 bg-muted/50 px-1.5 py-0.5 font-mono text-[10px] leading-none text-muted-foreground">
+            {children}
+        </span>
+    );
+}
+
+function LogoTile({ template, size }: { template: TemplateMeta; size: 'sm' | 'md' | 'lg' }) {
+    return (
+        <span
+            className={cn(
+                'flex shrink-0 items-center justify-center rounded-xl border border-border/70 bg-muted/40',
+                size === 'sm' && 'size-10',
+                size === 'md' && 'size-11',
+                size === 'lg' && 'size-16 rounded-2xl',
+            )}
+        >
+            <TemplateLogo
+                template={template}
+                className={cn(size === 'sm' && 'size-6', size === 'md' && 'size-7', size === 'lg' && 'size-10')}
+            />
+        </span>
+    );
 }
 
 function TemplateLogo({ template, className }: { template: TemplateMeta; className?: string }) {
@@ -119,6 +168,7 @@ export function TemplateGallerySheet({
     const [loadingCatalog, setLoadingCatalog] = useState(false);
     const [catalogError, setCatalogError] = useState<string | null>(null);
     const [search, setSearch] = useState('');
+    const [activeTag, setActiveTag] = useState<string | null>(null);
     const [view, setView] = useViewMode('templategallerysheet', 'grid');
 
     const [selected, setSelected] = useState<TemplateMeta | null>(null);
@@ -129,6 +179,8 @@ export function TemplateGallerySheet({
     const [templateToml, setTemplateToml] = useState<string>('');
     const [loadingFiles, setLoadingFiles] = useState(false);
 
+    const [filesExpanded, setFilesExpanded] = useState(false);
+    const [copied, setCopied] = useState(false);
     const [stepIdx, setStepIdx] = useState(0);
     const [reached, setReached] = useState(0);
     const [environmentId, setEnvironmentId] = useState<string>(
@@ -223,16 +275,27 @@ export function TemplateGallerySheet({
         setSubmitError(null);
     };
 
+    const categoryOptions = useMemo(() => {
+        const counts = new Map<string, number>();
+        for (const t of templates) for (const tag of t.tags ?? []) counts.set(tag, (counts.get(tag) ?? 0) + 1);
+        const tags = [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+        return [
+            { value: '', label: 'All categories' },
+            ...tags.map(([tag, count]) => ({ value: tag, label: tag, detail: String(count), inlineDetail: true })),
+        ];
+    }, [templates]);
+
     const filtered = useMemo(() => {
         const q = search.trim().toLowerCase();
-        if (!q) return templates;
         return templates.filter(
             (t) =>
-                t.name.toLowerCase().includes(q) ||
-                t.description?.toLowerCase().includes(q) ||
-                t.tags?.some((tag) => tag.toLowerCase().includes(q)),
+                (!activeTag || t.tags?.includes(activeTag)) &&
+                (!q ||
+                    t.name.toLowerCase().includes(q) ||
+                    t.description?.toLowerCase().includes(q) ||
+                    t.tags?.some((tag) => tag.toLowerCase().includes(q))),
         );
-    }, [templates, search]);
+    }, [templates, search, activeTag]);
 
     const variables = useMemo(() => parseTemplateVariables(templateToml), [templateToml]);
 
@@ -296,6 +359,112 @@ export function TemplateGallerySheet({
         setReached((r) => Math.max(r, stepIdx + 1));
     };
 
+    const fileTabs = (
+        <div role="tablist" aria-label="Template files" className="flex items-stretch self-stretch">
+            {(
+                [
+                    ['compose', 'docker-compose.yml'],
+                    ['toml', 'template.toml'],
+                ] as const
+            ).map(([id, file]) => {
+                const active = activeFileTab === id;
+                return (
+                    <button
+                        key={id}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        data-active={active}
+                        onClick={() => setActiveFileTab(id)}
+                        className={cn(
+                            'relative flex h-9 cursor-pointer items-center gap-1.5 border-r border-border/60 px-3 font-mono text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset motion-reduce:transition-none',
+                            active
+                                ? 'z-10 -mb-px h-[calc(2.25rem+1px)] bg-card pb-px text-foreground shadow-[inset_0_2px_0_0_var(--color-primary)]'
+                                : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground',
+                        )}
+                    >
+                        <FileText className={cn('size-3.5 shrink-0', active ? 'text-primary' : 'opacity-60')} />
+                        {file}
+                    </button>
+                );
+            })}
+        </div>
+    );
+
+    const fileEditor = (className: string) =>
+        loadingFiles ? (
+            <div className="flex items-center gap-2 p-3 text-xs text-muted-foreground">
+                <Loader2 className="size-3.5 animate-spin" />
+                Loading template blueprint...
+            </div>
+        ) : (
+            <YamlCodeEditor
+                key={activeFileTab}
+                value={activeFileTab === 'compose' ? composeYaml : templateToml}
+                onChange={activeFileTab === 'compose' ? setComposeYaml : setTemplateToml}
+                language={activeFileTab === 'compose' ? 'yaml' : 'toml'}
+                placeholder={
+                    activeFileTab === 'compose'
+                        ? '# No docker-compose.yml content'
+                        : '# No template.toml (no extra variables)'
+                }
+                className={className}
+            />
+        );
+
+    useEffect(() => {
+        if (!filesExpanded) return;
+        const onKey = (e: KeyboardEvent) => {
+            if (e.key !== 'Escape') return;
+            e.stopPropagation();
+            setFilesExpanded(false);
+        };
+        window.addEventListener('keydown', onKey, true);
+        return () => window.removeEventListener('keydown', onKey, true);
+    }, [filesExpanded]);
+
+    const copyActiveFile = async () => {
+        await navigator.clipboard?.writeText(activeFileTab === 'compose' ? composeYaml : templateToml);
+        setCopied(true);
+        window.setTimeout(() => setCopied(false), 1500);
+    };
+
+    const expandedFiles = (
+        <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Template files"
+            className="fixed inset-2 z-[100] flex flex-col overflow-hidden rounded-xl border border-border bg-background shadow-2xl sm:inset-6"
+        >
+            <div className="flex items-stretch border-b border-border/60 bg-muted/40 pr-3">
+                {fileTabs}
+                <div className="ml-auto flex items-center gap-1 self-center">
+                    <button
+                        type="button"
+                        onClick={copyActiveFile}
+                        className="inline-flex h-6 cursor-pointer items-center gap-1 rounded px-2 text-[11px] text-muted-foreground transition-colors outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+                    >
+                        {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+                        {copied ? 'Copied' : 'Copy'}
+                    </button>
+                    <button
+                        type="button"
+                        aria-label="Close (Esc)"
+                        title="Close (Esc)"
+                        autoFocus
+                        onClick={() => setFilesExpanded(false)}
+                        className="inline-flex size-6 cursor-pointer items-center justify-center rounded text-muted-foreground transition-colors outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+                    >
+                        <Minimize2 className="size-3.5" />
+                    </button>
+                </div>
+            </div>
+            <div className="min-h-0 flex-1 overflow-auto">
+                {fileEditor('h-full min-h-full rounded-none border-0 bg-card')}
+            </div>
+        </div>
+    );
+
     return (
         <Sheet
             open={open}
@@ -321,14 +490,24 @@ export function TemplateGallerySheet({
                             showDetail && 'invisible -translate-x-6 opacity-0',
                         )}
                     >
-                        <div className="flex min-h-0 flex-1 flex-col gap-4">
+                        <div className="flex min-h-0 flex-1 flex-col gap-3">
                             <div className="flex items-center gap-2">
                                 <SearchInput
                                     className="flex-1"
-                                    placeholder="Search templates..."
+                                    placeholder={
+                                        templates.length ? `Search ${templates.length} templates…` : 'Search templates…'
+                                    }
                                     value={search}
                                     onChange={(e) => setSearch(e.target.value)}
                                 />
+                                {categoryOptions.length > 1 && (
+                                    <FilterMenu
+                                        title="Category"
+                                        value={activeTag ?? ''}
+                                        options={categoryOptions}
+                                        onChange={(v) => setActiveTag(v || null)}
+                                    />
+                                )}
                                 <ToolbarButton
                                     icon={RefreshCw}
                                     onClick={() => void loadCatalog(true)}
@@ -342,26 +521,40 @@ export function TemplateGallerySheet({
 
                             {loadingCatalog ? (
                                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                                    {[0, 1, 2, 3].map((i) => (
+                                    {[0, 1, 2, 3, 4, 5].map((i) => (
                                         <div
                                             key={i}
-                                            className="h-28 animate-pulse rounded-xl border border-border bg-card"
+                                            className="h-36 animate-pulse rounded-xl border border-border bg-card"
                                         />
                                     ))}
                                 </div>
                             ) : catalogError ? (
-                                <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-border bg-card p-10 text-center">
+                                <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-border bg-card p-10 text-center">
                                     <p className="text-sm text-muted-foreground">{catalogError}</p>
                                     <Button variant="outline" size="sm" onClick={() => void loadCatalog()}>
                                         Retry
                                     </Button>
                                 </div>
                             ) : filtered.length === 0 ? (
-                                <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-border bg-card p-10 text-center">
+                                <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border bg-card p-10 text-center">
                                     <Search className="size-7 text-muted-foreground/40" />
                                     <p className="text-sm text-muted-foreground">
-                                        No templates match &ldquo;{search}&rdquo;.
+                                        {search.trim()
+                                            ? `No templates match \u201c${search.trim()}\u201d.`
+                                            : 'No templates in this category.'}
                                     </p>
+                                    {(search || activeTag) && (
+                                        <Button
+                                            variant="outline"
+                                            size="sm"
+                                            onClick={() => {
+                                                setSearch('');
+                                                setActiveTag(null);
+                                            }}
+                                        >
+                                            Clear filters
+                                        </Button>
+                                    )}
                                 </div>
                             ) : view === 'grid' ? (
                                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -370,10 +563,13 @@ export function TemplateGallerySheet({
                                             key={tpl.id}
                                             type="button"
                                             onClick={() => void openTemplate(tpl)}
-                                            className="flex cursor-pointer flex-col items-start gap-2.5 rounded-xl border border-border bg-card p-4 text-left transition-colors duration-150 hover:border-foreground/25 hover:bg-muted/30"
+                                            className={cn(
+                                                CARD_SURFACE,
+                                                'cursor-pointer gap-3 p-4 text-left outline-none',
+                                            )}
                                         >
                                             <div className="flex w-full items-center gap-3">
-                                                <TemplateLogo template={tpl} className="size-9 shrink-0" />
+                                                <LogoTile template={tpl} size="md" />
                                                 <div className="min-w-0 flex-1">
                                                     <div className="truncate text-sm font-semibold text-foreground">
                                                         {tpl.name}
@@ -383,18 +579,13 @@ export function TemplateGallerySheet({
                                                     </div>
                                                 </div>
                                             </div>
-                                            <p className="line-clamp-2 w-full text-xs leading-relaxed text-muted-foreground">
+                                            <p className="line-clamp-2 min-h-8 w-full text-xs leading-relaxed text-muted-foreground">
                                                 {tpl.description}
                                             </p>
                                             {tpl.tags?.length > 0 && (
-                                                <div className="flex flex-nowrap gap-1 overflow-hidden">
-                                                    {tpl.tags.slice(0, 3).map((tag) => (
-                                                        <span
-                                                            key={tag}
-                                                            className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground"
-                                                        >
-                                                            {tag}
-                                                        </span>
+                                                <div className="mt-auto flex flex-nowrap gap-1 overflow-hidden">
+                                                    {tpl.tags.slice(0, 2).map((tag) => (
+                                                        <Tag key={tag}>{tag}</Tag>
                                                     ))}
                                                 </div>
                                             )}
@@ -408,23 +599,28 @@ export function TemplateGallerySheet({
                                             key={tpl.id}
                                             type="button"
                                             onClick={() => void openTemplate(tpl)}
-                                            className="flex w-full cursor-pointer items-center gap-3 px-4 py-3 text-left transition-colors duration-150 hover:bg-muted/30"
+                                            className="group flex w-full cursor-pointer items-center gap-3 px-3.5 py-2.5 text-left transition-colors duration-150 outline-none hover:bg-muted/40 focus-visible:bg-muted/40"
                                         >
-                                            <TemplateLogo template={tpl} className="size-8 shrink-0" />
-                                            <div className="w-36 shrink-0 truncate text-sm font-semibold text-foreground">
-                                                {tpl.name}
-                                            </div>
-                                            <div className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-                                                {tpl.description}
+                                            <LogoTile template={tpl} size="sm" />
+                                            <div className="min-w-0 flex-1">
+                                                <div className="flex items-baseline gap-2">
+                                                    <span className="truncate text-sm font-semibold text-foreground">
+                                                        {tpl.name}
+                                                    </span>
+                                                    <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+                                                        {tpl.version}
+                                                    </span>
+                                                </div>
+                                                <div className="truncate text-xs text-muted-foreground">
+                                                    {tpl.description}
+                                                </div>
                                             </div>
                                             {tpl.tags?.[0] && (
-                                                <span className="hidden rounded-md bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground sm:inline-flex">
-                                                    {tpl.tags[0]}
+                                                <span className="hidden sm:inline-flex">
+                                                    <Tag>{tpl.tags[0]}</Tag>
                                                 </span>
                                             )}
-                                            <span className="hidden rounded-md border border-border px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground md:inline-flex">
-                                                {tpl.version}
-                                            </span>
+                                            <ChevronRight className="size-4 shrink-0 text-muted-foreground/40 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-muted-foreground" />
                                         </button>
                                     ))}
                                 </div>
@@ -441,112 +637,82 @@ export function TemplateGallerySheet({
                                 <div key={selected.id} className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
                                     <StepTimeline steps={steps} idx={stepIdx} reached={reached} onJump={setStepIdx}>
                                         {stepIdx === 0 && (
-                                            <div className="flex flex-col gap-4">
-                                                {selected.description && (
-                                                    <p className="text-[13px] leading-relaxed text-muted-foreground">
-                                                        {selected.description}
-                                                    </p>
-                                                )}
-
-                                                <div className="flex flex-wrap items-center gap-3">
-                                                    <TemplateLogo template={selected} className="size-11 shrink-0" />
-                                                    {selected.version && (
-                                                        <span className="rounded-md border border-border bg-card px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
-                                                            {selected.version}
-                                                        </span>
-                                                    )}
-                                                    {selected.tags?.length > 0 && (
-                                                        <div className="flex flex-wrap gap-1.5">
-                                                            {selected.tags.map((tag) => (
-                                                                <span
-                                                                    key={tag}
-                                                                    className="rounded-md bg-muted px-2 py-0.5 font-mono text-[10px] text-muted-foreground"
-                                                                >
-                                                                    {tag}
+                                            <div className="overflow-hidden rounded-xl border border-border/70 bg-card/40">
+                                                <div className="flex items-start gap-3.5 p-4">
+                                                    <LogoTile template={selected} size="lg" />
+                                                    <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                                                        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                                                            <h3 className="text-[15px] leading-tight font-semibold text-foreground">
+                                                                {selected.name}
+                                                            </h3>
+                                                            {selected.version && (
+                                                                <span className="font-mono text-xs text-muted-foreground">
+                                                                    {selected.version}
                                                                 </span>
-                                                            ))}
+                                                            )}
                                                         </div>
-                                                    )}
+                                                        {selected.description && (
+                                                            <p className="text-[13px] leading-relaxed text-muted-foreground">
+                                                                {selected.description}
+                                                            </p>
+                                                        )}
+                                                        {selected.tags?.length > 0 && (
+                                                            <div className="mt-1 flex flex-wrap gap-1">
+                                                                {selected.tags.map((tag) => (
+                                                                    <Tag key={tag}>{tag}</Tag>
+                                                                ))}
+                                                            </div>
+                                                        )}
+                                                    </div>
                                                 </div>
 
                                                 {links.length > 0 && (
-                                                    <div className="flex flex-wrap gap-4">
-                                                        {links.map(([label, href]) => (
-                                                            <a
-                                                                key={label}
-                                                                href={href}
-                                                                target="_blank"
-                                                                rel="noreferrer noopener"
-                                                                className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
-                                                            >
-                                                                <ExternalLink className="size-3" />
-                                                                {label}
-                                                            </a>
-                                                        ))}
+                                                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-border/60 px-4 py-2.5">
+                                                        {links.map(([label, href]) => {
+                                                            const LinkIcon = LINK_ICONS[label.toLowerCase()] ?? Link2;
+                                                            return (
+                                                                <a
+                                                                    key={label}
+                                                                    href={href}
+                                                                    target="_blank"
+                                                                    rel="noreferrer noopener"
+                                                                    className="group inline-flex items-center gap-1.5 rounded text-xs font-medium text-muted-foreground capitalize transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+                                                                >
+                                                                    <LinkIcon className="size-3.5" />
+                                                                    {label}
+                                                                    <SquareArrowOutUpRight className="size-3 opacity-0 transition-opacity group-hover:opacity-70 group-focus-visible:opacity-70" />
+                                                                </a>
+                                                            );
+                                                        })}
                                                     </div>
                                                 )}
 
-                                                <Disclosure
-                                                    title="Review files"
-                                                    hint="docker-compose.yml · template.toml"
-                                                >
-                                                    <div className="flex items-center gap-1 border-b border-border">
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => setActiveFileTab('compose')}
-                                                            className={cn(
-                                                                'border-b-2 px-3 py-1.5 text-xs font-medium transition-colors',
-                                                                activeFileTab === 'compose'
-                                                                    ? 'border-foreground text-foreground'
-                                                                    : 'border-transparent text-muted-foreground hover:text-foreground',
-                                                            )}
-                                                        >
-                                                            docker-compose.yml
-                                                        </button>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => setActiveFileTab('toml')}
-                                                            className={cn(
-                                                                'border-b-2 px-3 py-1.5 text-xs font-medium transition-colors',
-                                                                activeFileTab === 'toml'
-                                                                    ? 'border-foreground text-foreground'
-                                                                    : 'border-transparent text-muted-foreground hover:text-foreground',
-                                                            )}
-                                                        >
-                                                            template.toml
-                                                        </button>
+                                                <details className="group border-t border-border/60">
+                                                    <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-2.5 text-xs font-medium text-foreground select-none hover:bg-muted/30 [&::-webkit-details-marker]:hidden">
+                                                        <ChevronRight className="size-3.5 text-muted-foreground transition-transform group-open:rotate-90" />
+                                                        Review files
+                                                        <span className="ms-auto font-mono text-[11px] font-normal text-muted-foreground">
+                                                            2 files
+                                                        </span>
+                                                    </summary>
+                                                    <div className="border-t border-border/60">
+                                                        <div className="flex items-stretch border-b border-border/60 bg-muted/40 pr-3">
+                                                            {fileTabs}
+                                                            <button
+                                                                type="button"
+                                                                aria-label="Expand"
+                                                                title="Expand"
+                                                                onClick={() => setFilesExpanded(true)}
+                                                                className="my-auto ml-auto inline-flex size-6 cursor-pointer items-center justify-center rounded text-muted-foreground transition-colors outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+                                                            >
+                                                                <Maximize2 className="size-3.5" />
+                                                            </button>
+                                                        </div>
+                                                        {!filesExpanded &&
+                                                            fileEditor('min-h-[300px] rounded-none border-0 bg-card')}
+                                                        {filesExpanded && createPortal(expandedFiles, document.body)}
                                                     </div>
-
-                                                    <div className="overflow-hidden rounded-xl border border-border bg-card">
-                                                        {loadingFiles ? (
-                                                            <div className="flex items-center gap-2 p-4 text-xs text-muted-foreground">
-                                                                <Loader2 className="size-3.5 animate-spin" />
-                                                                Loading template blueprint...
-                                                            </div>
-                                                        ) : (
-                                                            <YamlCodeEditor
-                                                                key={activeFileTab}
-                                                                value={
-                                                                    activeFileTab === 'compose'
-                                                                        ? composeYaml
-                                                                        : templateToml
-                                                                }
-                                                                onChange={
-                                                                    activeFileTab === 'compose'
-                                                                        ? setComposeYaml
-                                                                        : setTemplateToml
-                                                                }
-                                                                language={activeFileTab === 'compose' ? 'yaml' : 'toml'}
-                                                                placeholder={
-                                                                    activeFileTab === 'compose'
-                                                                        ? '# No docker-compose.yml content'
-                                                                        : '# No template.toml (no extra variables)'
-                                                                }
-                                                                className="min-h-[360px] bg-card"
-                                                            />
-                                                        )}
-                                                    </div>
-                                                </Disclosure>
+                                                </details>
                                             </div>
                                         )}
 
@@ -571,72 +737,94 @@ export function TemplateGallerySheet({
                                         )}
 
                                         {last && (
-                                            <div className="flex flex-col gap-4">
-                                                <WizardField label="Service Name" htmlFor="tpl-service-name" required>
-                                                    <input
-                                                        id="tpl-service-name"
-                                                        autoFocus
-                                                        value={name}
-                                                        onChange={(e) => setName(e.target.value)}
-                                                        placeholder={selected.id}
-                                                        className={INPUT_CLS}
-                                                    />
-                                                </WizardField>
+                                            <div className="overflow-hidden rounded-xl border border-border/70 bg-card/40">
+                                                <div className="flex flex-col gap-4 p-4">
+                                                    <WizardField
+                                                        label="Service Name"
+                                                        htmlFor="tpl-service-name"
+                                                        required
+                                                    >
+                                                        <Input
+                                                            id="tpl-service-name"
+                                                            autoFocus
+                                                            value={name}
+                                                            onChange={(e) => setName(e.target.value)}
+                                                            placeholder={selected.id}
+                                                        />
+                                                    </WizardField>
 
-                                                <WizardField label="Description" htmlFor="tpl-desc" optional>
-                                                    <input
-                                                        id="tpl-desc"
-                                                        value={description}
-                                                        onChange={(e) => setDescription(e.target.value)}
-                                                        placeholder="Optional notes"
-                                                        className={INPUT_CLS}
-                                                    />
-                                                </WizardField>
+                                                    <WizardField label="Description" htmlFor="tpl-desc" optional>
+                                                        <textarea
+                                                            id="tpl-desc"
+                                                            rows={3}
+                                                            value={description}
+                                                            onChange={(e) => setDescription(e.target.value)}
+                                                            placeholder="Optional notes"
+                                                            className={cn(INPUT_SURFACE_CLS, 'h-auto')}
+                                                        />
+                                                    </WizardField>
+                                                </div>
 
                                                 {variables.length > 0 && (
-                                                    <Disclosure
-                                                        title="Variables"
-                                                        hint="Leave blank to keep the template's value"
-                                                    >
-                                                        <div className="flex flex-col gap-3">
-                                                            {variables.map((variable) => (
-                                                                <WizardField
-                                                                    key={variable.name}
-                                                                    label={variable.name}
-                                                                    htmlFor={`tpl-var-${variable.name}`}
-                                                                    optional
-                                                                >
-                                                                    <input
-                                                                        id={`tpl-var-${variable.name}`}
-                                                                        value={variableValues[variable.name] ?? ''}
-                                                                        onChange={(e) =>
-                                                                            setVariableValues((prev) => ({
-                                                                                ...prev,
-                                                                                [variable.name]: e.target.value,
-                                                                            }))
-                                                                        }
-                                                                        placeholder={
-                                                                            isGenerated(variable.initial)
-                                                                                ? 'Generated on install'
-                                                                                : variable.initial
-                                                                        }
-                                                                        className={cn(INPUT_CLS, 'font-mono text-xs')}
-                                                                    />
-                                                                </WizardField>
-                                                            ))}
+                                                    <details className="group border-t border-border/60">
+                                                        <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-2.5 text-xs font-medium text-foreground select-none hover:bg-muted/30 [&::-webkit-details-marker]:hidden">
+                                                            <ChevronRight className="size-3.5 text-muted-foreground transition-transform group-open:rotate-90" />
+                                                            Variables
+                                                            <span className="rounded-full border border-border/60 bg-muted/50 px-1.5 py-0.5 font-mono text-[10px] leading-none text-muted-foreground tabular-nums">
+                                                                {variables.length}
+                                                            </span>
+                                                            <span className="ms-auto truncate text-[11px] font-normal text-muted-foreground">
+                                                                Leave blank to keep the template's value
+                                                            </span>
+                                                        </summary>
+                                                        <div className="flex flex-col gap-3 border-t border-border/60 bg-muted/20 p-4">
+                                                            {variables.map((variable) => {
+                                                                const generated = isGenerated(variable.initial);
+                                                                return (
+                                                                    <WizardField
+                                                                        key={variable.name}
+                                                                        label={variable.name}
+                                                                        htmlFor={`tpl-var-${variable.name}`}
+                                                                        optional
+                                                                    >
+                                                                        <Input
+                                                                            id={`tpl-var-${variable.name}`}
+                                                                            value={variableValues[variable.name] ?? ''}
+                                                                            onChange={(e) =>
+                                                                                setVariableValues((prev) => ({
+                                                                                    ...prev,
+                                                                                    [variable.name]: e.target.value,
+                                                                                }))
+                                                                            }
+                                                                            placeholder={
+                                                                                generated
+                                                                                    ? 'Generated on install'
+                                                                                    : variable.initial
+                                                                            }
+                                                                            className="bg-background font-mono text-xs"
+                                                                        />
+                                                                    </WizardField>
+                                                                );
+                                                            })}
                                                         </div>
-                                                    </Disclosure>
+                                                    </details>
                                                 )}
 
-                                                <label className="flex cursor-pointer items-center gap-2.5 text-[13px] text-foreground">
-                                                    <input
-                                                        type="checkbox"
+                                                <div className="flex items-center justify-between gap-4 border-t border-border/60 px-4 py-3">
+                                                    <div className="flex min-w-0 flex-col gap-0.5">
+                                                        <span className="text-[13px] font-medium text-foreground">
+                                                            Deploy after install
+                                                        </span>
+                                                        <span className="text-xs leading-relaxed text-muted-foreground">
+                                                            Start the stack right away instead of saving it as a draft.
+                                                        </span>
+                                                    </div>
+                                                    <Switch
+                                                        aria-label="Deploy after install"
                                                         checked={deployAfter}
-                                                        onChange={(e) => setDeployAfter(e.target.checked)}
-                                                        className="size-4 accent-primary"
+                                                        onCheckedChange={setDeployAfter}
                                                     />
-                                                    Deploy after install
-                                                </label>
+                                                </div>
                                             </div>
                                         )}
                                     </StepTimeline>

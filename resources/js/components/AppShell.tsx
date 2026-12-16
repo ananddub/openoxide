@@ -181,9 +181,7 @@ function NavLink({
             title={collapsed ? item.label : undefined}
             aria-label={collapsed ? item.label : undefined}
             className={`${ITEM_BASE} ${collapsed ? COLLAPSED_ITEM : ''} ${
-                active
-                    ? 'font-medium text-foreground'
-                    : 'text-muted-foreground hover:bg-sidebar-accent/50 hover:text-foreground'
+                active ? 'font-medium text-foreground' : 'text-muted-foreground hover:text-foreground'
             }`}
         >
             <Icon
@@ -325,9 +323,12 @@ function SidebarPanel({
                                     onClick={onNavigate}
                                     aria-label={`Back — ${sidebarContext.label}`}
                                     title={collapsed ? `Back — ${sidebarContext.label}` : undefined}
-                                    className={`mb-2 flex h-8 w-full items-center rounded-md text-[13px] font-semibold text-foreground outline-none transition-colors hover:bg-sidebar-accent/50 focus-visible:ring-2 focus-visible:ring-ring/40 ${collapsed ? 'justify-center px-0' : 'gap-2.5 px-2'}`}
+                                    className={`group/item mb-2 flex h-8 w-full items-center rounded-md text-[13px] font-semibold text-foreground outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/40 ${collapsed ? 'justify-center px-0' : 'gap-2.5 px-2'}`}
                                 >
-                                    <ChevronLeft className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.7} />
+                                    <ChevronLeft
+                                        className="size-4 shrink-0 text-muted-foreground transition-colors group-hover/item:text-foreground"
+                                        strokeWidth={1.7}
+                                    />
                                     {!collapsed && (
                                         <>
                                             <span className="min-w-0 flex-1 truncate text-center">
@@ -355,10 +356,13 @@ function SidebarPanel({
                                                 className={`${ITEM_BASE} w-full cursor-pointer ${collapsed ? COLLAPSED_ITEM : ''} ${
                                                     active
                                                         ? 'font-medium text-foreground'
-                                                        : 'text-muted-foreground hover:bg-sidebar-accent/50 hover:text-foreground'
+                                                        : 'text-muted-foreground hover:text-foreground'
                                                 }`}
                                             >
-                                                <Icon className="size-4 shrink-0" strokeWidth={1.7} />
+                                                <Icon
+                                                    className={`size-4 shrink-0 transition-colors ${active ? 'text-foreground' : 'text-muted-foreground/80 group-hover/item:text-foreground'}`}
+                                                    strokeWidth={1.7}
+                                                />
                                                 {!collapsed && (
                                                     <span className="min-w-0 flex-1 truncate text-left">
                                                         {item.label}
@@ -596,8 +600,8 @@ export function AppShell({ title, actions, children }: { title?: string; actions
                     </div>
                 </header>
 
-                <main className="relative flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto overscroll-contain px-4 pt-4 pb-6 sm:px-6 lg:px-8 2xl:px-10">
-                    <div className="mx-auto flex min-h-0 w-full max-w-[1920px] min-w-0 flex-1 flex-col gap-6">
+                <main className="relative flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto overscroll-contain px-4 pt-4 sm:px-6 sm:pt-6 lg:px-8 lg:pt-8">
+                    <div className="mx-auto flex min-h-0 w-full max-w-[1920px] min-w-0 flex-1 flex-col gap-6 after:-mt-6 after:block after:h-4 after:shrink-0 after:content-[''] sm:after:h-6 lg:after:h-8">
                         <DashboardRealtimeConnected.Provider value={realtimeConnected}>
                             {children}
                         </DashboardRealtimeConnected.Provider>

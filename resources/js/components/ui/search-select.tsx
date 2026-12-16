@@ -7,6 +7,8 @@ export type SearchSelectOption = {
     value: string;
     label: string;
     detail?: string;
+    /** Render `detail` on the same row, right-aligned (e.g. a count), instead of under the label. */
+    inlineDetail?: boolean;
     icon?: ReactNode;
     /** Row buttons shown in place of the check on hover; they close the list without selecting. */
     actions?: { label: string; icon: ReactNode; destructive?: boolean; onClick: () => void }[];
@@ -80,7 +82,7 @@ export function SearchSelect({
                 aria-label={ariaLabel}
                 className={cn(
                     toolbar
-                        ? 'flex h-8 shrink-0 cursor-pointer items-center gap-[7px] rounded-lg border-[0.5px] border-border bg-card pr-3 pl-2.5 text-[13px] font-medium tracking-[-0.01em] whitespace-nowrap transition-colors duration-150 outline-none select-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring data-popup-open:text-foreground disabled:cursor-not-allowed disabled:opacity-50'
+                        ? 'flex h-8 shrink-0 cursor-pointer items-center gap-[7px] rounded-lg border border-border bg-card pr-3 pl-2.5 text-[13px] font-medium tracking-[-0.01em] whitespace-nowrap transition-colors duration-150 outline-none select-none hover:border-foreground/25 hover:bg-card hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring data-popup-open:border-foreground/30 data-popup-open:bg-card data-popup-open:text-foreground disabled:cursor-not-allowed disabled:opacity-50'
                         : 'flex h-9 w-full cursor-pointer items-center justify-between gap-2 rounded-md border border-input bg-card px-3 text-xs text-foreground shadow-[0_1px_1px_rgba(0,0,0,0.02)] transition-colors duration-150 outline-none select-none disabled:cursor-not-allowed disabled:opacity-50 focus-visible:border-foreground/40 focus-visible:ring-2 focus-visible:ring-ring/30',
                     toolbar && (active ? 'text-foreground' : 'text-muted-foreground'),
                     className,
@@ -114,7 +116,7 @@ export function SearchSelect({
             </Combobox.Trigger>
             <Combobox.Portal>
                 <Combobox.Positioner align="start" sideOffset={4} className="isolate z-50 outline-none">
-                    <Combobox.Popup className="flex max-h-[min(20rem,var(--available-height))] w-(--anchor-width) min-w-56 flex-col overflow-hidden rounded-xl border border-border/80 bg-popover text-popover-foreground shadow-[0_0_0_0.5px_rgba(0,0,0,0.04),0_2px_4px_-1px_rgba(0,0,0,0.05),0_12px_28px_-6px_rgba(0,0,0,0.14)] outline-none">
+                    <Combobox.Popup className="popup-motion flex max-h-[min(20rem,var(--available-height))] w-(--anchor-width) min-w-56 flex-col overflow-hidden rounded-xl border border-border/80 bg-popover text-popover-foreground shadow-[0_0_0_0.5px_rgba(0,0,0,0.04),0_2px_4px_-1px_rgba(0,0,0,0.05),0_12px_28px_-6px_rgba(0,0,0,0.14)] outline-none">
                         {searchable ? (
                             <div className="flex items-center gap-2 border-b border-border/60 px-3">
                                 <SearchIcon className="size-4 shrink-0 text-muted-foreground/70" />
@@ -132,69 +134,85 @@ export function SearchSelect({
                             </p>
                         </Combobox.Empty>
                         <Combobox.List className="flex min-h-0 flex-col gap-px overflow-y-auto p-1 data-empty:p-0">
-                            {(option: SearchSelectOption) => (
-                                <Combobox.Item
-                                    key={option.value}
-                                    value={option}
-                                    data-keyboard={option.value === keyboardValue || undefined}
-                                    className={cn(
-                                        'group/option relative flex cursor-pointer items-center rounded-lg py-1.5 pr-8 pl-2.5 text-[13px] transition-colors outline-none select-none data-highlighted:bg-accent/70 data-selected:font-medium data-highlighted:text-accent-foreground',
-                                        (option.actions?.length ?? 0) > 1 &&
-                                            'hover:pr-16 has-focus-visible:pr-16 data-keyboard:pr-16 pointer-coarse:pr-16',
-                                    )}
-                                >
-                                    {option.icon && (
-                                        <span className="mr-2 flex shrink-0 [&_svg:not([class*=size-])]:size-4">
-                                            {option.icon}
+                            {(option: SearchSelectOption) => {
+                                const inline = Boolean(option.detail && option.inlineDetail);
+                                return (
+                                    <Combobox.Item
+                                        key={option.value}
+                                        value={option}
+                                        data-keyboard={option.value === keyboardValue || undefined}
+                                        className={cn(
+                                            'group/option relative flex cursor-pointer items-center rounded-lg py-1.5 pl-2.5 text-[13px] transition-colors outline-none select-none data-highlighted:bg-accent/70 data-selected:font-medium data-highlighted:text-accent-foreground',
+                                            inline && !option.actions ? 'pr-2.5' : 'pr-8',
+                                            (option.actions?.length ?? 0) > 1 &&
+                                                'hover:pr-16 has-focus-visible:pr-16 data-keyboard:pr-16 pointer-coarse:pr-16',
+                                        )}
+                                    >
+                                        {option.icon && (
+                                            <span className="mr-2 flex shrink-0 [&_svg:not([class*=size-])]:size-4">
+                                                {option.icon}
+                                            </span>
+                                        )}
+                                        <span className="flex min-w-0 flex-1 flex-col">
+                                            <span className="truncate">{option.label}</span>
+                                            {option.detail && !option.inlineDetail && (
+                                                <span className="truncate text-[11px] text-muted-foreground">
+                                                    {option.detail}
+                                                </span>
+                                            )}
                                         </span>
-                                    )}
-                                    <span className="flex min-w-0 flex-col">
-                                        <span className="truncate">{option.label}</span>
-                                        {option.detail && (
-                                            <span className="truncate text-[11px] text-muted-foreground">
+                                        {inline && (
+                                            <Combobox.ItemIndicator className="ml-2 shrink-0">
+                                                <CheckIcon className="size-4" />
+                                            </Combobox.ItemIndicator>
+                                        )}
+                                        {option.detail && option.inlineDetail && (
+                                            <span className="ml-3 shrink-0 text-right text-[11px] text-muted-foreground tabular-nums">
                                                 {option.detail}
                                             </span>
                                         )}
-                                    </span>
-                                    <Combobox.ItemIndicator
-                                        className={cn(
-                                            'absolute right-2',
-                                            option.actions?.length &&
-                                                'transition-opacity group-hover/option:opacity-0 group-has-focus-visible/option:opacity-0 group-data-keyboard/option:opacity-0 pointer-coarse:opacity-0',
+                                        {!inline && (
+                                            <Combobox.ItemIndicator
+                                                className={cn(
+                                                    'absolute right-2',
+                                                    option.actions?.length &&
+                                                        'transition-opacity group-hover/option:opacity-0 group-has-focus-visible/option:opacity-0 group-data-keyboard/option:opacity-0 pointer-coarse:opacity-0',
+                                                )}
+                                            >
+                                                <CheckIcon className="size-4" />
+                                            </Combobox.ItemIndicator>
                                         )}
-                                    >
-                                        <CheckIcon className="size-4" />
-                                    </Combobox.ItemIndicator>
-                                    {option.actions && (
-                                        <span className="pointer-events-none absolute inset-y-0 right-1 flex items-center opacity-0 transition-opacity group-hover/option:pointer-events-auto group-hover/option:opacity-100 group-has-focus-visible/option:pointer-events-auto group-has-focus-visible/option:opacity-100 group-data-keyboard/option:pointer-events-auto group-data-keyboard/option:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100">
-                                            {option.actions.map((action) => (
-                                                <button
-                                                    key={action.label}
-                                                    type="button"
-                                                    aria-label={action.label}
-                                                    title={action.label}
-                                                    className={cn(
-                                                        'flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors focus-visible:outline-2 focus-visible:outline-ring',
-                                                        action.destructive
-                                                            ? 'hover:bg-red-500/10 hover:text-red-600 dark:hover:text-red-400'
-                                                            : 'hover:bg-foreground/[0.08] hover:text-foreground',
-                                                    )}
-                                                    onMouseUp={(e) => e.stopPropagation()}
-                                                    onKeyDown={(e) => e.stopPropagation()}
-                                                    onClick={(e) => {
-                                                        e.stopPropagation();
-                                                        setOpen(false);
-                                                        // Let the list paint closed before a blocking confirm().
-                                                        requestAnimationFrame(() => setTimeout(action.onClick));
-                                                    }}
-                                                >
-                                                    {action.icon}
-                                                </button>
-                                            ))}
-                                        </span>
-                                    )}
-                                </Combobox.Item>
-                            )}
+                                        {option.actions && (
+                                            <span className="pointer-events-none absolute inset-y-0 right-1 flex items-center opacity-0 transition-opacity group-hover/option:pointer-events-auto group-hover/option:opacity-100 group-has-focus-visible/option:pointer-events-auto group-has-focus-visible/option:opacity-100 group-data-keyboard/option:pointer-events-auto group-data-keyboard/option:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100">
+                                                {option.actions.map((action) => (
+                                                    <button
+                                                        key={action.label}
+                                                        type="button"
+                                                        aria-label={action.label}
+                                                        title={action.label}
+                                                        className={cn(
+                                                            'flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors focus-visible:outline-2 focus-visible:outline-ring',
+                                                            action.destructive
+                                                                ? 'hover:bg-red-500/10 hover:text-red-600 dark:hover:text-red-400'
+                                                                : 'hover:bg-foreground/[0.08] hover:text-foreground',
+                                                        )}
+                                                        onMouseUp={(e) => e.stopPropagation()}
+                                                        onKeyDown={(e) => e.stopPropagation()}
+                                                        onClick={(e) => {
+                                                            e.stopPropagation();
+                                                            setOpen(false);
+                                                            // Let the list paint closed before a blocking confirm().
+                                                            requestAnimationFrame(() => setTimeout(action.onClick));
+                                                        }}
+                                                    >
+                                                        {action.icon}
+                                                    </button>
+                                                ))}
+                                            </span>
+                                        )}
+                                    </Combobox.Item>
+                                );
+                            }}
                         </Combobox.List>
                         {options.length > LIMIT && (
                             <p className="border-t border-border/60 px-3 py-1.5 text-[11px] text-muted-foreground">

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { cn } from '../../lib/utils';
 import {
     ApacheIcon,
@@ -14,7 +14,6 @@ import {
     ForgejoIcon,
     GitIcon,
     GiteaIcon,
-    GithubIcon,
     GitlabIcon,
     GoIcon,
     InfluxdbIcon,
@@ -85,7 +84,6 @@ const LOGOS = {
     influxdb: InfluxdbIcon,
     surrealdb: SurrealdbIcon,
     git: GitIcon,
-    github: GithubIcon,
     gitlab: GitlabIcon,
     gitea: GiteaIcon,
     forgejo: ForgejoIcon,
@@ -143,6 +141,8 @@ export interface ServiceIconSource {
     db_kind?: string | null;
     image?: string | null;
     repo_url?: string | null;
+    /** The language or framework found in the source at the last deploy. */
+    runtime?: string | null;
     template_id?: string | null;
     template_logo?: string | null;
     compose_yaml?: string | null;
@@ -182,11 +182,7 @@ function bundledLogo({ kind, name, db_kind, image, repo_url, template_id }: Serv
     const brand = brandForName(imageName(image)) ?? (kind === 'database' ? brandForName(db_kind?.toLowerCase()) : null);
     if (brand) return LOGOS[brand];
 
-    if (kind === 'app' && repo_url) {
-        if (repo_url.includes('github.com')) return GithubIcon;
-        if (repo_url.includes('gitlab.com')) return GitlabIcon;
-        return GitIcon;
-    }
+    if (kind === 'app' && repo_url) return GitIcon;
 
     const named = template_id ? undefined : brandForName(iconSlug(name));
     return named && named !== 'docker' && named !== 'git' ? LOGOS[named] : undefined;
@@ -206,8 +202,7 @@ function remoteIconUrls({ name, image, template_id, compose_yaml }: ServiceIconS
 // Outlives the component, so a remount goes straight to the URL that worked instead of retrying 404s.
 const resolvedUrls = new Map<string, string>();
 
-/** The bundled brand, template logo, or best available image for a service. */
-export function ServiceIcon({ service, className }: { service: ServiceIconSource; className?: string }) {
+function SourceIcon({ service, className }: { service: ServiceIconSource; className?: string }) {
     const [failedUrls, setFailedUrls] = useState<string[]>([]);
     const size = cn('size-5 shrink-0', className);
     const Bundled = bundledLogo(service);
@@ -256,4 +251,62 @@ export function ServiceIcon({ service, className }: { service: ServiceIconSource
             />
         </svg>
     );
+}
+
+// Detected runtimes whose own mark is not in the icon set under that name.
+const RUNTIME_ALIASES: Record<string, string> = {
+    axum: 'rust',
+    dockerfile: 'docker',
+    node: 'nodejs',
+    rails: 'ruby-on-rails',
+    sinatra: 'ruby',
+    static: 'html5',
+    vite: 'vite',
+};
+
+const RUNTIME_LOGOS: Record<string, Brand> = {
+    bun: 'bun',
+    deno: 'deno',
+    docker: 'docker',
+    dotnet: 'dotnet',
+    go: 'golang',
+    java: 'openjdk',
+    nodejs: 'node',
+    php: 'php',
+    python: 'python',
+    ruby: 'ruby',
+    rust: 'rust',
+};
+
+function runtimeSlug(runtime?: string | null) {
+    const slug = iconSlug(runtime);
+    return slug ? (RUNTIME_ALIASES[slug] ?? slug) : undefined;
+}
+
+/** The language or framework mark for a detected runtime, drawn before the source icon is. */
+function RuntimeIcon({ slug, size, fallback }: { slug: string; size: string; fallback: ReactNode }) {
+    const [failed, setFailed] = useState(false);
+    if (Object.hasOwn(RUNTIME_LOGOS, slug)) {
+        const Logo = LOGOS[RUNTIME_LOGOS[slug]];
+        return <Logo className={size} />;
+    }
+    if (failed) return fallback;
+    return (
+        <img
+            src={`https://thesvg.org/icons/${encodeURIComponent(slug)}/default.svg`}
+            alt=""
+            decoding="async"
+            referrerPolicy="no-referrer"
+            onError={() => setFailed(true)}
+            className={cn('object-contain', size)}
+        />
+    );
+}
+
+/** The detected language or framework of an app, else its source, template logo, or best available image. */
+export function ServiceIcon({ service, className }: { service: ServiceIconSource; className?: string }) {
+    const slug = service.kind === 'app' ? runtimeSlug(service.runtime) : undefined;
+    const source = <SourceIcon service={service} className={className} />;
+    if (!slug) return source;
+    return <RuntimeIcon key={slug} slug={slug} size={cn('size-5 shrink-0', className)} fallback={source} />;
 }

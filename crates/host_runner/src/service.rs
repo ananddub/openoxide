@@ -2,6 +2,7 @@
 
 use crate::capabilities::exec::{self, ExecRequest, Policy};
 use crate::capabilities::{docker, stats_stream};
+use crate::metrics;
 use crate::modules::{InstallError, LoadedModule, ModuleStore, sha256_hex};
 use crate::pty::{Pty, PtyEvent};
 use crate::sandbox::{Chunk, ChunkKind, RunRequest, Sandbox, Sink, TrapKind};
@@ -78,31 +79,37 @@ impl HostService {
     }
 
     async fn run_blocking(&self, module: Arc<LoadedModule>, req: RunRequest) -> crate::sandbox::RunOutcome {
-        let sandbox = self.sandbox.clone();
-        tokio::task::spawn_blocking(move || sandbox.run(&module.module, &req))
-            .await
-            .expect("sandbox run never panics")
+        run_in_sandbox(self.sandbox.clone(), module, req).await
     }
 
     async fn module_op(&self, module: &str, op: &str) -> Result<String, Status> {
-        let m = self
-            .store
-            .get(module)
-            .ok_or_else(|| Status::failed_precondition(format!("module `{module}` is not loaded")))?;
-        let out = self
-            .run_blocking(
-                m,
-                RunRequest {
-                    op: op.into(),
-                    ..Default::default()
-                },
-            )
-            .await;
-        if out.ok {
-            Ok(out.output)
-        } else {
-            Err(Status::unavailable(format!("{module}.{op}: {}", out.error)))
-        }
+        module_op(&self.store, &self.sandbox, module, op).await
+    }
+}
+
+async fn run_in_sandbox(
+    sandbox: Arc<Sandbox>,
+    module: Arc<LoadedModule>,
+    req: RunRequest,
+) -> crate::sandbox::RunOutcome {
+    tokio::task::spawn_blocking(move || sandbox.run(&module.module, &req))
+        .await
+        .expect("sandbox run never panics")
+}
+
+async fn module_op(store: &ModuleStore, sandbox: &Arc<Sandbox>, module: &str, op: &str) -> Result<String, Status> {
+    let m = store
+        .get(module)
+        .ok_or_else(|| Status::failed_precondition(format!("module `{module}` is not loaded")))?;
+    let req = RunRequest {
+        op: op.into(),
+        ..Default::default()
+    };
+    let out = run_in_sandbox(sandbox.clone(), m, req).await;
+    if out.ok {
+        Ok(out.output)
+    } else {
+        Err(Status::unavailable(format!("{module}.{op}: {}", out.error)))
     }
 }
 
@@ -270,6 +277,7 @@ impl AgentService for HostService {
     type ShellStream = Out<ShellMessage>;
     type ExecTaskStream = Out<ExecTaskOutput>;
     type StreamContainerStatsStream = Out<StatsFrame>;
+    type StreamServerMetricsStream = Out<ServerMetricPoint>;
     type HeartbeatStream = Out<HeartbeatResponse>;
     type InvokeStream = Out<InvokeChunk>;
 
@@ -298,33 +306,10 @@ impl AgentService for HostService {
         &self,
         _: Request<GetMetricsRequest>,
     ) -> Result<Response<ServerMetricsResponse>, Status> {
-        let parse = |s: &str| serde_json::from_str::<serde_json::Value>(s).map_err(|e| Status::internal(e.to_string()));
-        let a = parse(&self.module_op("monitor", "collect").await?)?;
+        let first = metrics::Counters::parse(&self.module_op("monitor", "collect").await?)?;
         tokio::time::sleep(Duration::from_millis(250)).await;
-        let b = parse(&self.module_op("monitor", "collect").await?)?;
-        let n = |v: &serde_json::Value, k: &str| v[k].as_f64().unwrap_or(0.0);
-        let dt = n(&b, "cpu_total") - n(&a, "cpu_total");
-        let cpu = if dt > 0.0 {
-            100.0 * (1.0 - (n(&b, "cpu_idle") - n(&a, "cpu_idle")) / dt)
-        } else {
-            0.0
-        };
-        let gb = |bytes: f64| bytes / 1e9;
-        let kb_gb = |kb: f64| kb * 1024.0 / 1e9;
-        let point = ServerMetricPoint {
-            timestamp: std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_secs() as i64)
-                .unwrap_or(0),
-            cpu,
-            mem_used_gb: kb_gb(n(&b, "mem_total_kb") - n(&b, "mem_available_kb")),
-            mem_total_gb: kb_gb(n(&b, "mem_total_kb")),
-            disk_used_gb: gb(n(&b, "disk_used")),
-            disk_total_gb: gb(n(&b, "disk_total")),
-            network_in: n(&b, "net_rx"),
-            network_out: n(&b, "net_tx"),
-            uptime: n(&b, "uptime") as u64,
-        };
+        let second = metrics::Counters::parse(&self.module_op("monitor", "collect").await?)?;
+        let point = second.point(Some(&first));
         let host = HostInfo {
             cpu_model: std::fs::read_to_string("/proc/cpuinfo")
                 .ok()
@@ -349,6 +334,42 @@ impl AgentService for HostService {
             host: Some(host),
             metrics: vec![point],
         }))
+    }
+
+    async fn stream_server_metrics(
+        &self,
+        _: Request<GetMetricsRequest>,
+    ) -> Result<Response<Self::StreamServerMetricsStream>, Status> {
+        let (store, sandbox) = (self.store.clone(), self.sandbox.clone());
+        let (tx, rx) = mpsc::channel(2);
+        tokio::spawn(async move {
+            // The previous counters live here, so a tick is one read instead of two 250 ms apart.
+            let mut previous: Option<metrics::Counters> = None;
+            let mut tick = tokio::time::interval(metrics::STREAM_EVERY);
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                tick.tick().await;
+                let sample = module_op(&store, &sandbox, "monitor", "collect")
+                    .await
+                    .and_then(|json| metrics::Counters::parse(&json));
+                // The first reading only primes the counters: it has no CPU figure to report.
+                let item = match sample {
+                    Ok(counters) => {
+                        let point = previous.is_some().then(|| counters.point(previous.as_ref()));
+                        previous = Some(counters);
+                        match point {
+                            Some(point) => Ok(point),
+                            None => continue,
+                        }
+                    }
+                    Err(status) => Err(status),
+                };
+                if tx.send(item).await.is_err() {
+                    break;
+                }
+            }
+        });
+        Ok(Response::new(Box::pin(ReceiverStream::new(rx))))
     }
 
     async fn get_container_states(
@@ -529,47 +550,34 @@ impl AgentService for HostService {
         let policy = self.policy();
         let (tx, rx) = mpsc::channel(8);
         // The response stream closes when the panel cancels or disconnects.
-        let caller = tx.clone();
         tokio::spawn(async move {
+            let sink_tx = tx.clone();
             let res = tokio::task::spawn_blocking(move || {
                 let req = ExecRequest {
                     program,
                     args,
                     stdin,
                     timeout_ms: None,
-                    stream: false,
+                    stream: true,
                     cwd: None,
                 };
-                exec::run_cancellable(&policy, &req, timeout, 16 << 20, &|| caller.is_closed())
+                let mut sink = FrameSink { tx: sink_tx };
+                exec::run_streaming(&policy, &req, timeout, &mut sink)
             })
             .await;
-            let frame = |kind: ExecTaskOutputKind, data: Vec<u8>, exit_code: i32, error: String| ExecTaskOutput {
+            let frame = |kind: ExecTaskOutputKind, exit_code: i32, error: String| ExecTaskOutput {
                 kind: kind as i32,
-                data,
+                data: vec![],
                 exit_code,
                 error,
             };
             use ExecTaskOutputKind as K;
-            let frames = match res {
-                Ok(Ok(o)) => {
-                    let mut v = vec![];
-                    if !o.stdout.is_empty() {
-                        v.push(frame(K::ExecTaskOutputStdout, o.stdout, 0, String::new()))
-                    }
-                    if !o.stderr.is_empty() {
-                        v.push(frame(K::ExecTaskOutputStderr, o.stderr, 0, String::new()))
-                    }
-                    v.push(frame(K::ExecTaskOutputExit, vec![], o.exit, String::new()));
-                    v
-                }
-                Ok(Err(e)) => vec![frame(K::ExecTaskOutputError, vec![], -1, e.to_string())],
-                Err(e) => vec![frame(K::ExecTaskOutputError, vec![], -1, e.to_string())],
+            let last = match res {
+                Ok(Ok(exit)) => frame(K::ExecTaskOutputExit, exit, String::new()),
+                Ok(Err(e)) => frame(K::ExecTaskOutputError, -1, e.to_string()),
+                Err(e) => frame(K::ExecTaskOutputError, -1, e.to_string()),
             };
-            for f in frames {
-                if tx.send(Ok(f)).await.is_err() {
-                    break;
-                }
-            }
+            let _ = tx.send(Ok(last)).await;
         });
         Ok(Response::new(Box::pin(ReceiverStream::new(rx))))
     }
@@ -940,3 +948,29 @@ pub fn sha_of(bytes: &[u8]) -> String {
 }
 
 pub const ALLOWED: [&str; 17] = EXEC_ALLOWED_PROGRAMS;
+
+/// Forwards output frames to the panel as the process writes them; a closed response stream
+/// (panel cancelled or disconnected) cancels the command.
+struct FrameSink {
+    tx: mpsc::Sender<Result<ExecTaskOutput, Status>>,
+}
+
+impl exec::Sink for FrameSink {
+    fn chunk(&mut self, pipe: exec::Pipe, data: &[u8]) -> bool {
+        let kind = match pipe {
+            exec::Pipe::Stdout => ExecTaskOutputKind::ExecTaskOutputStdout,
+            exec::Pipe::Stderr => ExecTaskOutputKind::ExecTaskOutputStderr,
+        };
+        let frame = ExecTaskOutput {
+            kind: kind as i32,
+            data: data.to_vec(),
+            exit_code: 0,
+            error: String::new(),
+        };
+        self.tx.blocking_send(Ok(frame)).is_ok()
+    }
+
+    fn cancelled(&self) -> bool {
+        self.tx.is_closed()
+    }
+}

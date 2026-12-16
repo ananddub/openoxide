@@ -83,6 +83,7 @@ async fn user_can_manage_project_services(app: Application) -> laravel::Result<(
             "server_id": server.id,
             "name": "web-api",
             "kind": "app",
+            "runtime": "go",
             "repo_url": "https://github.com/org/api.git",
             "branch": "main",
             "dockerfile_path": "Dockerfile",
@@ -102,6 +103,7 @@ async fn user_can_manage_project_services(app: Application) -> laravel::Result<(
     assert_eq!(service.name, "web-api");
     assert_eq!(service.kind, ServiceKind::App);
     assert_eq!(service.build_type.as_deref(), Some("RAILPACK"));
+    assert_eq!(service.runtime.as_deref(), Some("go"));
     assert_eq!(service.port, 3000);
 
     // Service detail page authorization & rendering

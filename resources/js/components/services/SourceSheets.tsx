@@ -1,14 +1,16 @@
-import { Link, router } from '@inertiajs/react';
-import { Check, ChevronDown, Code2, FileArchive, Layers, Trash2, UploadCloud } from 'lucide-react';
+import { Link, router, usePage } from '@inertiajs/react';
+import { Check, Code2, Copy, FileArchive, FileText, Maximize2, Minimize2, Trash2, UploadCloud } from 'lucide-react';
 import { type ComponentType, type DragEvent, type ReactNode, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { cn } from '../../lib/utils';
 import { BitbucketIcon, DockerIcon, GiteaIcon, GithubIcon, GitIcon, GitlabIcon } from '../icons/BrandLogos';
 import { FormErrors } from '../shared/FormErrors';
-import { GitSourceFields } from '../shared/GitSourceFields';
-import { Button } from '../ui/button';
+import { GitSourceFields, type SshKeyItem } from '../shared/GitSourceFields';
+import { Button, buttonVariants } from '../ui/button';
 import { SearchSelect } from '../ui/search-select';
 import { YamlCodeEditor } from '../lazy';
-import { SettingsSheet, SheetField, SheetGroup } from './SettingsSheet';
+import { BuildFields, useBuildForm } from './BuildFields';
+import { SettingsSheet, SheetField } from './SettingsSheet';
 import { baseUpdatePayload, type GitProviderItem, INPUT_CLS, type RegistryItem, type ServiceDetail } from './types';
 import { registryOption } from '../shared/ResourceIcons';
 
@@ -16,36 +18,33 @@ type SourceOption = {
     id: string;
     label: string;
     icon: ComponentType<{ className?: string }>;
+    accent: string;
     disabled?: boolean;
 };
 
 const REPOSITORY_SOURCES: SourceOption[] = [
-    { id: 'GITHUB', label: 'GitHub', icon: GithubIcon },
-    { id: 'GITLAB', label: 'GitLab', icon: GitlabIcon },
-    { id: 'GITEA', label: 'Gitea', icon: GiteaIcon },
-    { id: 'BITBUCKET', label: 'Bitbucket', icon: BitbucketIcon },
-    { id: 'GIT', label: 'Git', icon: GitIcon },
+    { id: 'GITHUB', label: 'GitHub', icon: GithubIcon, accent: '#8b949e' },
+    { id: 'GITLAB', label: 'GitLab', icon: GitlabIcon, accent: '#fc6d26' },
+    { id: 'GITEA', label: 'Gitea', icon: GiteaIcon, accent: '#609926' },
+    {
+        id: 'BITBUCKET',
+        label: 'Bitbucket',
+        icon: BitbucketIcon,
+        accent: '#2684ff',
+    },
+    { id: 'GIT', label: 'Git', icon: GitIcon, accent: '#f05032' },
 ];
 
 const APP_SOURCES: SourceOption[] = [
     ...REPOSITORY_SOURCES,
-    { id: 'DOCKER', label: 'Docker', icon: DockerIcon },
-    { id: 'DROP', label: 'Drop', icon: UploadCloud },
+    { id: 'DOCKER', label: 'Docker', icon: DockerIcon, accent: '#0ea5e9' },
+    { id: 'DROP', label: 'Drop', icon: UploadCloud, accent: '#8b5cf6' },
 ];
 
-const COMPOSE_SOURCES: SourceOption[] = [...REPOSITORY_SOURCES, { id: 'RAW', label: 'Raw YML', icon: Code2 }];
-
-const COMPOSE_TYPES: Record<string, string> = {
-    'DOCKER-COMPOSE': 'Docker Compose',
-    STACK: 'Docker Stack (Swarm)',
-};
-
-const composeIcon = (type: string) =>
-    type === 'STACK' ? (
-        <Layers className="size-4 shrink-0 text-muted-foreground" />
-    ) : (
-        <DockerIcon className="size-4 shrink-0" />
-    );
+const COMPOSE_SOURCES: SourceOption[] = [
+    ...REPOSITORY_SOURCES,
+    { id: 'RAW', label: 'Raw YML', icon: Code2, accent: '#f59e0b' },
+];
 
 /** A service saved without a source type takes the tile of its Git account. */
 function repositorySource(service: ServiceDetail, providers: GitProviderItem[]) {
@@ -63,60 +62,165 @@ function accountAfterSwitch(source: string, providerId: string, providers: GitPr
     return accountsFor(source, providers).some((p) => String(p.id) === providerId) ? providerId : '';
 }
 
-function ConnectAccountHint({ source, providers }: { source: string; providers: GitProviderItem[] }) {
-    if (source === 'GIT' || accountsFor(source, providers).length > 0) return null;
-    const label = REPOSITORY_SOURCES.find((s) => s.id === source)?.label;
-
+/** A hosted tile (GitHub, GitLab, …) cannot be saved until one of its accounts is registered. */
+function needsAccount(source: string, providers: GitProviderItem[]) {
     return (
-        <p className="text-xs text-muted-foreground">
-            No {label} account is connected.{' '}
-            <Link href="/git-providers" className="text-foreground underline underline-offset-2">
-                Connect one
-            </Link>{' '}
-            for private repositories, or enter a public repository URL.
-        </p>
+        REPOSITORY_SOURCES.some((s) => s.id === source) &&
+        source !== 'GIT' &&
+        accountsFor(source, providers).length === 0
     );
 }
 
-function SourcePicker({
+function ConnectAccountCallout({ source }: { source: string }) {
+    const option = REPOSITORY_SOURCES.find((s) => s.id === source);
+    const label = option?.label;
+    const Icon = option?.icon ?? GitIcon;
+
+    return (
+        <div role="status" className="flex flex-col items-center justify-center gap-3 py-6 text-center">
+            <div className="flex size-10 items-center justify-center rounded-xl border border-border/60 bg-muted/50">
+                <Icon className="size-5 text-muted-foreground" />
+            </div>
+            <div className="space-y-1">
+                <p className="text-sm font-medium text-foreground">No {label} account connected</p>
+                <p className="text-xs text-muted-foreground">
+                    Connect a {label} account to pick repositories and branches.
+                </p>
+            </div>
+            <Link href="/git-providers" className={buttonVariants({ size: 'sm' })}>
+                Connect {label} →
+            </Link>
+        </div>
+    );
+}
+
+function useSshKeys() {
+    return usePage<{ sshKeys?: SshKeyItem[] }>().props.sshKeys ?? [];
+}
+
+function SourceGroup({
     options,
     value,
     onChange,
+    fill = false,
+    children,
 }: {
     options: SourceOption[];
     value: string;
     onChange: (id: string) => void;
+    fill?: boolean;
+    children: ReactNode;
 }) {
     return (
-        <SheetGroup title="Source">
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                {options.map(({ id, label, icon: Icon, disabled }) => {
-                    const selected = value === id;
-                    return (
-                        <button
-                            key={id}
-                            type="button"
-                            disabled={disabled}
-                            onClick={() => onChange(id)}
-                            aria-pressed={selected}
-                            className={cn(
-                                'flex cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-2.5 text-sm font-medium transition-colors',
-                                selected
-                                    ? 'border-primary/50 bg-primary/[0.08] text-foreground'
-                                    : 'border-border/60 text-muted-foreground hover:bg-muted/30 hover:text-foreground',
-                                disabled && 'cursor-not-allowed border-border/40 opacity-50 hover:bg-transparent',
-                            )}
-                        >
-                            <span aria-hidden className="flex shrink-0">
-                                <Icon className="size-4" />
-                            </span>
-                            <span className="truncate">{label}</span>
-                            {selected && <Check className="ml-auto size-3.5 shrink-0 text-primary" />}
-                        </button>
-                    );
-                })}
+        <section className={cn('flex flex-col gap-4', fill && 'min-h-0 flex-1')}>
+            <SheetField label="Source">
+                <SearchSelect
+                    aria-label="Source"
+                    value={value}
+                    onValueChange={onChange}
+                    options={options.map(({ id, label, icon: Icon }) => ({
+                        value: id,
+                        label,
+                        icon: <Icon className="size-4 shrink-0" />,
+                    }))}
+                />
+            </SheetField>
+            {children}
+        </section>
+    );
+}
+
+function ComposeEditor({
+    value,
+    onChange,
+    fileName,
+    height,
+}: {
+    value: string;
+    onChange: (value: string) => void;
+    fileName: string;
+    height?: string;
+}) {
+    const [expanded, setExpanded] = useState(false);
+    const [copied, setCopied] = useState(false);
+
+    useEffect(() => {
+        if (!expanded) return;
+        const onKey = (e: KeyboardEvent) => {
+            if (e.key !== 'Escape') return;
+            e.stopPropagation();
+            setExpanded(false);
+        };
+        window.addEventListener('keydown', onKey, true);
+        return () => window.removeEventListener('keydown', onKey, true);
+    }, [expanded]);
+
+    const copy = async () => {
+        await navigator.clipboard?.writeText(value);
+        setCopied(true);
+        window.setTimeout(() => setCopied(false), 1500);
+    };
+
+    const lines = value ? value.split('\n').length : 0;
+    const buttonCls =
+        'inline-flex h-6 cursor-pointer items-center justify-center gap-1 rounded px-1.5 text-[11px] text-muted-foreground transition-colors outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50';
+
+    const header = (
+        <div className="flex items-center gap-2 border-b border-border/60 bg-muted/40 py-1.5 pr-2 pl-3">
+            <FileText className="size-3.5 shrink-0 text-primary" />
+            <span className="truncate font-mono text-xs font-medium text-foreground">{fileName}</span>
+            <span className="text-[11px] text-muted-foreground tabular-nums">
+                {lines} {lines === 1 ? 'line' : 'lines'}
+            </span>
+            <div className="ml-auto flex items-center gap-0.5">
+                <button type="button" onClick={copy} className={buttonCls}>
+                    {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+                    {copied ? 'Copied' : 'Copy'}
+                </button>
+                <button
+                    type="button"
+                    aria-label={expanded ? 'Close (Esc)' : 'Expand'}
+                    title={expanded ? 'Close (Esc)' : 'Expand'}
+                    onClick={() => setExpanded(!expanded)}
+                    className={cn(buttonCls, 'w-6 px-0')}
+                >
+                    {expanded ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
+                </button>
             </div>
-        </SheetGroup>
+        </div>
+    );
+
+    const editor = (className: string) => (
+        <YamlCodeEditor
+            value={value}
+            onChange={onChange}
+            language="yaml"
+            placeholder={'services:\n  app:\n    image: nginx:alpine'}
+            className={className}
+        />
+    );
+
+    if (expanded)
+        return createPortal(
+            <div
+                role="dialog"
+                aria-modal="true"
+                aria-label="Compose file"
+                className="fixed inset-2 z-[100] flex flex-col overflow-hidden rounded-xl border border-border bg-background shadow-2xl sm:inset-6"
+            >
+                {header}
+                <div className="min-h-0 flex-1 overflow-auto">
+                    {editor('h-full min-h-full rounded-none border-0 bg-card')}
+                </div>
+            </div>,
+            document.body,
+        );
+
+    return (
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-border bg-card">
+            {header}
+            {editor(cn('min-h-[240px] flex-1 rounded-none border-0 bg-card', height))}
+        </div>
     );
 }
 
@@ -126,6 +230,7 @@ function SourceSheet({
     onOpenChange,
     saving,
     onSave,
+    saveDisabled = false,
     errors,
     children,
 }: {
@@ -134,6 +239,7 @@ function SourceSheet({
     onOpenChange: (open: boolean) => void;
     saving: boolean;
     onSave: () => void;
+    saveDisabled?: boolean;
     errors: Partial<Record<string, string>>;
     children: ReactNode;
 }) {
@@ -143,9 +249,13 @@ function SourceSheet({
             description={description}
             open={open}
             onOpenChange={onOpenChange}
-            contentClassName="sm:data-[side=right]:w-[820px]"
             footer={
-                <Button type="button" onClick={onSave} disabled={saving} className="h-8 gap-1.5 px-4 text-xs">
+                <Button
+                    type="button"
+                    onClick={onSave}
+                    disabled={saving || saveDisabled}
+                    className="h-8 gap-1.5 px-4 text-xs"
+                >
                     {saving ? 'Saving…' : 'Save changes'}
                 </Button>
             }
@@ -160,20 +270,42 @@ function useSourceSave(service: ServiceDetail, onOpenChange: (open: boolean) => 
     const [saving, setSaving] = useState(false);
     const [errors, setErrors] = useState<Partial<Record<string, string>>>({});
 
-    const upload = (data: Record<string, string | File>) => {
+    // The archive upload has no build fields, so they follow in a second request once it is stored.
+    const upload = (
+        data: Record<string, string | File>,
+        build: Record<string, string | number | boolean | null> = {},
+    ) => {
         setSaving(true);
         setErrors({});
         router.post(`/services/${service.id}/drop`, data, {
             forceFormData: true,
             preserveScroll: true,
             preserveState: true,
-            onSuccess: () => onOpenChange(false),
-            onError: setErrors,
-            onFinish: () => setSaving(false),
+            onSuccess: () => {
+                if (Object.keys(build).length === 0) {
+                    onOpenChange(false);
+                    return;
+                }
+                router.patch(
+                    `/services/${service.id}`,
+                    { ...baseUpdatePayload(service), ...build },
+                    {
+                        preserveScroll: true,
+                        preserveState: true,
+                        onSuccess: () => onOpenChange(false),
+                        onError: setErrors,
+                        onFinish: () => setSaving(false),
+                    },
+                );
+            },
+            onError: (errors) => {
+                setErrors(errors);
+                setSaving(false);
+            },
         });
     };
 
-    const save = (changes: Record<string, string | number | null>) => {
+    const save = (changes: Record<string, string | number | boolean | null>) => {
         setSaving(true);
         setErrors({});
         router.patch(
@@ -242,7 +374,7 @@ function ArchiveDropzone({ file, onChange }: { file: File | null; onChange: (fil
             onDragLeave={() => setDragging(false)}
             onDrop={drop}
             className={cn(
-                'flex w-full cursor-pointer flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed px-4 py-8 text-center transition-colors',
+                'flex w-full cursor-pointer flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed px-4 py-6 text-center transition-colors',
                 dragging
                     ? 'border-primary/60 bg-primary/[0.06]'
                     : 'border-border hover:border-primary/40 hover:bg-muted/30',
@@ -282,19 +414,16 @@ function DropFields({
     onBuildPathChange: (value: string) => void;
 }) {
     return (
-        <SheetGroup
-            title="Application archive"
-            description="Upload your project as an archive. It is unpacked on the server and built with this service's build type."
-        >
+        <>
+            <SheetField label="Archive">
+                <ArchiveDropzone file={file} onChange={onFileChange} />
+            </SheetField>
             <PathField
-                label="Drop build path"
+                label="Build path"
                 value={buildPath}
                 onChange={onBuildPathChange}
                 placeholder="/ (the archive root)"
             />
-            <SheetField label="Archive">
-                <ArchiveDropzone file={file} onChange={onFileChange} />
-            </SheetField>
             {file ? (
                 <div className="flex items-center gap-2 text-xs text-muted-foreground">
                     <FileArchive className="size-3.5 shrink-0" />
@@ -333,7 +462,7 @@ function DropFields({
                     </Button>
                 </div>
             ) : null}
-        </SheetGroup>
+        </>
     );
 }
 
@@ -358,10 +487,14 @@ export function SourceSettingsSheet({
     const [buildPath, setBuildPath] = useState(service.build_path || '/');
     const [image, setImage] = useState(service.image || '');
     const [providerId, setProviderId] = useState(String(service.git_provider_id ?? ''));
+    const [sshKeyId, setSshKeyId] = useState(String(service.ssh_key_id ?? ''));
+    const sshKeys = useSshKeys();
     const [registryId, setRegistryId] = useState(String(service.registry_id ?? 'none'));
     const [archive, setArchive] = useState<File | null>(null);
     const [dropBuildPath, setDropBuildPath] = useState(service.drop_build_path || '');
+    const build = useBuildForm(service, open);
     const { saving, errors, save, upload } = useSourceSave(service, onOpenChange);
+    const withBuild = source !== 'DOCKER' && !needsAccount(source, gitProviders);
 
     useEffect(() => {
         setSource(initialSource());
@@ -372,6 +505,7 @@ export function SourceSettingsSheet({
         setBuildPath(service.build_path || '/');
         setImage(service.image || '');
         setProviderId(String(service.git_provider_id ?? ''));
+        setSshKeyId(String(service.ssh_key_id ?? ''));
         setRegistryId(String(service.registry_id ?? 'none'));
         // Live container stats give `service` a new identity constantly; resetting on that would discard edits.
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -379,91 +513,87 @@ export function SourceSettingsSheet({
 
     return (
         <SourceSheet
-            description="Where this application pulls its code or image from."
+            description="Where the code comes from and how it is built."
             open={open}
             onOpenChange={onOpenChange}
             saving={saving}
             errors={errors}
-            onSave={() =>
-                source === 'DROP'
-                    ? upload({
-                          drop_build_path: dropBuildPath,
-                          ...(archive ? { archive } : {}),
-                      })
-                    : save({
-                          source_type: source,
-                          repo_url: repoUrl || null,
-                          branch: branch || 'main',
-                          build_path: buildPath || '/',
-                          image: image || null,
-                          git_provider_id: providerId ? Number(providerId) : null,
-                          registry_id: registryId === 'none' ? null : Number(registryId),
-                      })
-            }
+            saveDisabled={needsAccount(source, gitProviders)}
+            onSave={() => {
+                const buildChanges = withBuild ? build.payload() : {};
+                if (source === 'DROP') {
+                    upload({ drop_build_path: dropBuildPath, ...(archive ? { archive } : {}) }, buildChanges);
+                    return;
+                }
+                save({
+                    source_type: source,
+                    repo_url: repoUrl || null,
+                    branch: branch || 'main',
+                    build_path: buildPath || '/',
+                    image: image || null,
+                    git_provider_id: source === 'GIT' ? null : providerId ? Number(providerId) : null,
+                    ssh_key_id: source === 'GIT' && sshKeyId ? Number(sshKeyId) : null,
+                    registry_id: registryId === 'none' ? null : Number(registryId),
+                    ...buildChanges,
+                });
+            }}
         >
-            <SourcePicker
+            <SourceGroup
                 options={APP_SOURCES}
                 value={source}
                 onChange={(id) => {
                     setSource(id);
                     setProviderId(accountAfterSwitch(id, providerId, gitProviders));
                 }}
-            />
-
-            {source === 'DROP' ? (
-                <DropFields
-                    service={service}
-                    file={archive}
-                    onFileChange={setArchive}
-                    buildPath={dropBuildPath}
-                    onBuildPathChange={setDropBuildPath}
-                />
-            ) : source === 'DOCKER' ? (
-                <SheetGroup
-                    title="Docker image"
-                    description="Deploy a prebuilt image, optionally from a private registry."
-                >
-                    <PathField label="Docker image" value={image} onChange={setImage} placeholder="node:16" />
-                    <SheetField label="Registry">
-                        <SearchSelect
-                            searchable
-                            aria-label="Registry"
-                            searchPlaceholder="Search registries…"
-                            value={registryId}
-                            onValueChange={setRegistryId}
-                            options={[
-                                {
-                                    value: 'none',
-                                    label: 'Public / Docker Hub',
-                                    icon: <DockerIcon className="size-4 shrink-0" />,
-                                },
-                                ...registries.map(registryOption),
-                            ]}
-                        />
-                    </SheetField>
-                </SheetGroup>
-            ) : (
-                <SheetGroup
-                    title={source === 'GIT' ? 'Git repository' : 'Repository'}
-                    description={
-                        source === 'GIT'
-                            ? 'Deploy from any Git host by clone URL.'
-                            : 'Pick the repository, branch and build path.'
-                    }
-                >
-                    <ConnectAccountHint source={source} providers={gitProviders} />
-                    <GitSourceFields
-                        providers={accountsFor(source, gitProviders)}
-                        providerId={providerId}
-                        repoUrl={repoUrl}
-                        branch={branch}
-                        onProviderChange={setProviderId}
-                        onRepoChange={setRepoUrl}
-                        onBranchChange={setBranch}
+            >
+                {source === 'DROP' ? (
+                    <DropFields
+                        service={service}
+                        file={archive}
+                        onFileChange={setArchive}
+                        buildPath={dropBuildPath}
+                        onBuildPathChange={setDropBuildPath}
                     />
-                    <PathField label="Build path" value={buildPath} onChange={setBuildPath} placeholder="/" />
-                </SheetGroup>
-            )}
+                ) : source === 'DOCKER' ? (
+                    <>
+                        <PathField label="Image" value={image} onChange={setImage} placeholder="node:22" />
+                        <SheetField label="Registry">
+                            <SearchSelect
+                                searchable
+                                aria-label="Registry"
+                                searchPlaceholder="Search registries…"
+                                value={registryId}
+                                onValueChange={setRegistryId}
+                                options={[
+                                    {
+                                        value: 'none',
+                                        label: 'Public / Docker Hub',
+                                        icon: <DockerIcon className="size-4 shrink-0" />,
+                                    },
+                                    ...registries.map(registryOption),
+                                ]}
+                            />
+                        </SheetField>
+                    </>
+                ) : needsAccount(source, gitProviders) ? (
+                    <ConnectAccountCallout source={source} />
+                ) : (
+                    <>
+                        <GitSourceFields
+                            providers={accountsFor(source, gitProviders)}
+                            providerId={providerId}
+                            repoUrl={repoUrl}
+                            branch={branch}
+                            onProviderChange={setProviderId}
+                            onRepoChange={setRepoUrl}
+                            onBranchChange={setBranch}
+                            {...(source === 'GIT' ? { sshKeys, sshKeyId, onSshKeyChange: setSshKeyId } : {})}
+                        />
+                        <PathField label="Build path" value={buildPath} onChange={setBuildPath} placeholder="/" />
+                    </>
+                )}
+            </SourceGroup>
+            {withBuild && <BuildFields form={build} />}
         </SourceSheet>
     );
 }
@@ -482,39 +612,28 @@ export function ComposeSourceSheet({
     const initialSource = () =>
         service.source_type || (service.repo_url ? repositorySource(service, gitProviders) : 'RAW');
     const [source, setSource] = useState(initialSource);
-    const [composeType, setComposeType] = useState(service.compose_type || 'DOCKER-COMPOSE');
     const [composeYaml, setComposeYaml] = useState(service.compose_yaml || '');
     const [repoUrl, setRepoUrl] = useState(service.repo_url || '');
     const [branch, setBranch] = useState(service.branch || 'main');
     const [buildPath, setBuildPath] = useState(service.build_path || 'docker-compose.yml');
     const [startCommand, setStartCommand] = useState(service.start_command || '');
     const [providerId, setProviderId] = useState(String(service.git_provider_id ?? ''));
+    const [sshKeyId, setSshKeyId] = useState(String(service.ssh_key_id ?? ''));
+    const sshKeys = useSshKeys();
     const { saving, errors, save } = useSourceSave(service, onOpenChange);
 
     useEffect(() => {
         setSource(initialSource());
-        setComposeType(service.compose_type || 'DOCKER-COMPOSE');
         setComposeYaml(service.compose_yaml || '');
         setRepoUrl(service.repo_url || '');
         setBranch(service.branch || 'main');
         setBuildPath(service.build_path || 'docker-compose.yml');
         setStartCommand(service.start_command || '');
         setProviderId(String(service.git_provider_id ?? ''));
+        setSshKeyId(String(service.ssh_key_id ?? ''));
         // Live container stats give `service` a new identity constantly; resetting on that would discard edits.
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [open, service.id]);
-
-    const editor = (className: string) => (
-        <div className={cn('overflow-hidden rounded-lg border border-border', className)}>
-            <YamlCodeEditor
-                value={composeYaml}
-                onChange={setComposeYaml}
-                language="yaml"
-                placeholder={'services:\n  app:\n    image: nginx:alpine'}
-                className="h-full"
-            />
-        </div>
-    );
 
     return (
         <SourceSheet
@@ -523,99 +642,64 @@ export function ComposeSourceSheet({
             onOpenChange={onOpenChange}
             saving={saving}
             errors={errors}
+            saveDisabled={needsAccount(source, gitProviders)}
             onSave={() =>
                 save({
                     source_type: source,
-                    compose_type: composeType,
                     compose_yaml: composeYaml || null,
                     repo_url: repoUrl || null,
                     branch: branch || 'main',
                     build_path: buildPath || 'docker-compose.yml',
                     start_command: startCommand || null,
-                    git_provider_id: providerId ? Number(providerId) : null,
+                    git_provider_id: source === 'GIT' ? null : providerId ? Number(providerId) : null,
+                    ssh_key_id: source === 'GIT' && sshKeyId ? Number(sshKeyId) : null,
                 })
             }
         >
-            <SheetField
-                label="Compose type"
-                hint={
-                    composeType === 'STACK'
-                        ? 'Stack deploys are not supported yet — this service still deploys with docker compose up.'
-                        : undefined
-                }
-            >
-                <SearchSelect
-                    aria-label="Compose type"
-                    value={composeType}
-                    onValueChange={setComposeType}
-                    options={Object.entries(COMPOSE_TYPES).map(([value, label]) => ({
-                        value,
-                        label,
-                        icon: composeIcon(value),
-                    }))}
-                />
-            </SheetField>
-
-            <SourcePicker
+            <SourceGroup
                 options={COMPOSE_SOURCES}
                 value={source}
+                fill={source === 'RAW'}
                 onChange={(id) => {
                     setSource(id);
                     setProviderId(accountAfterSwitch(id, providerId, gitProviders));
                 }}
-            />
-
-            {source === 'RAW' ? (
-                <SheetGroup
-                    title="Compose file"
-                    description="Paste the full definition used to build this stack."
-                    className="min-h-0 flex-1"
-                >
-                    {editor('min-h-[280px] flex-1')}
-                    <SheetField label="Command override" hint="Optional — replaces the default deploy command.">
-                        <input
-                            value={startCommand}
-                            onChange={(e) => setStartCommand(e.target.value)}
-                            placeholder="docker compose up -d --build"
-                            className={cn(INPUT_CLS, 'font-mono')}
+            >
+                {source === 'RAW' ? (
+                    <>
+                        <ComposeEditor value={composeYaml} onChange={setComposeYaml} fileName="docker-compose.yml" />
+                        <SheetField label="Deploy command" className="shrink-0">
+                            <input
+                                value={startCommand}
+                                onChange={(e) => setStartCommand(e.target.value)}
+                                placeholder="Optional — docker compose up -d --build"
+                                className={cn(INPUT_CLS, 'font-mono')}
+                            />
+                        </SheetField>
+                    </>
+                ) : needsAccount(source, gitProviders) ? (
+                    <ConnectAccountCallout source={source} />
+                ) : (
+                    <>
+                        <GitSourceFields
+                            providers={accountsFor(source, gitProviders)}
+                            providerId={providerId}
+                            repoUrl={repoUrl}
+                            branch={branch}
+                            onProviderChange={setProviderId}
+                            onRepoChange={setRepoUrl}
+                            onBranchChange={setBranch}
+                            {...(source === 'GIT' ? { sshKeys, sshKeyId, onSshKeyChange: setSshKeyId } : {})}
                         />
-                    </SheetField>
-                </SheetGroup>
-            ) : (
-                <SheetGroup
-                    title={source === 'GIT' ? 'Git repository' : 'Repository'}
-                    description={
-                        source === 'GIT'
-                            ? 'Deploy a compose file from any Git host by URL.'
-                            : 'Pick the repository, branch and compose file path.'
-                    }
-                >
-                    <ConnectAccountHint source={source} providers={gitProviders} />
-                    <GitSourceFields
-                        providers={accountsFor(source, gitProviders)}
-                        providerId={providerId}
-                        repoUrl={repoUrl}
-                        branch={branch}
-                        onProviderChange={setProviderId}
-                        onRepoChange={setRepoUrl}
-                        onBranchChange={setBranch}
-                    />
-                    <PathField
-                        label="Compose file path"
-                        value={buildPath}
-                        onChange={setBuildPath}
-                        placeholder="docker-compose.yml"
-                    />
-                    <details className="group border-t border-border pt-4">
-                        <summary className="flex cursor-pointer items-center gap-2 py-1 text-xs font-semibold text-muted-foreground select-none hover:text-foreground">
-                            <ChevronDown className="size-3.5 -rotate-90 transition-transform duration-200 group-open:rotate-0" />
-                            <Code2 className="size-3.5 text-primary" />
-                            <span>Paste compose YAML to preview the dependency graph</span>
-                        </summary>
-                        <div className="pt-3">{editor('h-[220px]')}</div>
-                    </details>
-                </SheetGroup>
-            )}
+                        <PathField
+                            label="Compose file path"
+                            value={buildPath}
+                            onChange={setBuildPath}
+                            placeholder="docker-compose.yml"
+                        />
+                    </>
+                )}
+            </SourceGroup>
         </SourceSheet>
     );
 }

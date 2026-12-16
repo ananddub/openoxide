@@ -7,6 +7,7 @@ use crate::actions::system_update;
 use crate::http::dto::errors::ApiError;
 use crate::http::middleware::{
     EncryptHistoryOnHttps, HandleInertiaRequests, cache_build_assets, compress_build_assets, reverb_proxy, update_hold,
+    vite_proxy,
 };
 use crate::models::User;
 use crate::routes;
@@ -71,10 +72,17 @@ pub fn configure() -> ApplicationBuilder {
         .with_middleware(|middleware, _| {
             // The panel is reached by IP, localhost or any domain, so it can't pin Host to APP_URL.
             middleware.trust_hosts(["*"]);
+            // Set where a tunnel or reverse proxy fronts the panel, so redirects keep its https scheme.
+            if let Ok(proxies) = std::env::var("OPENOXIDE_TRUST_PROXIES") {
+                if let Err(error) = middleware.try_trust_proxies(proxies.split(',')) {
+                    tracing::warn!(%error, "Ignoring OPENOXIDE_TRUST_PROXIES");
+                }
+            }
             middleware.append(laravel::http::layer(compress_build_assets()));
             middleware.append(laravel::http::layer(axum::middleware::from_fn(cache_build_assets)));
             middleware.append(laravel::http::layer(axum::middleware::from_fn(update_hold)));
             middleware.append(laravel::http::layer(axum::middleware::from_fn(reverb_proxy)));
+            middleware.append(laravel::http::layer(axum::middleware::from_fn(vite_proxy)));
             middleware.web(|web| {
                 web.append(inertia::middleware(HandleInertiaRequests));
                 web.append(EncryptHistoryOnHttps);

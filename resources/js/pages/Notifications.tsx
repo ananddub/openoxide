@@ -51,6 +51,7 @@ import {
 } from '../components/notifications/providers';
 import { connectionTestFeedback, savedStatusToTestStatus, type TestStatus } from '../lib/connectionTest';
 import { TestConnectionIcon } from '../components/shared/TestConnectionButton';
+import { allOption } from '../components/shared/OptionIcons';
 
 export default function Notifications({ channels }: { channels: NotificationChannelItem[] }) {
     const [view, setView] = useViewMode('notifications', 'grid');
@@ -132,7 +133,7 @@ export default function Notifications({ channels }: { channels: NotificationChan
                             value={providerFilter}
                             onChange={setProviderFilter}
                             options={[
-                                { value: 'all', label: 'All Providers' },
+                                allOption('all', 'All Providers', Filter),
                                 ...PROVIDERS.map((p) => ({
                                     value: p.id,
                                     label: p.label,

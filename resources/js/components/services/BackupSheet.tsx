@@ -1,6 +1,6 @@
 import { router } from '@inertiajs/react';
-import { Pencil, Play } from 'lucide-react';
-import { useState } from 'react';
+import { ChevronRight, Database, HardDrive, Pencil, Play } from 'lucide-react';
+import { type ReactNode, useState } from 'react';
 import { cronError } from '../../lib/cron';
 import { toast } from '../../lib/toast';
 import { cn } from '../../lib/utils';
@@ -8,7 +8,7 @@ import { parseComposeServiceNames, pastedCompose } from '../shared/compose';
 import { CronScheduleInput } from '../shared/CronScheduleInput';
 import { Button } from '../ui/button';
 import { Checkbox } from '../ui/checkbox';
-import { SearchSelect } from '../ui/search-select';
+import { SearchSelect, type SearchSelectOption } from '../ui/search-select';
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '../ui/sheet';
 import { volumeOptions } from './backupVolumes';
 import {
@@ -19,14 +19,16 @@ import {
     type ServiceMountItem,
 } from './types';
 import { destinationOption } from '../shared/ResourceIcons';
+import { MariadbIcon, MongodbIcon, MysqlIcon, PostgresqlIcon } from '../icons/BrandLogos';
+import { iconOption } from '../shared/OptionIcons';
 
 const CUSTOM_VOLUME = '__custom__';
 
-const ENGINES = [
-    { value: 'postgres', label: 'PostgreSQL' },
-    { value: 'mysql', label: 'MySQL' },
-    { value: 'mariadb', label: 'MariaDB' },
-    { value: 'mongo', label: 'MongoDB' },
+const ENGINES: SearchSelectOption[] = [
+    { value: 'postgres', label: 'PostgreSQL', icon: <PostgresqlIcon className="size-4" /> },
+    { value: 'mysql', label: 'MySQL', icon: <MysqlIcon className="size-4" /> },
+    { value: 'mariadb', label: 'MariaDB', icon: <MariadbIcon className="size-4" /> },
+    { value: 'mongo', label: 'MongoDB', icon: <MongodbIcon className="size-4" /> },
 ];
 
 export function runBackup(id: number) {
@@ -60,6 +62,34 @@ export function BackupSheet({
                 <BackupForm {...form} onClose={() => onOpenChange(false)} />
             </SheetContent>
         </Sheet>
+    );
+}
+
+function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+    return (
+        <div className="flex min-w-0 flex-col gap-1.5">
+            <span className="text-xs font-medium text-foreground">{label}</span>
+            {children}
+            {hint && <span className="text-[11px] leading-snug text-muted-foreground">{hint}</span>}
+        </div>
+    );
+}
+
+function Disclosure({ title, defaultOpen, children }: { title: string; defaultOpen: boolean; children: ReactNode }) {
+    const [open, setOpen] = useState(defaultOpen);
+    return (
+        <div className="flex flex-col gap-4">
+            <button
+                type="button"
+                aria-expanded={open}
+                onClick={() => setOpen(!open)}
+                className="flex w-fit cursor-pointer items-center gap-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+            >
+                <ChevronRight className={cn('size-3.5 transition-transform', open && 'rotate-90')} />
+                {title}
+            </button>
+            {open && children}
+        </div>
     );
 }
 
@@ -139,6 +169,20 @@ function BackupForm({ service, mounts, destinations, backup, onClose }: BackupFo
         );
     };
 
+    const databaseField = (
+        <Field
+            label="Database Name"
+            hint={composeDatabase ? undefined : "Blank uses the service's database. Only for the data directory."}
+        >
+            <input
+                value={databaseName}
+                onChange={(e) => setDatabaseName(e.target.value)}
+                placeholder={composeDatabase ? 'app' : (service.db_name ?? 'Service default')}
+                className={cn(INPUT_CLS, 'font-mono')}
+            />
+        </Field>
+    );
+
     return (
         <>
             <SheetHeader>
@@ -146,28 +190,26 @@ function BackupForm({ service, mounts, destinations, backup, onClose }: BackupFo
                 <SheetDescription>Configure an automated S3 backup schedule.</SheetDescription>
             </SheetHeader>
             <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-6 py-6">
-                <label className="flex flex-col gap-1.5">
-                    <span className="text-xs font-medium text-foreground">Backup Name</span>
+                <Field label="Backup Name">
                     <input
                         value={name}
                         onChange={(e) => setName(e.target.value)}
                         placeholder="nightly-data"
                         className={INPUT_CLS}
                     />
-                </label>
+                </Field>
                 {service.kind === 'compose' && (
-                    <div className="flex flex-col gap-1.5">
-                        <span className="text-xs font-medium text-foreground">What to back up</span>
+                    <Field label="What to back up">
                         <SearchSelect
                             aria-label="What to back up"
                             value={mode}
                             onValueChange={setMode}
                             options={[
-                                { value: 'volume', label: 'A volume' },
-                                { value: 'database', label: 'A database in the stack' },
+                                iconOption('volume', 'A volume', HardDrive),
+                                iconOption('database', 'A database in the stack', Database),
                             ]}
                         />
-                    </div>
+                    </Field>
                 )}
                 {composeDatabase ? (
                     <>
@@ -225,8 +267,7 @@ function BackupForm({ service, mounts, destinations, backup, onClose }: BackupFo
                         </div>
                     </>
                 ) : (
-                    <div className="flex flex-col gap-1.5">
-                        <span className="text-xs font-medium text-foreground">Volume / Mount</span>
+                    <Field label="Volume / Mount">
                         <SearchSelect
                             searchable
                             aria-label="Volume / Mount"
@@ -242,7 +283,7 @@ function BackupForm({ service, mounts, destinations, backup, onClose }: BackupFo
                                 },
                             ]}
                         />
-                        {volumeChoice === CUSTOM_VOLUME ? (
+                        {volumeChoice === CUSTOM_VOLUME && (
                             <input
                                 value={customVolume}
                                 onChange={(e) => setCustomVolume(e.target.value)}
@@ -250,29 +291,11 @@ function BackupForm({ service, mounts, destinations, backup, onClose }: BackupFo
                                 aria-label="Custom volume name"
                                 className={cn(INPUT_CLS, 'font-mono')}
                             />
-                        ) : (
-                            <span className="truncate font-mono text-[11px] text-muted-foreground">{volumeName}</span>
                         )}
-                    </div>
+                    </Field>
                 )}
-                {hasDatabaseChoice && (
-                    <label className="flex flex-col gap-1.5">
-                        <span className="text-xs font-medium text-foreground">Database Name</span>
-                        <input
-                            value={databaseName}
-                            onChange={(e) => setDatabaseName(e.target.value)}
-                            placeholder={composeDatabase ? 'app' : (service.db_name ?? 'Service default')}
-                            className={cn(INPUT_CLS, 'font-mono')}
-                        />
-                        {!composeDatabase && (
-                            <span className="text-[11px] text-muted-foreground">
-                                Used when backing up the database data directory. Blank uses the service's database.
-                            </span>
-                        )}
-                    </label>
-                )}
-                <label className="flex flex-col gap-1.5">
-                    <span className="text-xs font-medium text-foreground">S3 Destination</span>
+                {composeDatabase && databaseField}
+                <Field label="S3 Destination">
                     <SearchSelect
                         searchable
                         aria-label="S3 Destination"
@@ -282,55 +305,64 @@ function BackupForm({ service, mounts, destinations, backup, onClose }: BackupFo
                         onValueChange={setDestinationId}
                         options={destinations.map(destinationOption)}
                     />
-                </label>
-                <div className="flex flex-col gap-1.5">
-                    <span className="text-xs font-medium text-foreground">Schedule</span>
-                    <CronScheduleInput value={cronExpression} onChange={setCronExpression} />
+                </Field>
+                <div className="grid grid-cols-[minmax(0,1fr)_7rem] items-start gap-3">
+                    <Field label="Schedule">
+                        <CronScheduleInput value={cronExpression} onChange={setCronExpression} />
+                    </Field>
+                    <Field label="Keep Latest">
+                        <input
+                            type="number"
+                            min={0}
+                            max={1000}
+                            value={keepLatest}
+                            onChange={(e) => setKeepLatest(e.target.value)}
+                            placeholder="All"
+                            className={cn(INPUT_CLS, 'font-mono')}
+                        />
+                    </Field>
                 </div>
-                <label className="flex flex-col gap-1.5">
-                    <span className="text-xs font-medium text-foreground">Keep Latest</span>
-                    <input
-                        type="number"
-                        min={0}
-                        max={1000}
-                        value={keepLatest}
-                        onChange={(e) => setKeepLatest(e.target.value)}
-                        placeholder="Keeps every backup when empty"
-                        className={cn(INPUT_CLS, 'font-mono')}
-                    />
-                </label>
-                <label className="flex flex-col gap-1.5">
-                    <span className="text-xs font-medium text-foreground">S3 Key Prefix (optional)</span>
-                    <input
-                        value={prefix}
-                        onChange={(e) => setPrefix(e.target.value)}
-                        placeholder="backups/service"
-                        className={cn(INPUT_CLS, 'font-mono')}
-                    />
-                </label>
-                <label className="flex flex-col gap-1.5">
-                    <span className="text-xs font-medium text-foreground">File Name (optional)</span>
-                    <input
-                        value={fileName}
-                        onChange={(e) => setFileName(e.target.value)}
-                        placeholder="shop-prod"
-                        className={cn(INPUT_CLS, 'font-mono')}
-                    />
-                    <span className="text-[11px] text-muted-foreground">
-                        Each object is named with this, the time in UTC and a random suffix.
-                    </span>
-                </label>
-                {!isDataDirectory && !composeDatabase && (
-                    <label className="flex cursor-pointer items-start gap-2 text-xs font-medium text-foreground">
-                        <Checkbox checked={turnOff} onCheckedChange={(c) => setTurnOff(Boolean(c))} />
-                        <span className="flex flex-col gap-0.5">
-                            Stop containers while backing up
-                            <span className="font-normal text-muted-foreground">
-                                Causes downtime, but files cannot change during the copy.
+                <Disclosure
+                    title="Advanced"
+                    defaultOpen={
+                        !!backup &&
+                        (!!backup.prefix ||
+                            !!backup.file_name ||
+                            backup.turn_off ||
+                            (!composeDatabase && !!backup.database_name))
+                    }
+                >
+                    {!composeDatabase && hasDatabaseChoice && databaseField}
+                    <div className="grid grid-cols-2 gap-3">
+                        <Field label="S3 Key Prefix">
+                            <input
+                                value={prefix}
+                                onChange={(e) => setPrefix(e.target.value)}
+                                placeholder="backups/service"
+                                className={cn(INPUT_CLS, 'font-mono')}
+                            />
+                        </Field>
+                        <Field label="File Name">
+                            <input
+                                value={fileName}
+                                onChange={(e) => setFileName(e.target.value)}
+                                placeholder="shop-prod"
+                                className={cn(INPUT_CLS, 'font-mono')}
+                            />
+                        </Field>
+                    </div>
+                    {!isDataDirectory && !composeDatabase && (
+                        <label className="flex cursor-pointer items-start gap-2 text-xs font-medium text-foreground">
+                            <Checkbox checked={turnOff} onCheckedChange={(c) => setTurnOff(Boolean(c))} />
+                            <span className="flex flex-col gap-0.5">
+                                Stop containers while backing up
+                                <span className="font-normal text-muted-foreground">
+                                    Causes downtime, but files cannot change during the copy.
+                                </span>
                             </span>
-                        </span>
-                    </label>
-                )}
+                        </label>
+                    )}
+                </Disclosure>
                 <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-foreground">
                     <Checkbox checked={enabled} onCheckedChange={(c) => setEnabled(Boolean(c))} />
                     Enabled

@@ -1,5 +1,5 @@
 import { router } from '@inertiajs/react';
-import { Loader2, RotateCcw, Search } from 'lucide-react';
+import { Archive, FolderSearch, HardDrive, History, Loader2, RotateCcw, Search } from 'lucide-react';
 import { useState } from 'react';
 import { useRetained } from '../../hooks/useRetained';
 import { formatBytes } from '../shared/serviceStats';
@@ -20,6 +20,7 @@ import {
     type ServiceDetail,
     type ServiceMountItem,
 } from './types';
+import { iconOption } from '../shared/OptionIcons';
 
 const LAST = 'last';
 const BROWSE = 'browse';
@@ -87,7 +88,7 @@ function RestoreForm({
     const isArchive = !!contents?.endsWith('.tar') && !backup.compose_service;
     const volumes = volumeOptions(service, mounts);
     if (backup.volume_name && !volumes.some((v) => v.value === backup.volume_name)) {
-        volumes.push({ value: backup.volume_name, label: backup.volume_name });
+        volumes.push(iconOption(backup.volume_name, backup.volume_name, HardDrive));
     }
 
     const browse = async () => {
@@ -149,12 +150,13 @@ function RestoreForm({
                         value={source}
                         onValueChange={setSource}
                         options={[
-                            ...(backup.last_object_key ? [{ value: LAST, label: 'Last successful backup' }] : []),
+                            ...(backup.last_object_key ? [iconOption(LAST, 'Last successful backup', History)] : []),
                             ...stored.map((r) => ({
                                 value: String(r.id),
                                 label: `${backups.find((b) => b.id === r.service_backup_id)?.name ?? 'Backup'} · ${formatWhen(r.finished_at)}`,
+                                icon: <Archive className="text-muted-foreground" />,
                             })),
-                            { value: BROWSE, label: 'Browse a destination…' },
+                            iconOption(BROWSE, 'Browse a destination…', FolderSearch),
                         ]}
                     />
                     {source !== BROWSE && key && (

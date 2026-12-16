@@ -1,10 +1,10 @@
 use std::collections::BTreeMap;
 
 use builder::{Build, BuildStrategy};
-use os::docker::core::{Cpu, Memory};
+use os::docker::core::{Cpu, Memory, Port};
 
 use super::archive::{self, ArchiveKind};
-use super::engine::Engine;
+use super::engine::{Engine, Sqld};
 use super::options::RuntimeOptions;
 use super::secrets::parse_env_pairs;
 use crate::models::{Service, ServiceKind};
@@ -72,6 +72,8 @@ pub enum DeployPlan {
         submodules: bool,
         /// An uploaded archive, unpacked into `dir` instead of fetching `repo_url`.
         drop: Option<DropSource>,
+        /// Where the build starts; its manifest files say which language the service is written in.
+        source_dir: String,
         build: builder::Plan,
         builder: &'static str,
         /// Settings the chosen builder cannot apply, reported in the deploy log.
@@ -106,6 +108,8 @@ pub struct Released {
     pub image_ref: Option<String>,
     pub compose_snapshot: Option<String>,
     pub commit_sha: Option<String>,
+    /// The language or framework found in the source, when this deployment read any.
+    pub runtime: Option<String>,
 }
 
 impl Released {
@@ -539,14 +543,15 @@ pub fn plan_deploy(service: &Service, env_text: &str, deployment_id: u64) -> Res
             } else {
                 command.extend(arguments);
             }
+            let source_dir = match &drop {
+                Some(_) => drop_source_dir(service, &dir)?,
+                None => source_dir(&dir, service.build_path.as_deref())?,
+            };
             let build = Build {
                 install_command: install_command.map(str::to_string),
                 build_command: build_command.map(str::to_string),
                 start_command: start_command.map(str::to_string),
-                source_dir: match &drop {
-                    Some(_) => drop_source_dir(service, &dir)?,
-                    None => source_dir(&dir, service.build_path.as_deref())?,
-                },
+                source_dir: source_dir.clone(),
                 image: image.clone(),
                 strategy,
                 variables,
@@ -557,6 +562,7 @@ pub fn plan_deploy(service: &Service, env_text: &str, deployment_id: u64) -> Res
             DeployPlan::App {
                 submodules: service.enable_submodules && drop.is_none(),
                 drop,
+                source_dir,
                 build,
                 builder,
                 notes,
@@ -601,7 +607,13 @@ pub fn plan_deploy(service: &Service, env_text: &str, deployment_id: u64) -> Res
             let user = service.db_user.as_deref().filter(|user| !user.is_empty());
             let db_name = service.db_name.as_deref().filter(|name| !name.is_empty());
 
+            let sqld = matches!(engine, Engine::LibSql)
+                .then(|| Sqld::of(service))
+                .transpose()?;
             let mut env: BTreeMap<_, _> = engine.env(user, password, db_name).into_iter().collect();
+            if let Some(sqld) = &sqld {
+                env.extend(sqld.env(user, password));
+            }
             env.extend(parse_env_pairs(env_text));
 
             // Only an explicit external port exposes a database beyond the host itself.
@@ -618,13 +630,32 @@ pub fn plan_deploy(service: &Service, env_text: &str, deployment_id: u64) -> Res
                 },
             };
             let data_dir = data_dir(id);
-            let mut command = match non_blank(&service.start_command) {
-                Some(start) => engine.keep_auth(command_words(start)?, password),
-                None => engine.command(password),
+            let mut options = RuntimeOptions::default();
+            let mut entrypoint = None;
+            let command = match &sqld {
+                Some(sqld) => {
+                    for (external, container) in [
+                        (service.external_grpc_port, Sqld::GRPC_PORT),
+                        (service.external_admin_port, Sqld::ADMIN_PORT),
+                    ] {
+                        if let Some(external) = external {
+                            options.ports.push(Port::tcp(port_number(external)?, container));
+                        }
+                    }
+                    entrypoint = Some("/bin/sh");
+                    sqld.command(non_blank(&service.start_command), non_blank(&service.command_args))
+                }
+                None => {
+                    let mut command = match non_blank(&service.start_command) {
+                        Some(start) => engine.keep_auth(command_words(start)?, password),
+                        None => engine.command(password),
+                    };
+                    if let Some(arguments) = non_blank(&service.command_args) {
+                        command.extend(command_words(arguments)?);
+                    }
+                    command
+                }
             };
-            if let Some(arguments) = non_blank(&service.command_args) {
-                command.extend(command_words(arguments)?);
-            }
 
             DeployPlan::Database {
                 container: ContainerPlan {
@@ -634,12 +665,12 @@ pub fn plan_deploy(service: &Service, env_text: &str, deployment_id: u64) -> Res
                     publish,
                     network: None,
                     mount: Some((data_dir.clone(), engine.data_path(&image).to_string())),
-                    entrypoint: None,
+                    entrypoint,
                     command,
                     memory: memory_limit(service.memory_limit.as_deref())?,
                     cpus: cpu_limit(service.cpu_limit.as_deref())?,
                     image,
-                    options: RuntimeOptions::default(),
+                    options,
                 },
                 data_dir,
             }

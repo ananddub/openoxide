@@ -1,6 +1,5 @@
-import { Boxes, Download, Loader2, Radio, RefreshCw } from 'lucide-react';
+import { Boxes, Download, Loader2, RefreshCw } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { cn } from '../../lib/utils';
 import { parseComposeServiceNames, pastedCompose } from '../shared/compose';
 import type { LiveContainer } from '../shared/liveContainers';
 import { ServiceIcon } from '../shared/ServiceIcon';
@@ -68,7 +67,6 @@ export function ServiceLogViewer({
 }) {
     const [logs, setLogs] = useState('');
     const [loading, setLoading] = useState(true);
-    const [isLive, setIsLive] = useState(true);
     const [selected, setSelected] = useState(ALL_OPTION);
     const [missing, setMissing] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -126,10 +124,9 @@ export function ServiceLogViewer({
     }, [fetchLogs]);
 
     useEffect(() => {
-        if (!isLive) return;
         const timer = setInterval(() => void fetchLogs(), 5000);
         return () => clearInterval(timer);
-    }, [isLive, fetchLogs]);
+    }, [fetchLogs]);
 
     const selectContainer = (value: string) => {
         const next = [ALL_OPTION, ...options].find((o) => o.value === value);
@@ -154,7 +151,7 @@ export function ServiceLogViewer({
     return (
         <LogViewer
             logs={logs}
-            live={isLive}
+            live
             className={className}
             emptyText={
                 loading ? (
@@ -171,10 +168,9 @@ export function ServiceLogViewer({
             filter={
                 service.kind === 'compose' && (
                     <SearchSelect
-                        variant="toolbar"
-                        searchable
-                        active={container !== ALL}
                         aria-label="Container"
+                        className="h-8 w-44 rounded-md border-border bg-transparent px-2.5 font-mono text-xs shadow-none hover:bg-muted/60 data-popup-open:bg-muted/60"
+                        searchable
                         searchPlaceholder="Search containers…"
                         value={container}
                         onValueChange={selectContainer}
@@ -184,20 +180,6 @@ export function ServiceLogViewer({
             }
             actions={
                 <>
-                    <button
-                        type="button"
-                        onClick={() => setIsLive((v) => !v)}
-                        aria-pressed={isLive}
-                        className={cn(
-                            'flex h-7 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-[11px] font-medium transition-colors',
-                            isLive
-                                ? 'border-emerald-500/30 text-emerald-700 dark:text-emerald-400'
-                                : 'border-border text-muted-foreground hover:text-foreground',
-                        )}
-                    >
-                        <Radio className={cn('size-3', isLive && 'animate-pulse')} />
-                        {isLive ? 'Live' : 'Paused'}
-                    </button>
                     <button
                         type="button"
                         onClick={() => void fetchLogs()}

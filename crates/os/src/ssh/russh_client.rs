@@ -245,6 +245,20 @@ impl Drop for TerminateOnDrop {
     }
 }
 
+/// Appends `data` to `buf`, discarding the oldest bytes so at most `cap` bytes (the newest) remain.
+pub fn append_tail(buf: &mut Vec<u8>, data: &[u8], cap: usize) {
+    if data.len() >= cap {
+        buf.clear();
+        buf.extend_from_slice(&data[data.len() - cap..]);
+        return;
+    }
+    let overflow = (buf.len() + data.len()).saturating_sub(cap);
+    if overflow > 0 {
+        buf.drain(..overflow);
+    }
+    buf.extend_from_slice(data);
+}
+
 pub async fn execute_russh_cmd_stream(
     session: &RusshSession,
     command: &str,
@@ -287,7 +301,8 @@ pub async fn execute_russh_cmd_stream(
     // mirrored Vec is only error-path context.  Without a cap a long-lived
     // stream (`docker logs -f` over SSH) accumulates the whole output and
     // grows until OOM.  Non-streaming callers get the Vec as the only result
-    // and must keep it untruncated.
+    // and must keep it untruncated.  The cap keeps the tail: probe markers and
+    // error messages are printed last.
     const MIRROR_CAP: usize = 256 * 1024;
 
     while let Some(msg) = channel.wait().await {
@@ -295,10 +310,7 @@ pub async fn execute_russh_cmd_stream(
             ChannelMsg::Data { data } => {
                 if let Some(tx) = stream {
                     let _ = tx.send(crate::exec::ExecStreamEvent::Stdout(data.to_vec())).await;
-                    if stdout.len() < MIRROR_CAP {
-                        let take = (MIRROR_CAP - stdout.len()).min(data.len());
-                        stdout.extend_from_slice(&data[..take]);
-                    }
+                    append_tail(&mut stdout, &data, MIRROR_CAP);
                 } else {
                     stdout.extend_from_slice(&data);
                 }
@@ -306,10 +318,7 @@ pub async fn execute_russh_cmd_stream(
             ChannelMsg::ExtendedData { data, .. } => {
                 if let Some(tx) = stream {
                     let _ = tx.send(crate::exec::ExecStreamEvent::Stderr(data.to_vec())).await;
-                    if stderr.len() < MIRROR_CAP {
-                        let take = (MIRROR_CAP - stderr.len()).min(data.len());
-                        stderr.extend_from_slice(&data[..take]);
-                    }
+                    append_tail(&mut stderr, &data, MIRROR_CAP);
                 } else {
                     stderr.extend_from_slice(&data);
                 }

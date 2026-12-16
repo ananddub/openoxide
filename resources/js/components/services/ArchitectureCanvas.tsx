@@ -4,6 +4,7 @@ import {
     BackgroundVariant,
     Controls,
     type Edge,
+    EdgeLabelRenderer,
     Handle,
     type Node,
     type NodeProps,
@@ -45,9 +46,10 @@ import { describeCron } from '../../lib/cron';
 import { cn } from '../../lib/utils';
 import { ServiceIcon, type ServiceIconSource } from '../shared/ServiceIcon';
 import {
-    dbInternalPort,
     type ScheduleItem,
     type ServiceBackupItem,
+    type ServiceDependency,
+    type ServiceKind,
     type ServiceDetail,
     type ServiceDomainItem,
 } from './types';
@@ -67,7 +69,6 @@ interface ServiceNodeData extends Record<string, unknown> {
     image?: string;
     envCount: number;
     volumes: string[];
-    ports: string[];
     icon: ServiceIconSource;
     composeService: string | null;
     stackStatus: string;
@@ -101,11 +102,21 @@ function Usage({ usage }: { usage: { cpu: string; mem: string; breakdown: string
     );
 }
 
+function StatusDot({ status, label }: { status: string; label: string }) {
+    return (
+        <span
+            role="status"
+            title={label}
+            aria-label={label}
+            className={cn('absolute top-3 right-3 size-2 rounded-full', TONE_DOT[statusToneFor(status)])}
+        />
+    );
+}
+
 function ServiceNode({ data, selected }: NodeProps<Node<ServiceNodeData>>) {
     const image = data.image ?? 'no image';
     const { status, statusLabel, since, usage } = useContainerSummary(data.composeService, data.stackStatus);
-    const tone = statusToneFor(status);
-    const hasMeta = data.envCount > 0 || data.volumes.length > 0 || data.ports.length > 0 || !!usage;
+    const hasMeta = data.envCount > 0 || data.volumes.length > 0 || !!usage;
     return (
         <div
             className={cn(
@@ -114,6 +125,7 @@ function ServiceNode({ data, selected }: NodeProps<Node<ServiceNodeData>>) {
                 selected && 'border-primary/50 shadow-[0_0_0_3px_var(--ring)]',
             )}
         >
+            <StatusDot status={status} label={statusLabel} />
             <div className="px-3.5 pt-3 pb-2.5">
                 <div className={cn('flex items-center gap-2.5', hasMeta && 'mb-2.5')}>
                     <span className="flex size-10 shrink-0 items-center justify-center text-foreground">
@@ -122,12 +134,6 @@ function ServiceNode({ data, selected }: NodeProps<Node<ServiceNodeData>>) {
                     <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5">
                             <p className="truncate text-[13.5px] font-bold text-foreground">{data.name}</p>
-                            <span
-                                role="img"
-                                aria-label={statusLabel}
-                                title={statusLabel}
-                                className={cn('size-[7px] shrink-0 rounded-full', TONE_DOT[tone])}
-                            />
                         </div>
                         <p className="mt-0.5 truncate font-mono text-[10px] text-muted-foreground" title={image}>
                             {image}
@@ -149,12 +155,6 @@ function ServiceNode({ data, selected }: NodeProps<Node<ServiceNodeData>>) {
                             <div key={vol} className="mt-1.5 flex items-center gap-[7px]">
                                 <HardDrive size={11} className="text-muted-foreground" />
                                 <span className="truncate font-mono text-[10px] text-muted-foreground">{vol}</span>
-                            </div>
-                        ))}
-                        {data.ports.slice(0, 1).map((port) => (
-                            <div key={port} className="mt-1 flex items-center gap-[7px]">
-                                <Globe size={11} className="text-muted-foreground" />
-                                <span className="font-mono text-[10px] text-muted-foreground">{port}</span>
                             </div>
                         ))}
                         {usage && (
@@ -241,7 +241,6 @@ function ScheduleTime({ cron }: { cron: string }) {
 
 interface DomainNodeData extends Record<string, unknown> {
     host: string;
-    port: number;
     https: boolean;
 }
 
@@ -268,8 +267,6 @@ function DomainNode({ data, selected }: NodeProps<Node<DomainNodeData>>) {
         >
             <Protocol className="size-3 shrink-0" aria-hidden="true" />
             <span>{data.https ? 'HTTPS' : 'HTTP'}</span>
-            <span aria-hidden="true">·</span>
-            <span className="truncate">port {data.port || 80}</span>
         </AttachmentNode>
     );
 }
@@ -309,6 +306,77 @@ function BackupNode({ data, selected }: NodeProps<Node<{ name: string; volume: s
     );
 }
 
+interface DependencyNodeData extends Record<string, unknown> {
+    name: string;
+    serviceId: number;
+    icon: ServiceIconSource;
+    kind: ServiceDependency['kind'];
+    direction: ServiceDependency['direction'];
+    detail: string;
+    serverName: string | null;
+    status: string;
+    envKeys: string[];
+    serviceKind: ServiceKind;
+}
+
+const KIND_LABEL: Record<ServiceDependency['kind'], string> = {
+    internal: 'Internal',
+    cross_vps: 'Cross-VPS',
+};
+const CROSS_VPS_COLOR = '#f59e0b';
+
+function DependencyNode({ data, selected }: NodeProps<Node<DependencyNodeData>>) {
+    const cross = data.kind === 'cross_vps';
+    const outgoing = data.direction === 'outgoing';
+    const statusLabel = data.status.charAt(0).toUpperCase() + data.status.slice(1);
+    return (
+        <div className="relative w-[260px]">
+            <div
+                className={cn(
+                    'relative w-full overflow-hidden rounded-xl border border-border bg-card transition-[border-color,box-shadow] duration-100 hover:border-muted-foreground/40',
+                    NODE_SHADOW,
+                    selected && 'border-primary/50 shadow-[0_0_0_3px_var(--ring)]',
+                )}
+            >
+                <StatusDot status={data.status} label={statusLabel} />
+                <div className="flex h-[56px] items-center gap-2.5 pr-7 pl-3">
+                    <span className="flex size-9 shrink-0 items-center justify-center text-foreground">
+                        <ServiceIcon service={data.icon} className="size-7" />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                        <p className="truncate text-[13px] leading-4 font-bold text-foreground" title={data.name}>
+                            {data.name}
+                        </p>
+                        <p className="mt-1 truncate font-mono text-[10px] leading-4 text-muted-foreground">
+                            {data.detail || (outgoing ? 'calls' : 'called by')}
+                        </p>
+                    </div>
+                </div>
+                <div
+                    className="flex h-[30px] items-center gap-1.5 border-t border-border bg-muted/50 px-3.5 text-[11px] font-semibold text-foreground"
+                    title={data.serverName ? `Runs on ${data.serverName}` : 'No server'}
+                >
+                    <span className="truncate">{data.serverName ?? 'No server'}</span>
+                    <span
+                        className="ml-auto shrink-0 text-[10.5px] font-semibold text-muted-foreground"
+                        style={cross ? { color: CROSS_VPS_COLOR } : undefined}
+                    >
+                        {KIND_LABEL[data.kind]}
+                    </span>
+                </div>
+            </div>
+            <Handle type="target" position={Position.Left} style={handleStyle('left')} />
+            <Handle type="source" position={Position.Right} style={handleStyle('right')} />
+        </div>
+    );
+}
+
+interface DashedEdgeData extends Record<string, unknown> {
+    kind?: ServiceDependency['kind'];
+    label?: string;
+    title?: string;
+}
+
 function DashedEdge({
     sourceX,
     sourceY,
@@ -316,7 +384,9 @@ function DashedEdge({
     targetY,
     selected,
     id,
+    data,
 }: {
+    data?: DashedEdgeData;
     sourceX: number;
     sourceY: number;
     targetX: number;
@@ -326,8 +396,9 @@ function DashedEdge({
 }) {
     const mx = (sourceX + targetX) / 2;
     const path = `M${sourceX} ${sourceY} C${mx} ${sourceY} ${mx} ${targetY} ${targetX} ${targetY}`;
-    const color = selected ? 'var(--primary)' : 'var(--muted-foreground)';
-    const opacity = selected ? 0.9 : 0.45;
+    const cross = data?.kind === 'cross_vps';
+    const color = selected ? 'var(--primary)' : cross ? CROSS_VPS_COLOR : 'var(--muted-foreground)';
+    const opacity = selected ? 0.9 : cross ? 0.8 : 0.45;
     return (
         <>
             <path d={path} fill="none" stroke="transparent" strokeWidth={14} className="react-flow__edge-interaction" />
@@ -356,6 +427,20 @@ function DashedEdge({
                 }}
                 markerEnd={`url(#ce-mk-${id})`}
             />
+            {data?.label && (
+                <EdgeLabelRenderer>
+                    <div
+                        title={data.title}
+                        style={{
+                            transform: `translate(-50%, -50%) translate(${mx}px, ${(sourceY + targetY) / 2}px)`,
+                            ...(cross ? { color: CROSS_VPS_COLOR, borderColor: CROSS_VPS_COLOR } : undefined),
+                        }}
+                        className="nodrag nopan pointer-events-auto absolute max-w-[180px] truncate rounded-md border border-border bg-card px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground"
+                    >
+                        {data.label}
+                    </div>
+                </EdgeLabelRenderer>
+            )}
         </>
     );
 }
@@ -365,6 +450,7 @@ const nodeTypes = {
     domain: DomainNode,
     cron: CronNode,
     backup: BackupNode,
+    dependency: DependencyNode,
 };
 const edgeTypes = { dashed: DashedEdge };
 
@@ -375,6 +461,7 @@ function buildGraph(
     domains: ServiceDomainItem[],
     schedules: ScheduleItem[],
     backups: ServiceBackupItem[],
+    dependencies: ServiceDependency[],
 ): { nodes: Node[]; edges: Edge[] } {
     const parsed = service.kind === 'compose' ? parseComposeServiceNames(pastedCompose(service)) : [];
     const services: ParsedComposeNode[] =
@@ -390,7 +477,7 @@ function buildGraph(
                       dependsOn: [],
                       envCount: 0,
                       volumes: [],
-                      ports: service.kind === 'database' ? [String(dbInternalPort(service.db_kind))] : [],
+                      ports: [],
                       containerPorts: [],
                   },
               ];
@@ -399,7 +486,7 @@ function buildGraph(
     const edges: Edge[] = [];
     const names = new Set(services.map((s) => s.name));
     const edgeKeys = new Set<string>();
-    const link = (source: string, target: string) => {
+    const link = (source: string, target: string, data?: DashedEdgeData) => {
         const key = `${source}->${target}`;
         if (edgeKeys.has(key)) return;
         edgeKeys.add(key);
@@ -409,6 +496,7 @@ function buildGraph(
             target,
             type: 'dashed',
             animated: true,
+            data,
         });
     };
     const attach = (raw?: string | null) => (raw && names.has(raw) ? raw : services[0].name);
@@ -433,7 +521,7 @@ function buildGraph(
             id,
             type: 'domain',
             position: { x: 0, y: 0 },
-            data: { host: d.host, port: d.port, https: d.https },
+            data: { host: d.host, https: d.https },
         });
         link(attach(d.service_name), id);
     });
@@ -468,6 +556,51 @@ function buildGraph(
         link(id, attach(c.service_name));
     });
 
+    // One card per neighbouring service and direction; every env variable that links them rides on its edge.
+    const neighbours = new Map<string, ServiceDependency[]>();
+    for (const dep of dependencies) {
+        const key = `${dep.direction}-${dep.service_id}`;
+        neighbours.set(key, [...(neighbours.get(key) ?? []), dep]);
+    }
+    for (const [key, deps] of neighbours) {
+        const [first] = deps;
+        const id = `dependency-${key}`;
+        const keys = deps.map((d) => d.env_key);
+        nodes.push({
+            id,
+            type: 'dependency',
+            position: { x: 0, y: 0 },
+            data: {
+                name: first.name,
+                serviceId: first.service_id,
+                icon: {
+                    kind: first.service_kind,
+                    name: first.name,
+                    db_kind: first.db_kind,
+                    image: first.image,
+                    repo_url: first.repo_url,
+                    template_id: first.template_id,
+                    template_logo: first.template_logo,
+                    runtime: first.runtime,
+                },
+                kind: first.kind,
+                direction: first.direction,
+                detail: first.protocol ?? '',
+                serverName: first.server_name,
+                status: first.status,
+                envKeys: keys,
+                serviceKind: first.service_kind,
+            },
+        });
+        const edge: DashedEdgeData = {
+            kind: first.kind,
+            label: keys.length > 1 ? `${keys[0]} +${keys.length - 1}` : keys[0],
+            title: `${KIND_LABEL[first.kind]} · ${keys.join(', ')}`,
+        };
+        if (first.direction === 'outgoing') link(services[0].name, id, edge);
+        else link(id, services[0].name, edge);
+    }
+
     const g = new dagre.graphlib.Graph();
     g.setGraph({
         rankdir: 'LR',
@@ -479,7 +612,7 @@ function buildGraph(
     g.setDefaultEdgeLabel(() => ({}));
     const size = (n: Node) => ({
         width: 260,
-        height: n.type === 'service' ? 150 : n.type === 'domain' ? 58 : 88,
+        height: n.type === 'service' ? 150 : n.type === 'domain' ? 58 : n.type === 'dependency' ? 90 : 88,
     });
     nodes.forEach((n) => g.setNode(n.id, size(n)));
     edges.forEach((e) => g.setEdge(e.source, e.target));
@@ -510,7 +643,7 @@ const LEGEND = [
     { icon: Clock, label: 'Schedule' },
 ];
 
-function Legend() {
+function Legend({ dependencies }: { dependencies: boolean }) {
     return (
         <div className="absolute top-3 left-4 z-5 flex items-center gap-3 rounded-lg border border-border bg-popover/85 px-3 py-1.5 text-[10.5px] text-muted-foreground backdrop-blur-[8px]">
             {LEGEND.map(({ icon: Icon, label }) => (
@@ -518,6 +651,22 @@ function Legend() {
                     <Icon className="size-3" aria-hidden="true" /> {label}
                 </div>
             ))}
+            {dependencies && (
+                <>
+                    <div className="flex items-center gap-[5px]">
+                        <span className="w-3 border-t border-dashed border-muted-foreground" aria-hidden="true" />{' '}
+                        Internal
+                    </div>
+                    <div className="flex items-center gap-[5px]" style={{ color: CROSS_VPS_COLOR }}>
+                        <span
+                            className="w-3 border-t border-dashed"
+                            style={{ borderColor: CROSS_VPS_COLOR }}
+                            aria-hidden="true"
+                        />{' '}
+                        Cross-VPS
+                    </div>
+                </>
+            )}
         </div>
     );
 }
@@ -528,6 +677,7 @@ interface MenuEntry {
     action?: () => void;
     dividerBefore?: boolean;
     destructive?: boolean;
+    disabled?: boolean;
 }
 
 function ContextMenu({
@@ -582,12 +732,13 @@ function ContextMenu({
                             {entry.dividerBefore && <div className="my-1 h-px bg-border" />}
                             <button
                                 type="button"
+                                disabled={entry.disabled}
                                 onClick={() => {
                                     entry.action?.();
                                     onClose();
                                 }}
                                 className={cn(
-                                    'flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-xs font-medium transition-colors',
+                                    'flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent',
                                     entry.destructive
                                         ? 'text-destructive hover:bg-destructive/10'
                                         : 'text-foreground hover:bg-muted',
@@ -612,6 +763,7 @@ interface ArchitectureCanvasProps {
     domains?: ServiceDomainItem[];
     schedules?: ScheduleItem[];
     backups?: ServiceBackupItem[];
+    dependencies?: ServiceDependency[];
     readOnly?: boolean;
     wrapperClassName?: string;
     onSelectNode?: (node: CanvasNode) => void;
@@ -621,6 +773,8 @@ interface ArchitectureCanvasProps {
     onAddBackup?: () => void;
     onOpenTerminal?: (composeService?: string) => void;
     onOpenLogs?: () => void;
+    onOpenDependencyLogs?: (serviceId: number) => void;
+    onOpenDependencyTerminal?: (serviceId: number) => void;
 }
 
 export type CanvasNode =
@@ -630,12 +784,17 @@ export type CanvasNode =
           name: string;
           image?: string;
       }
+    | { type: 'dependency'; serviceId: number; name: string }
     | { type: 'domain' | 'cron' | 'backup'; id: number };
 
 function canvasNode(node: Node): CanvasNode {
     if (node.type === 'service') {
         const { composeService, name, image } = node.data as ServiceNodeData;
         return { type: 'service', composeService, name, image };
+    }
+    if (node.type === 'dependency') {
+        const { serviceId, name } = node.data as DependencyNodeData;
+        return { type: 'dependency', serviceId, name };
     }
     // Attachment node ids are `<type>-<record id>`.
     return {
@@ -651,6 +810,7 @@ function CanvasInner({
     domains = [],
     schedules = [],
     backups = [],
+    dependencies = [],
     readOnly = false,
     onSelectNode,
     onDeleteNode,
@@ -659,6 +819,8 @@ function CanvasInner({
     onAddBackup,
     onOpenTerminal,
     onOpenLogs,
+    onOpenDependencyLogs,
+    onOpenDependencyTerminal,
 }: Omit<ArchitectureCanvasProps, 'wrapperClassName'>) {
     const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
     const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
@@ -683,14 +845,24 @@ function CanvasInner({
 
     const graphKey = JSON.stringify({
         s: [service.name, service.status, service.kind, service.image, pastedCompose(service), service.db_kind],
-        i: [service.repo_url, service.template_id, service.template_logo],
+        i: [service.repo_url, service.template_id, service.template_logo, service.runtime],
         d: domains.map((d) => [d.id, d.host, d.port, d.https, d.service_name]),
         c: schedules.map((c) => [c.id, c.name, c.cron_expression, c.service_name]),
         b: backups.map((b) => [b.id, b.name, b.volume_name, b.cron_expression]),
+        p: dependencies.map((d) => [
+            d.direction,
+            d.service_id,
+            d.name,
+            d.env_key,
+            d.kind,
+            d.server_name,
+            d.port,
+            d.status,
+        ]),
     });
 
     useEffect(() => {
-        const g = buildGraph(service, domains, schedules, backups);
+        const g = buildGraph(service, domains, schedules, backups, dependencies);
         // Status changes rebuild the graph, so nodes already on screen keep their position and measured size.
         setNodes((current) => {
             const onScreen = new Map(current.map((n) => [n.id, n]));
@@ -750,6 +922,26 @@ function CanvasInner({
     const menuItems = (node: Node): MenuEntry[] => {
         const target = canvasNode(node);
         const open = () => onSelectNode?.(target);
+        if (target.type === 'dependency') {
+            const dependency = dependencies.find((d) => d.service_id === target.serviceId);
+            const running = ['running', 'active', 'healthy', 'up'].includes((dependency?.status ?? '').toLowerCase());
+            return [
+                { icon: ExternalLink, label: 'Open Service', action: open },
+                {
+                    icon: ScrollText,
+                    label: 'View Logs',
+                    action: () => onOpenDependencyLogs?.(target.serviceId),
+                    disabled: !onOpenDependencyLogs || !dependency?.server_id,
+                    dividerBefore: true,
+                },
+                {
+                    icon: SquareTerminal,
+                    label: 'Open Terminal',
+                    action: () => onOpenDependencyTerminal?.(target.serviceId),
+                    disabled: !onOpenDependencyTerminal || !dependency?.server_id || !running,
+                },
+            ];
+        }
         if (target.type !== 'service') {
             const label = {
                 domain: 'Edit Domain',
@@ -861,7 +1053,7 @@ function CanvasInner({
                                 <Grid3x3 className="size-4" />
                             </button>
                         </Panel>
-                        <Legend />
+                        <Legend dependencies={dependencies.length > 0} />
                     </>
                 )}
             </ReactFlow>

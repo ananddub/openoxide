@@ -4,15 +4,17 @@ import { useDeploymentFallbackPolling } from '../hooks/useDeploymentFallbackPoll
 import { Head, router, useForm } from '@inertiajs/react';
 import {
     Box,
+    CheckSquare,
     ChevronDown,
+    CircleSlash,
     Database,
     KeyRound,
     Layers,
     Layers2,
     LayoutTemplate,
+    Package,
     Pencil,
     Plus,
-    Rocket,
     Search,
     Trash2,
 } from 'lucide-react';
@@ -25,14 +27,29 @@ import {
     VariablesSheetHeader,
 } from '../components/projects/VariablesSheetHeader';
 import { CreateServiceSheet, RESOURCE_PRESETS } from '../components/projects/CreateServiceSheet';
-import { ServiceCard } from '../components/projects/ServiceCard';
-import { liveStatus, sumUsage, useLiveContainers } from '../components/shared/liveContainers';
+import { ServiceCard, type ServiceCardData } from '../components/projects/ServiceCard';
+import { ServerTerminalModal } from '../components/lazy';
+import { terminalTarget } from '../components/shared/compose';
+import { type LiveContainer, liveStatus, sumUsage, useLiveContainers } from '../components/shared/liveContainers';
 import { statsFromService } from '../components/shared/serviceStats';
 import { useRetained } from '../hooks/useRetained';
 import { TemplateGallerySheet } from '../components/projects/TemplateGallerySheet';
 import { WizardField } from '../components/shared/StepTimeline';
 import { ServiceLogViewer } from '../components/services/ServiceLogViewer';
-import { FilterMenu, SearchInput } from '../components/ListKit';
+import { ConfirmDialog, ToolbarButton, ToolbarSearch } from '../components/ListKit';
+import {
+    type BulkAction,
+    BulkActionsBar,
+    SORT_OPTIONS,
+    type ServiceSort,
+    ServerFilter,
+    ServiceTypeFilter,
+    SortFilter,
+    StatusFilter,
+    serviceType,
+    sortServices,
+    useStoredChoice,
+} from '../components/projects/ServiceListControls';
 import { Button } from '../components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../components/ui/dropdown';
 import { SearchSelect } from '../components/ui/search-select';
@@ -43,6 +60,7 @@ import { ServiceIcon } from '../components/shared/ServiceIcon';
 import { GitSourceFields } from '../components/shared/GitSourceFields';
 import { DockerIcon } from '../components/icons/BrandLogos';
 import { registryOption, serverOption } from '../components/shared/ResourceIcons';
+import { iconOption } from '../components/shared/OptionIcons';
 
 type ServiceKind = 'app' | 'compose' | 'database';
 
@@ -71,6 +89,7 @@ interface ServiceItem {
     compose_type: string | null;
     template_id: string | null;
     template_logo: string | null;
+    runtime: string | null;
     db_kind: string | null;
     db_name: string | null;
     db_user: string | null;
@@ -99,6 +118,9 @@ interface ServerItem {
     id: number;
     name: string;
     host: string;
+    port: number;
+    username: string;
+    is_local?: boolean | null;
     status: string;
     os_info?: string | null;
 }
@@ -107,6 +129,10 @@ interface GitProviderItem {
     id: number;
     name: string;
     provider_type: string;
+    account_login?: string | null;
+    account_avatar_url?: string | null;
+    account_url?: string | null;
+    account_type?: string | null;
 }
 
 interface RegistryItem {
@@ -207,7 +233,15 @@ export default function ProjectShow({
     const { containersFor, feeds } = useLiveContainers(services.map((s) => s.server_id));
     const [selectedEnvId, setSelectedEnvId] = useState<number | null>(environments[0]?.id ?? null);
     const [searchQuery, setSearchQuery] = useState('');
-    const [typeFilter, setTypeFilter] = useState('all');
+    const [typeFilters, setTypeFilters] = useState<string[]>([]);
+    const [serverFilter, setServerFilter] = useState('all');
+    const [sort, setSort] = useStoredChoice<ServiceSort>(
+        'project-services-sort',
+        'newest',
+        SORT_OPTIONS.map((option) => option.value),
+    );
+    const [selectedIds, setSelectedIds] = useState<number[]>([]);
+    const [confirmBulk, setConfirmBulk] = useState<BulkAction | null>(null);
     const [statusFilter, setStatusFilter] = useState('all');
 
     // Create Service Wizard Sheet state
@@ -230,6 +264,8 @@ export default function ProjectShow({
 
     const [logsTarget, setLogsTarget] = useState<ServiceItem | null>(null);
     const shownLogs = useRetained(logsTarget);
+    const [terminalService, setTerminalTarget] = useState<ServiceCardData | null>(null);
+    const terminalServer = servers.find((s) => s.id === terminalService?.server_id) ?? null;
 
     const activeEnv = useMemo(
         () => environments.find((e) => e.id === selectedEnvId) ?? environments[0] ?? null,
@@ -253,13 +289,45 @@ export default function ProjectShow({
 
     const filteredServices = (() => {
         const q = searchQuery.trim().toLowerCase();
-        return liveServices.filter((s) => {
-            if (q && !s.name.toLowerCase().includes(q)) return false;
-            if (typeFilter !== 'all' && s.kind !== typeFilter) return false;
+        const matches = liveServices.filter((s) => {
+            if (q) {
+                const haystack = [s.name, s.image, s.repo_url, s.template_id, s.description]
+                    .filter(Boolean)
+                    .join(' ')
+                    .toLowerCase();
+                if (!haystack.includes(q)) return false;
+            }
+            if (typeFilters.length > 0 && !typeFilters.includes(serviceType(s))) return false;
+            if (
+                serverFilter === 'none'
+                    ? s.server_id !== null
+                    : serverFilter !== 'all' && s.server_id !== Number(serverFilter)
+            )
+                return false;
             if (statusFilter !== 'all' && s.status.toLowerCase() !== statusFilter) return false;
             return true;
         });
+        return sortServices(matches, sort);
     })();
+
+    const selectedServices = filteredServices.filter((s) => selectedIds.includes(s.id));
+    const toggleSelected = (service: { id: number }) =>
+        setSelectedIds((ids) =>
+            ids.includes(service.id) ? ids.filter((id) => id !== service.id) : [...ids, service.id],
+        );
+
+    const runBulk = (action: BulkAction) => {
+        const ids = selectedServices.map((s) => s.id);
+        const options = {
+            preserveScroll: true,
+            onSuccess: () => setSelectedIds([]),
+            onError: (errors: Record<string, string>) => toast.error(Object.values(errors)[0]),
+        };
+        if (action === 'delete') router.delete('/service-bulk-actions', { data: { ids }, ...options });
+        else router.post('/service-bulk-actions', { action, ids }, options);
+    };
+
+    const bulkNoun = selectedServices.length === 1 ? 'service' : 'services';
 
     const openCreateWizard = (kind: CreateOptionKind) => {
         if (kind === 'template') {
@@ -282,7 +350,7 @@ export default function ProjectShow({
         <>
             <Head title={project.name} />
             {feeds}
-            <div className="flex w-full flex-col gap-6">
+            <div className="flex w-full flex-1 flex-col gap-6">
                 {/* SectionHeader matching openoxide */}
                 <div className="flex flex-col gap-3 pb-1 sm:flex-row sm:items-center sm:justify-between">
                     <div className="min-w-0">
@@ -400,96 +468,90 @@ export default function ProjectShow({
                     </div>
 
                     <div className="flex min-w-0 flex-1 animate-in flex-col items-stretch gap-3 duration-200 fade-in sm:flex-row sm:items-center">
-                        <SearchInput
-                            className="sm:grow"
-                            placeholder="Search services..."
-                            value={searchQuery}
-                            onChange={(e) => setSearchQuery(e.target.value)}
-                        />
+                        <ToolbarSearch placeholder="Search services..." value={searchQuery} onChange={setSearchQuery} />
 
-                        <div className="flex shrink-0 items-center gap-2">
-                            <FilterMenu
-                                title="Service type"
-                                value={typeFilter}
-                                onChange={setTypeFilter}
-                                options={[
-                                    { value: 'all', label: 'All Types' },
-                                    {
-                                        value: 'app',
-                                        label: 'Applications',
-                                        icon: <Rocket className="size-4 text-muted-foreground" />,
-                                    },
-                                    {
-                                        value: 'compose',
-                                        label: 'Compose Stacks',
-                                        icon: <DockerIcon className="size-4" />,
-                                    },
-                                    {
-                                        value: 'database',
-                                        label: 'Databases',
-                                        icon: <Database className="size-4 text-muted-foreground" />,
-                                    },
-                                ]}
-                            />
-                            <FilterMenu
-                                title="Status"
-                                value={statusFilter}
-                                onChange={setStatusFilter}
-                                options={[
-                                    { value: 'all', label: 'All Status' },
-                                    {
-                                        value: 'running',
-                                        label: 'Running',
-                                        icon: <span className="size-2 rounded-full bg-emerald-500" />,
-                                    },
-                                    {
-                                        value: 'stopped',
-                                        label: 'Stopped',
-                                        icon: <span className="size-2 rounded-full bg-muted-foreground/50" />,
-                                    },
-                                ]}
-                            />
+                        <div className="flex shrink-0 flex-wrap items-center gap-2">
+                            <ServiceTypeFilter value={typeFilters} onChange={setTypeFilters} />
+                            <ServerFilter value={serverFilter} onChange={setServerFilter} servers={servers} />
+                            <StatusFilter value={statusFilter} onChange={setStatusFilter} />
+                            <SortFilter value={sort} onChange={setSort} />
+                            {filteredServices.length > 0 && selectedServices.length === 0 && (
+                                <ToolbarButton
+                                    icon={CheckSquare}
+                                    label="Select"
+                                    onClick={() => setSelectedIds(filteredServices.map((s) => s.id))}
+                                />
+                            )}
                         </div>
                     </div>
                 </div>
 
-                {/* Services Grid / Empty State */}
-                {envServices.length === 0 ? (
-                    <div className="flex flex-col items-center justify-center rounded-xl border bg-card py-20 backdrop-blur-[2px]">
-                        <Box className="mb-3 size-12 text-muted-foreground/45" />
-                        <h2 className="text-sm font-bold text-foreground">No services configured</h2>
-                        <p className="mt-1 text-xs text-muted-foreground">
-                            Deploy an application, compose stack, or database in {activeEnv?.name || 'this environment'}
-                            .
-                        </p>
-                        <Button
-                            onClick={() => openCreateWizard('app')}
-                            className="mt-4 h-9 gap-1.5 rounded-lg px-4 text-xs font-semibold shadow-lg shadow-primary/10"
-                        >
-                            <Plus className="size-3.5" />
-                            Create Your First Service
-                        </Button>
-                    </div>
-                ) : filteredServices.length === 0 ? (
-                    <div className="flex flex-col items-center justify-center rounded-xl border bg-card/40 py-16">
-                        <Search className="mb-2.5 size-8 text-muted-foreground/40" />
-                        <p className="text-xs font-semibold text-muted-foreground">No services match your filters</p>
-                    </div>
-                ) : (
-                    <div className="grid animate-in grid-cols-[repeat(auto-fill,minmax(min(100%,17rem),1fr))] gap-3 duration-200 fade-in">
-                        {filteredServices.map((srv) => (
-                            <ServiceCard
-                                key={`${srv.kind}-${srv.id}`}
-                                service={srv}
-                                servers={servers}
-                                containers={containersFor(srv)}
-                                stats={usageOf(srv)}
-                                onOpenLogs={(target) => setLogsTarget(target as ServiceItem)}
-                            />
-                        ))}
-                    </div>
+                {
+                    /* Services Grid / Empty State */ envServices.length === 0 ? (
+                        <div className="flex flex-col items-center justify-center rounded-xl border bg-card py-20 backdrop-blur-[2px]">
+                            <Box className="mb-3 size-12 text-muted-foreground/45" />
+                            <h2 className="text-sm font-bold text-foreground">No services configured</h2>
+                            <p className="mt-1 text-xs text-muted-foreground">
+                                Deploy an application, compose stack, or database in{' '}
+                                {activeEnv?.name || 'this environment'}.
+                            </p>
+                            <Button
+                                onClick={() => openCreateWizard('app')}
+                                className="mt-4 h-9 gap-1.5 rounded-lg px-4 text-xs font-semibold shadow-lg shadow-primary/10"
+                            >
+                                <Plus className="size-3.5" />
+                                Create Your First Service
+                            </Button>
+                        </div>
+                    ) : filteredServices.length === 0 ? (
+                        <div className="flex flex-col items-center justify-center rounded-xl border bg-card/40 py-16">
+                            <Search className="mb-2.5 size-8 text-muted-foreground/40" />
+                            <p className="text-xs font-semibold text-muted-foreground">
+                                No services match your filters
+                            </p>
+                        </div>
+                    ) : (
+                        <div className="grid animate-in grid-cols-[repeat(auto-fill,minmax(min(100%,17rem),1fr))] gap-3 duration-200 fade-in">
+                            {filteredServices.map((srv) => (
+                                <ServiceCard
+                                    key={`${srv.kind}-${srv.id}`}
+                                    service={srv}
+                                    servers={servers}
+                                    containers={containersFor(srv)}
+                                    stats={usageOf(srv)}
+                                    onOpenLogs={(target) => setLogsTarget(target as ServiceItem)}
+                                    onOpenTerminal={setTerminalTarget}
+                                    selected={selectedIds.includes(srv.id)}
+                                    selecting={selectedServices.length > 0}
+                                    onToggleSelect={toggleSelected}
+                                />
+                            ))}
+                        </div>
+                    )
+                }
+
+                {selectedServices.length > 0 && (
+                    <BulkActionsBar
+                        count={selectedServices.length}
+                        total={filteredServices.length}
+                        onSelectAll={() => setSelectedIds(filteredServices.map((s) => s.id))}
+                        onClear={() => setSelectedIds([])}
+                        onAction={(action) => (action === 'delete' ? setConfirmBulk(action) : runBulk(action))}
+                    />
                 )}
             </div>
+
+            <ConfirmDialog
+                open={confirmBulk === 'delete'}
+                onClose={() => setConfirmBulk(null)}
+                onConfirm={() => {
+                    setConfirmBulk(null);
+                    runBulk('delete');
+                }}
+                title={`Delete ${selectedServices.length} ${bulkNoun}?`}
+                description="They are removed from their servers and cannot be recovered."
+                confirmLabel="Delete"
+            />
 
             {/* Create Service Sheet */}
             <CreateServiceSheet
@@ -547,9 +609,15 @@ export default function ProjectShow({
                 />
             )}
 
+            <ServerTerminalModal
+                server={terminalServer}
+                container={terminalService ? terminalContainer(terminalService, containersFor(terminalService)) : null}
+                onClose={() => setTerminalTarget(null)}
+            />
+
             {/* Logs Sheet */}
             <Sheet open={!!logsTarget} onOpenChange={(o) => !o && setLogsTarget(null)}>
-                <SheetContent side="right" className="overflow-hidden p-0 sm:data-[side=right]:max-w-[760px]">
+                <SheetContent side="right" className="overflow-hidden p-0 sm:data-[side=right]:max-w-[920px]">
                     <SheetHeader className="gap-2.5 pr-14">
                         <SheetTitle className="flex items-center gap-2">
                             {shownLogs && <ServiceIcon service={shownLogs} />}
@@ -569,6 +637,12 @@ export default function ProjectShow({
             </Sheet>
         </>
     );
+}
+
+function terminalContainer(service: ServiceCardData, live: LiveContainer[] | null) {
+    const target = terminalTarget(service);
+    const running = service.kind === 'compose' ? (live ?? []).flatMap((c) => (c.service ? [c.service] : [])) : [];
+    return running.length > 0 ? { ...target, composeServices: running } : target;
 }
 
 type EditServiceProps = {
@@ -707,10 +781,7 @@ function EditServiceForm({
                             value={form.data.environment_id || 'none'}
                             onValueChange={(v) => form.setData('environment_id', v === 'none' ? '' : v)}
                             searchable
-                            options={environments.map((ev) => ({
-                                value: String(ev.id),
-                                label: ev.name,
-                            }))}
+                            options={environments.map((ev) => iconOption(String(ev.id), ev.name, Layers))}
                         />
                     </WizardField>
                     <WizardField label="Server">
@@ -720,7 +791,7 @@ function EditServiceForm({
                             searchPlaceholder="Search servers…"
                             value={form.data.server_id}
                             onValueChange={(v) => form.setData('server_id', v)}
-                            options={[{ value: 'none', label: 'No server' }, ...servers.map(serverOption)]}
+                            options={[iconOption('none', 'No server', CircleSlash), ...servers.map(serverOption)]}
                         />
                     </WizardField>
                 </div>
@@ -845,7 +916,10 @@ function EditServiceForm({
                                     searchPlaceholder="Search registries…"
                                     value={form.data.registry_id || 'none'}
                                     onValueChange={(v) => form.setData('registry_id', v === 'none' ? '' : v)}
-                                    options={[{ value: 'none', label: 'Default' }, ...registries.map(registryOption)]}
+                                    options={[
+                                        iconOption('none', 'Default', Package),
+                                        ...registries.map(registryOption),
+                                    ]}
                                 />
                             </WizardField>
                             <WizardField label="Dockerfile">

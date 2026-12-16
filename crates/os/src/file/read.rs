@@ -51,6 +51,7 @@ impl<'a> FileReadBuilder<'a> {
             let mut args = vec![
                 format!("if={}", self.path),
                 "bs=65536".to_owned(),
+                "status=none".to_owned(),
                 "iflag=skip_bytes,count_bytes".to_owned(),
                 format!("skip={}", self.from_byte),
             ];

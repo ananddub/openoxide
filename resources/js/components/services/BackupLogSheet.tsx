@@ -9,7 +9,7 @@ export function BackupLogSheet({ backup, onClose }: { backup: ServiceBackupItem 
 
     return (
         <Sheet open={!!backup} onOpenChange={(open) => !open && onClose()}>
-            <SheetContent side="right" className="sm:data-[side=right]:max-w-[760px]">
+            <SheetContent side="right" className="sm:data-[side=right]:max-w-[920px]">
                 <SheetHeader>
                     <SheetTitle>Last run — {shown?.name}</SheetTitle>
                     <SheetDescription>

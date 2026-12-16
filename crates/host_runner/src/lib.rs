@@ -1,5 +1,6 @@
 pub mod abi;
 pub mod capabilities;
+pub mod metrics;
 pub mod modules;
 pub mod pty;
 pub mod sandbox;

@@ -17,6 +17,7 @@ pub struct GithubManifestConversion {
     pub client_secret: Option<String>,
     pub pem: Option<String>,
     pub webhook_secret: Option<String>,
+    pub owner: Option<GithubAccount>,
 }
 
 pub fn setting<'a>(config: &'a BTreeMap<String, String>, key: &str) -> Option<&'a str> {
@@ -137,6 +138,47 @@ struct Installation {
 #[derive(Deserialize)]
 struct InstallationToken {
     token: String,
+}
+
+/// The GitHub user or organization a token or App installation acts for.
+#[derive(Deserialize)]
+pub struct GithubAccount {
+    pub login: String,
+    pub avatar_url: Option<String>,
+    pub html_url: Option<String>,
+    #[serde(rename = "type")]
+    pub kind: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct AccountInstallation {
+    account: Option<GithubAccount>,
+}
+
+pub async fn github_account(url: Option<&str>, cfg: &BTreeMap<String, String>) -> Result<GithubAccount, String> {
+    let api = github_api_base(url)?;
+    if let Some(token) = setting(cfg, "access_token") {
+        return github_json(client::get(format!("{api}/user")), token).await;
+    }
+
+    let jwt = github_app_jwt(cfg)?;
+    let installation = match configured_installation(cfg)? {
+        Some(id) => {
+            github_json::<AccountInstallation>(client::get(format!("{api}/app/installations/{id}")), &jwt).await?
+        }
+        None => {
+            let request = client::get(format!("{api}/app/installations")).query([("per_page", 1)]);
+            github_json::<Vec<AccountInstallation>>(request, &jwt)
+                .await?
+                .into_iter()
+                .next()
+                .ok_or("Install the GitHub App on an account or organization first.")?
+        }
+    };
+
+    installation
+        .account
+        .ok_or_else(|| "GitHub did not return the installation account.".to_string())
 }
 
 pub async fn github_repository_installation(api: &str, jwt: &str, repository: &str) -> Result<u64, String> {

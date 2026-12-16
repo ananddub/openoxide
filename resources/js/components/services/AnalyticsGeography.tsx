@@ -1,5 +1,6 @@
 import { lazy, Suspense, useState } from 'react';
 import { cn } from '../../lib/utils';
+import { SlidingGroup } from '../ListKit';
 import { countryColors, countryName, flag, isCountryCode, share, type Ranked } from './analyticsFormat';
 
 // The outlines are ~130 kB, so only this panel pays for them.
@@ -32,24 +33,23 @@ export function AnalyticsGeography({
                     <p className="text-[11px] text-muted-foreground">Where requests come from</p>
                 </div>
                 {regions.length > 0 && (
-                    <div className="flex rounded-lg border border-border p-0.5">
+                    <SlidingGroup activeKey={view} className="flex rounded-lg border border-border p-0.5">
                         {(['countries', 'regions'] as const).map((option) => (
                             <button
                                 key={option}
                                 type="button"
                                 aria-pressed={view === option}
+                                data-active={view === option}
                                 onClick={() => setView(option)}
                                 className={cn(
-                                    'cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium capitalize',
-                                    view === option
-                                        ? 'bg-muted text-foreground'
-                                        : 'text-muted-foreground hover:text-foreground',
+                                    'relative z-10 cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium capitalize transition-colors duration-200 outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
+                                    view === option ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
                                 )}
                             >
                                 {option}
                             </button>
                         ))}
-                    </div>
+                    </SlidingGroup>
                 )}
             </header>
             <div className="grid @3xl:grid-cols-[minmax(0,1fr)_19rem]">

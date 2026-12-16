@@ -1,16 +1,18 @@
 import { useForm } from '@inertiajs/react';
-import { Box, Check, ChevronRight, Database, Layers2 } from 'lucide-react';
+import { Box, Check, ChevronRight, Database, Dices, Eye, EyeOff, Layers2 } from 'lucide-react';
 import { type ComponentType, type CSSProperties, type FormEvent, type ReactNode, useState } from 'react';
+import { generateDatabasePassword } from '../../lib/databaseUrl';
 import { defaultServerId } from '../../lib/servers';
 import { cn } from '../../lib/utils';
 import { LibsqlIcon, MariadbIcon, MongodbIcon, MysqlIcon, PostgresqlIcon, RedisIcon } from '../icons/BrandLogos';
+import { ComposeTypePicker } from '../shared/ComposeTypePicker';
 import { FormErrors } from '../shared/FormErrors';
 import { StepTimeline, WizardField } from '../shared/StepTimeline';
 import { Button } from '../ui/button';
 import { INPUT_SURFACE_CLS, Input } from '../ui/input';
 import { SearchSelect } from '../ui/search-select';
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '../ui/sheet';
-import { type EnvRow, EnvRowsCard, serializeEnv } from './EnvRowsCard';
+import { Switch } from '../ui/switch';
 import { ServerOptionIcon } from '../OsLogo';
 
 type ServiceKind = 'app' | 'compose' | 'database';
@@ -43,7 +45,7 @@ const DB_KINDS: {
     {
         id: 'postgres',
         label: 'PostgreSQL',
-        image: 'postgres:17',
+        image: 'postgres:18',
         port: 5432,
         accent: '#3b82f6',
         icon: PostgresqlIcon,
@@ -67,7 +69,7 @@ const DB_KINDS: {
     {
         id: 'mongodb',
         label: 'MongoDB',
-        image: 'mongo:7',
+        image: 'mongo:8',
         port: 27017,
         accent: '#10b981',
         icon: MongodbIcon,
@@ -75,7 +77,7 @@ const DB_KINDS: {
     {
         id: 'redis',
         label: 'Redis',
-        image: 'redis:7',
+        image: 'redis:8',
         port: 6379,
         accent: '#ef4444',
         icon: RedisIcon,
@@ -108,6 +110,11 @@ const SIZES = [
 ];
 
 const MONO_CLS = 'font-mono';
+
+const SQLD_NODES = [
+    { id: 'primary', label: 'Primary' },
+    { id: 'replica', label: 'Replica' },
+];
 
 export function Disclosure({ title, hint, children }: { title: string; hint: string; children: ReactNode }) {
     return (
@@ -142,7 +149,6 @@ export function CreateServiceSheet({
     onClose,
     kind,
     environments,
-    vaultProviders,
     ...props
 }: CreateProps & {
     kind: ServiceKind;
@@ -156,12 +162,7 @@ export function CreateServiceSheet({
         <Sheet open={open} onOpenChange={(o) => !o && onClose()}>
             <SheetContent>
                 {kind === 'database' ? (
-                    <CreateDatabaseForm
-                        {...props}
-                        onClose={onClose}
-                        environments={environments}
-                        vaultProviders={vaultProviders}
-                    />
+                    <CreateDatabaseForm {...props} onClose={onClose} environments={environments} />
                 ) : (
                     <CreateSimpleForm {...props} onClose={onClose} kind={kind} />
                 )}
@@ -205,21 +206,23 @@ function CreateSimpleForm({
     activeEnv,
     servers,
     onClose,
-}: Omit<CreateProps, 'open'> & { kind: keyof typeof SIMPLE_KINDS }) {
+}: Omit<CreateProps, 'open'> & { kind: 'app' | 'compose' }) {
     const meta = SIMPLE_KINDS[kind];
     const form = useForm({
         server_id: defaultServerId(servers),
         name: '',
         description: '',
+        compose_type: 'DOCKER-COMPOSE',
     });
     const { data, setData } = form;
 
     const submit = (e: FormEvent) => {
         e.preventDefault();
-        form.transform((d) => ({
+        form.transform(({ compose_type, ...d }) => ({
             ...d,
             kind,
             ...(kind === 'app' ? { build_type: 'RAILPACK' } : {}),
+            ...(kind === 'compose' ? { compose_type } : {}),
             environment_id: activeEnv?.id ?? null,
             server_id: d.server_id ? Number(d.server_id) : null,
         }));
@@ -256,6 +259,9 @@ function CreateSimpleForm({
                         value={data.server_id}
                         onValueChange={(v) => setData('server_id', v)}
                     />
+                    {kind === 'compose' && (
+                        <ComposeTypePicker value={data.compose_type} onChange={(v) => setData('compose_type', v)} />
+                    )}
                     <WizardField label="Description" htmlFor="service-description" optional>
                         <textarea
                             id="service-description"
@@ -288,34 +294,39 @@ function CreateDatabaseForm({
     activeEnv,
     environments,
     servers,
-    vaultProviders,
     onClose,
 }: Omit<CreateProps, 'open'> & {
     environments: Named[];
-    vaultProviders: Named[];
 }) {
     const [stepIdx, setStepIdx] = useState(0);
     const [reached, setReached] = useState(0);
     const [plan, setPlan] = useState('small');
     const [customCpu, setCustomCpu] = useState('');
     const [customMem, setCustomMem] = useState('');
-    const [envRows, setEnvRows] = useState<EnvRow[]>([]);
     const [nameEdited, setNameEdited] = useState(false);
+    const [showPassword, setShowPassword] = useState(false);
 
     const form = useForm({
         environment_id: String(activeEnv?.id ?? environments[0]?.id ?? ''),
         server_id: defaultServerId(servers),
         name: '',
-        description: '',
         db_kind: '',
         db_name: 'app_db',
         db_user: 'admin',
         db_password: '',
+        sqld_node: 'primary',
+        sqld_primary_url: '',
+        enable_namespaces: false,
         image: '',
         port: '',
-        env_vars: '',
     });
     const { data, setData } = form;
+    const hasDbName = data.db_kind !== 'redis' && data.db_kind !== 'libsql';
+    const hasDbUser = data.db_kind !== 'redis';
+    const activeNodeIndex = Math.max(
+        0,
+        SQLD_NODES.findIndex((n) => n.id === data.sqld_node),
+    );
 
     const engine = DB_KINDS.find((k) => k.id === data.db_kind);
     const defaultPort = engine?.port ?? 5432;
@@ -345,14 +356,6 @@ function CreateDatabaseForm({
         goTo(1);
     };
 
-    const updateEnvRows = (updater: (prev: EnvRow[]) => EnvRow[]) => {
-        setEnvRows((prev) => {
-            const next = updater(prev);
-            setData('env_vars', serializeEnv(next));
-            return next;
-        });
-    };
-
     const submit = (e: FormEvent) => {
         e.preventDefault();
         if (!canContinue) return;
@@ -369,6 +372,7 @@ function CreateDatabaseForm({
             environment_id: d.environment_id ? Number(d.environment_id) : null,
             server_id: d.server_id ? Number(d.server_id) : null,
             port: d.port.trim() ? Number(d.port) : defaultPort,
+            sqld_primary_url: d.sqld_node === 'replica' ? d.sqld_primary_url.trim() : '',
             cpu_limit: preset?.cpu ?? (custom ? customCpu.trim() : ''),
             memory_limit: preset?.mem ?? (custom ? customMem.trim() : ''),
         }));
@@ -417,10 +421,10 @@ function CreateDatabaseForm({
                                             onClick={() => pickEngine(k)}
                                             style={{ '--accent': k.accent } as CSSProperties}
                                             className={cn(
-                                                'group relative flex h-24 cursor-pointer items-center justify-center overflow-hidden rounded-xl border bg-card transition-all duration-200 outline-none focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.97]',
+                                                'group relative flex h-24 cursor-pointer items-center justify-center overflow-hidden rounded-xl border bg-card transition-all duration-200 outline-none focus-visible:ring-2 focus-visible:ring-ring',
                                                 selected
                                                     ? 'border-[color:var(--accent)] shadow-[0_0_0_1px_var(--accent),0_6px_20px_-8px_var(--accent)]'
-                                                    : 'hover:-translate-y-0.5 hover:border-[color:color-mix(in_srgb,var(--accent)_45%,transparent)]',
+                                                    : 'hover:border-[color:color-mix(in_srgb,var(--accent)_55%,transparent)]',
                                             )}
                                         >
                                             <span
@@ -430,7 +434,7 @@ function CreateDatabaseForm({
                                                     selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100',
                                                 )}
                                             />
-                                            <k.icon className="relative size-11 transition-transform duration-200 group-hover:scale-110" />
+                                            <k.icon className="relative size-11 transition-transform duration-200 ease-out group-hover:scale-110 motion-reduce:transition-none" />
                                             {selected && (
                                                 <span
                                                     aria-hidden
@@ -502,7 +506,7 @@ function CreateDatabaseForm({
                         )}
 
                         {last && (
-                            <div className="flex flex-col gap-4">
+                            <div className="flex flex-col gap-6">
                                 <WizardField label="Name" required>
                                     <Input
                                         autoFocus
@@ -517,81 +521,164 @@ function CreateDatabaseForm({
                                     />
                                 </WizardField>
 
-                                {data.db_kind !== 'redis' && data.db_kind !== 'libsql' && (
-                                    <div className="grid grid-cols-2 gap-3">
-                                        <WizardField label="Database name">
+                                {data.db_kind === 'libsql' && (
+                                    <section className="flex flex-col gap-3">
+                                        <h3 className="text-xs font-semibold text-foreground">Node</h3>
+                                        <div
+                                            role="radiogroup"
+                                            aria-label="Node"
+                                            className="relative grid grid-cols-2 rounded-lg border bg-muted/30 p-1"
+                                        >
+                                            <span
+                                                aria-hidden="true"
+                                                className="pointer-events-none absolute inset-y-1 left-1 rounded-md bg-background shadow-sm ring-1 ring-border transition-transform duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none"
+                                                style={{
+                                                    width: 'calc((100% - 0.5rem) / 2)',
+                                                    transform: `translateX(${activeNodeIndex * 100}%)`,
+                                                }}
+                                            />
+                                            {SQLD_NODES.map((n) => (
+                                                <button
+                                                    key={n.id}
+                                                    type="button"
+                                                    role="radio"
+                                                    aria-checked={data.sqld_node === n.id}
+                                                    onClick={() => setData('sqld_node', n.id)}
+                                                    className={cn(
+                                                        'relative z-10 cursor-pointer rounded-md px-2 py-1.5 text-[13px] font-medium transition-colors duration-200 outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
+                                                        data.sqld_node === n.id
+                                                            ? 'text-foreground'
+                                                            : 'text-muted-foreground hover:text-foreground',
+                                                    )}
+                                                >
+                                                    {n.label}
+                                                </button>
+                                            ))}
+                                        </div>
+                                        {data.sqld_node === 'replica' && (
+                                            <WizardField label="Primary URL" required>
+                                                <Input
+                                                    required
+                                                    placeholder="http://primary:5001"
+                                                    value={data.sqld_primary_url}
+                                                    onChange={(e) => setData('sqld_primary_url', e.target.value)}
+                                                    className={MONO_CLS}
+                                                />
+                                            </WizardField>
+                                        )}
+                                        <div className="flex items-center justify-between gap-4 rounded-lg border px-3 py-2.5">
+                                            <div className="flex min-w-0 flex-col">
+                                                <span className="text-[13px] font-medium text-foreground">
+                                                    Enable namespaces
+                                                </span>
+                                                <span className="text-xs text-muted-foreground">
+                                                    Host multiple isolated databases in one instance.
+                                                </span>
+                                            </div>
+                                            <Switch
+                                                aria-label="Enable namespaces"
+                                                checked={data.enable_namespaces}
+                                                onCheckedChange={(v) => setData('enable_namespaces', v)}
+                                            />
+                                        </div>
+                                    </section>
+                                )}
+
+                                <section className="flex flex-col gap-3">
+                                    <h3 className="text-xs font-semibold text-foreground">Credentials</h3>
+                                    <div
+                                        className={cn(
+                                            'grid grid-cols-1 gap-3',
+                                            hasDbName && hasDbUser && 'sm:grid-cols-2',
+                                        )}
+                                    >
+                                        {hasDbName && (
+                                            <WizardField label="Database name">
+                                                <Input
+                                                    value={data.db_name}
+                                                    onChange={(e) => setData('db_name', e.target.value)}
+                                                />
+                                            </WizardField>
+                                        )}
+                                        {hasDbUser && (
+                                            <WizardField label="Database user">
+                                                <Input
+                                                    value={data.db_user}
+                                                    onChange={(e) => setData('db_user', e.target.value)}
+                                                />
+                                            </WizardField>
+                                        )}
+                                        <div className={cn(hasDbName && hasDbUser && 'sm:col-span-2')}>
+                                            <WizardField label="Password">
+                                                <div className="relative">
+                                                    <Input
+                                                        type={showPassword ? 'text' : 'password'}
+                                                        autoComplete="new-password"
+                                                        placeholder={
+                                                            data.db_kind === 'libsql'
+                                                                ? 'Blank for no authentication'
+                                                                : data.db_kind === 'redis' || data.db_kind === 'mongodb'
+                                                                  ? undefined
+                                                                  : 'Blank to generate one'
+                                                        }
+                                                        value={data.db_password}
+                                                        onChange={(e) => setData('db_password', e.target.value)}
+                                                        className={cn(MONO_CLS, 'pr-16')}
+                                                    />
+                                                    <div className="absolute top-1/2 right-1.5 flex -translate-y-1/2 items-center gap-0.5">
+                                                        <button
+                                                            type="button"
+                                                            title="Generate random password"
+                                                            aria-label="Generate random password"
+                                                            onClick={() =>
+                                                                setData('db_password', generateDatabasePassword())
+                                                            }
+                                                            className="flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"
+                                                        >
+                                                            <Dices className="size-3.5" />
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            title={showPassword ? 'Hide password' : 'Show password'}
+                                                            aria-label={
+                                                                showPassword ? 'Hide password' : 'Show password'
+                                                            }
+                                                            onClick={() => setShowPassword((v) => !v)}
+                                                            className="flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"
+                                                        >
+                                                            {showPassword ? (
+                                                                <EyeOff className="size-3.5" />
+                                                            ) : (
+                                                                <Eye className="size-3.5" />
+                                                            )}
+                                                        </button>
+                                                    </div>
+                                                </div>
+                                            </WizardField>
+                                        </div>
+                                    </div>
+                                </section>
+
+                                <section className="flex flex-col gap-3">
+                                    <h3 className="text-xs font-semibold text-foreground">Container</h3>
+                                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_8rem]">
+                                        <WizardField label="Docker image">
                                             <Input
-                                                value={data.db_name}
-                                                onChange={(e) => setData('db_name', e.target.value)}
+                                                value={data.image}
+                                                onChange={(e) => setData('image', e.target.value)}
+                                                className={MONO_CLS}
                                             />
                                         </WizardField>
-                                        <WizardField label="Database user">
+                                        <WizardField label="Port">
                                             <Input
-                                                value={data.db_user}
-                                                onChange={(e) => setData('db_user', e.target.value)}
+                                                type="number"
+                                                placeholder={String(defaultPort)}
+                                                value={data.port}
+                                                onChange={(e) => setData('port', e.target.value)}
                                             />
                                         </WizardField>
                                     </div>
-                                )}
-                                {data.db_kind !== 'libsql' && (
-                                    <WizardField label="Password">
-                                        <Input
-                                            type="password"
-                                            autoComplete="new-password"
-                                            placeholder={
-                                                data.db_kind === 'redis' || data.db_kind === 'mongodb'
-                                                    ? undefined
-                                                    : 'Leave blank to generate one'
-                                            }
-                                            value={data.db_password}
-                                            onChange={(e) => setData('db_password', e.target.value)}
-                                        />
-                                    </WizardField>
-                                )}
-                                <div className="grid grid-cols-[1fr_7rem] gap-3">
-                                    <WizardField label="Docker image">
-                                        <Input
-                                            value={data.image}
-                                            onChange={(e) => setData('image', e.target.value)}
-                                            className={MONO_CLS}
-                                        />
-                                    </WizardField>
-                                    <WizardField label="Port">
-                                        <Input
-                                            type="number"
-                                            placeholder={String(defaultPort)}
-                                            value={data.port}
-                                            onChange={(e) => setData('port', e.target.value)}
-                                        />
-                                    </WizardField>
-                                </div>
-
-                                <Disclosure
-                                    title="Environment variables"
-                                    hint={envRows.length ? `${envRows.length} added` : 'None'}
-                                >
-                                    <EnvRowsCard
-                                        rows={envRows}
-                                        onRowsChange={updateEnvRows}
-                                        fileName={`${data.name.trim() || 'database'}.env`}
-                                    />
-                                    {vaultProviders.length > 0 && (
-                                        <p className="text-xs text-muted-foreground">
-                                            Vault secrets syntax supported: KEY=vault://secret/path
-                                        </p>
-                                    )}
-                                </Disclosure>
-
-                                <Disclosure title="Description" hint={data.description || 'Optional'}>
-                                    <textarea
-                                        rows={2}
-                                        aria-label="Description"
-                                        placeholder="What is this service for?"
-                                        value={data.description}
-                                        onChange={(e) => setData('description', e.target.value)}
-                                        className={cn(INPUT_SURFACE_CLS, 'h-auto')}
-                                    />
-                                </Disclosure>
+                                </section>
                             </div>
                         )}
                     </StepTimeline>

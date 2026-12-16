@@ -4,8 +4,11 @@
 //! and tested without a host, then run through any `CommandExecutor`. Fetching the source and
 //! running the image belong to the caller.
 
+use crate::lines::LineSplitter;
 use os::OsCli;
-use os::exec::{ArgBuilder, CommandExecutor, ExecError, ExecOutput, ExecResult};
+use os::docker::BuildProgress;
+use os::exec::{ArgBuilder, CommandExecutor, ExecError, ExecExitStatus, ExecOutput, ExecResult, ExecStreamEvent};
+use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 const NIXPACKS_VERSION: &str = "1.41.0";
@@ -174,7 +177,9 @@ impl Build {
 
     fn docker_build(&self, dockerfile: &str) -> ArgBuilder {
         let mut args = ArgBuilder::cmd(&["image", "build"]);
-        args.pair("--file", dockerfile).pair("--tag", &self.image);
+        args.pair("--file", dockerfile)
+            .pair("--tag", &self.image)
+            .pair("--progress", BuildProgress::Plain.as_str());
         args
     }
 
@@ -206,14 +211,77 @@ impl Plan {
         Ok(outputs)
     }
 
-    /// Like [`run`](Self::run), forwarding each command's output as it finishes so earlier steps
-    /// are kept if a later command fails.
+    /// Like [`run`](Self::run), forwarding each command's output when it finishes so earlier
+    /// steps are kept if a later command fails. Use [`run_streamed`](Self::run_streamed) to see
+    /// output while a command is still running.
     pub async fn run_with(
         &self,
         executor: &CommandExecutor,
         cancel: &CancellationToken,
         mut on_output: impl FnMut(ExecOutput),
     ) -> ExecResult<()> {
+        self.prepare(executor, cancel).await?;
+        for command in &self.commands {
+            let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+            let status = command
+                .stream(executor, cancel, |event| match event {
+                    ExecStreamEvent::Stdout(bytes) => stdout.extend(bytes),
+                    ExecStreamEvent::Stderr(bytes) => stderr.extend(bytes),
+                })
+                .await?;
+            let output = ExecOutput {
+                status,
+                stdout: String::from_utf8_lossy(&stdout).into_owned(),
+                stderr: String::from_utf8_lossy(&stderr).into_owned(),
+            };
+            if !output.success() {
+                return Err(ExecError::CommandFailed {
+                    code: output.status.code(),
+                    stderr: output.combined_output(),
+                });
+            }
+            on_output(output);
+        }
+        Ok(())
+    }
+
+    /// Runs the plan like [`run_with`](Self::run_with) but calls `on_line` for each clean output
+    /// line (progress redraws collapsed, ANSI removed) while the command is still running.
+    pub async fn run_streamed(
+        &self,
+        executor: &CommandExecutor,
+        cancel: &CancellationToken,
+        mut on_line: impl FnMut(&str),
+    ) -> ExecResult<()> {
+        self.prepare(executor, cancel).await?;
+        for command in &self.commands {
+            let (mut out, mut err) = (LineSplitter::new(), LineSplitter::new());
+            let mut tail = std::collections::VecDeque::with_capacity(ERROR_TAIL_LINES);
+            let mut emit = |line: String| {
+                on_line(&line);
+                if tail.len() == ERROR_TAIL_LINES {
+                    tail.pop_front();
+                }
+                tail.push_back(line);
+            };
+            let status = command
+                .stream(executor, cancel, |event| match event {
+                    ExecStreamEvent::Stdout(bytes) => out.push(&bytes).into_iter().for_each(&mut emit),
+                    ExecStreamEvent::Stderr(bytes) => err.push(&bytes).into_iter().for_each(&mut emit),
+                })
+                .await?;
+            out.finish().into_iter().chain(err.finish()).for_each(&mut emit);
+            if !status.success() {
+                return Err(ExecError::CommandFailed {
+                    code: status.code(),
+                    stderr: tail.into_iter().collect::<Vec<_>>().join("\n"),
+                });
+            }
+        }
+        Ok(())
+    }
+
+    async fn prepare(&self, executor: &CommandExecutor, cancel: &CancellationToken) -> ExecResult<()> {
         // The gRPC host runs the tools from its toolbox and has no shell to install them with.
         if let Some(tool) = self.tool.filter(|_| !matches!(executor, CommandExecutor::Agent(_))) {
             tokio_util::future::FutureExt::with_cancellation_token(tool.ensure(executor), cancel)
@@ -225,21 +293,49 @@ impl Plan {
                 .run_with_stdin_cancelled("tee", [path], content.as_bytes(), cancel)
                 .await?;
         }
-        for command in &self.commands {
-            let output = if command.env.is_empty() {
-                executor.run_cancelled(command.program, &command.args, cancel).await?
-            } else {
-                let args = command.env.iter().map(|(key, value)| format!("{key}={value}"));
-                let args = args
-                    .chain([command.program.to_string()])
-                    .chain(command.args.iter().cloned());
-                executor.run_cancelled("env", args, cancel).await?
-            };
-            on_output(output);
-        }
         Ok(())
     }
 }
+
+impl Command {
+    /// Runs the command, handing each output chunk to `on_event` as it arrives.
+    async fn stream(
+        &self,
+        executor: &CommandExecutor,
+        cancel: &CancellationToken,
+        mut on_event: impl FnMut(ExecStreamEvent),
+    ) -> ExecResult<ExecExitStatus> {
+        let (sender, mut receiver) = mpsc::channel(256);
+        let run = async {
+            let result = if self.env.is_empty() {
+                executor
+                    .run_stream_cancelled(self.program, &self.args, sender, cancel)
+                    .await
+            } else {
+                let vars = self.env.iter().map(|(key, value)| format!("{key}={value}"));
+                let args = vars.chain([self.program.to_string()]).chain(self.args.iter().cloned());
+                executor.run_stream_cancelled("env", args, sender, cancel).await
+            };
+            // Local and SSH executors fail non-zero exits themselves; callers format the error
+            // from the streamed lines, so report just the status here.
+            match result {
+                Err(ExecError::CommandFailed { code, .. }) => Ok(code),
+                Ok(status) => Ok(status.code()),
+                Err(error) => Err(error),
+            }
+            .map(|code| code.map_or(ExecExitStatus::Agent(-1), ExecExitStatus::Agent))
+        };
+        let drain = async {
+            while let Some(event) = receiver.recv().await {
+                on_event(event);
+            }
+        };
+        let (status, ()) = tokio::join!(run, drain);
+        status
+    }
+}
+
+const ERROR_TAIL_LINES: usize = 20;
 
 impl Tool {
     fn program(self) -> &'static str {

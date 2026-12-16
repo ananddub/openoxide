@@ -15,7 +15,9 @@ import {
     type LucideIcon,
     Network,
 } from 'lucide-react';
+import { router } from '@inertiajs/react';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { useDeploymentLogs } from '../../hooks/useDeploymentFallbackPolling';
 import { cn } from '../../lib/utils';
 import { formatBytes, formatCpu, memoryCap, statsFromService } from '../shared/serviceStats';
 import { parseComposeServiceNames, pastedCompose } from '../shared/compose';
@@ -24,6 +26,7 @@ import {
     type DeploymentItem,
     type ScheduleItem,
     type ServiceBackupItem,
+    type ServiceDependency,
     type ServiceDetail,
     type ServiceDomainItem,
     dbInternalPort,
@@ -160,6 +163,9 @@ function BuildLogsSection({ deployments }: { deployments: DeploymentItem[] }) {
     const latest = deployments[0] ?? null;
     const tone = latest ? deploymentTone(latest.status) : null;
     const active = tone === 'queued' || tone === 'running';
+    const logs = useDeploymentLogs({ id: latest?.id ?? 0, logs: latest?.logs }, active, () =>
+        router.reload({ only: ['deployments', 'service'] }),
+    );
     const [open, setOpen] = useState(active);
     const seen = useRef({ id: latest?.id, tone });
 
@@ -201,7 +207,7 @@ function BuildLogsSection({ deployments }: { deployments: DeploymentItem[] }) {
             {open && (
                 <LogViewer
                     key={latest?.id}
-                    logs={latest?.logs}
+                    logs={logs}
                     live={latest ? TONE_STYLE[deploymentTone(latest.status)].pulse : false}
                     emptyText="Build logs will appear here after the first deployment."
                     className="border-t border-border"
@@ -217,6 +223,7 @@ interface ArchitecturePreviewCardProps {
     domains: ServiceDomainItem[];
     schedules: ScheduleItem[];
     backups: ServiceBackupItem[];
+    dependencies: ServiceDependency[];
     deployments: DeploymentItem[];
     actions: ReactNode;
     onOpenArchitecture: () => void;
@@ -227,6 +234,7 @@ export function ArchitecturePreviewCard({
     domains,
     schedules,
     backups,
+    dependencies,
     deployments,
     actions,
     onOpenArchitecture,
@@ -350,6 +358,7 @@ export function ArchitecturePreviewCard({
                             domains={domains}
                             schedules={schedules}
                             backups={backups}
+                            dependencies={dependencies}
                             wrapperClassName="h-full min-h-0 rounded-none border-0 bg-transparent"
                         />
                     </div>

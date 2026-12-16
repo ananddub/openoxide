@@ -1,6 +1,9 @@
 import { Trash2 } from 'lucide-react';
 import { type ReactNode } from 'react';
+import { useLiveServerMetrics, memoryPercent } from '../../hooks/useLiveServerMetrics';
 import { OsLogo } from '../OsLogo';
+import { type LiveContainer, useLiveContainers } from '../shared/liveContainers';
+import { formatContainerMemory, formatCpu, formatMemoryPair } from '../shared/serviceStats';
 import { UsageRing } from '../shared/UsageRing';
 import { Button } from '../ui/button';
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '../ui/sheet';
@@ -34,7 +37,17 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
     );
 }
 
-function Gauge({ label, kind, percent }: { label: string; kind: 'cpu' | 'mem'; percent: number | null }) {
+function Gauge({
+    label,
+    kind,
+    percent,
+    detail,
+}: {
+    label: string;
+    kind: 'cpu' | 'mem';
+    percent: number | null;
+    detail?: string;
+}) {
     const value = percent === null ? 'No stats' : `${percent.toFixed(1)}%`;
 
     return (
@@ -43,8 +56,55 @@ function Gauge({ label, kind, percent }: { label: string; kind: 'cpu' | 'mem'; p
             <div>
                 <p className="text-xs text-muted-foreground">{label}</p>
                 <p className="font-mono text-sm text-foreground tabular-nums">{value}</p>
+                {detail && <p className="font-mono text-[11px] text-muted-foreground tabular-nums">{detail}</p>}
             </div>
         </div>
+    );
+}
+
+/** Heaviest first, like `docker stats` sorted by CPU, then memory. */
+function byUsage(containers: LiveContainer[]): LiveContainer[] {
+    return containers
+        .filter((c) => c.state === 'running')
+        .sort((a, b) => (b.cpu_percent ?? 0) - (a.cpu_percent ?? 0) || (b.mem_used ?? 0) - (a.mem_used ?? 0));
+}
+
+function ContainerUsage({ containers }: { containers: LiveContainer[] | null }) {
+    const rows = containers ? byUsage(containers) : [];
+
+    return (
+        <Section title="Containers">
+            {rows.length === 0 ? (
+                <p className="px-4 py-3 text-xs text-muted-foreground">
+                    {containers === null ? 'Waiting for usage…' : 'No running containers.'}
+                </p>
+            ) : (
+                <table className="w-full text-xs">
+                    <thead className="text-muted-foreground">
+                        <tr className="border-b border-border">
+                            <th className="px-4 py-2 text-left font-normal">Name</th>
+                            <th className="px-2 py-2 text-right font-normal">CPU</th>
+                            <th className="px-4 py-2 text-right font-normal">Memory</th>
+                        </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border font-mono tabular-nums">
+                        {rows.map((c) => (
+                            <tr key={c.name}>
+                                <td className="max-w-[180px] truncate px-4 py-2 text-foreground" title={c.name}>
+                                    {c.name}
+                                </td>
+                                <td className="px-2 py-2 text-right">
+                                    {c.cpu_percent === null ? '—' : formatCpu(c.cpu_percent)}
+                                </td>
+                                <td className="px-4 py-2 text-right">
+                                    {c.mem_used === null ? '—' : formatContainerMemory(c.mem_used, c.mem_limit)}
+                                </td>
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+            )}
+        </Section>
     );
 }
 
@@ -59,10 +119,21 @@ export function ServerDetailSheet({
     onClose: () => void;
     onDelete: () => void;
 }) {
+    const serverId = open ? server?.id : undefined;
+    const { metricsFor, feeds: metricFeeds } = useLiveServerMetrics([serverId]);
+    const { serverContainers, feeds: containerFeeds } = useLiveContainers([serverId ?? null]);
+    const live = metricsFor(serverId);
+    const cpu = live ? live.cpu_percent : (server?.cpu_percent ?? null);
+    const memory = live ? memoryPercent(live) : (server?.memory_percent ?? null);
+    const used = live ? live.mem_used : server?.mem_used;
+    const total = live ? live.mem_total : server?.mem_total;
+
     return (
         <Sheet open={open && server !== undefined} onOpenChange={(next) => !next && onClose()}>
             {server && (
                 <SheetContent side="right" className="sm:data-[side=right]:max-w-[480px]">
+                    {metricFeeds}
+                    {containerFeeds}
                     <SheetHeader>
                         <SheetTitle className="flex items-center gap-2.5 pr-8">
                             <OsLogo osInfo={server.os_info} />
@@ -76,10 +147,22 @@ export function ServerDetailSheet({
                     <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 py-5">
                         <Section title="Resources">
                             <div className="grid grid-cols-2 divide-x divide-border">
-                                <Gauge label="CPU" kind="cpu" percent={server.cpu_percent} />
-                                <Gauge label="Memory" kind="mem" percent={server.memory_percent} />
+                                <Gauge label="CPU" kind="cpu" percent={cpu} />
+                                <Gauge
+                                    label="Memory"
+                                    kind="mem"
+                                    percent={memory}
+                                    detail={used != null && total ? formatMemoryPair(used, total) : undefined}
+                                />
                             </div>
+                            {live && (
+                                <p className="border-t border-border px-4 py-2 text-[11px] text-muted-foreground">
+                                    Load {live.load1.toFixed(2)}
+                                </p>
+                            )}
                         </Section>
+
+                        <ContainerUsage containers={serverContainers(serverId)} />
 
                         <Section title="Connection">
                             <dl className="divide-y divide-border">

@@ -1,11 +1,12 @@
 import { Head, router } from '@inertiajs/react';
 import { Loader2, RefreshCw } from 'lucide-react';
-import { useEffect } from 'react';
+import { useContext, useEffect } from 'react';
 import { SectionHeader } from '../components/ListKit';
 import { CancelDeploymentButton } from '../components/services/CancelDeploymentButton';
 import { LogViewer } from '../components/services/LogViewer';
 import { Button } from '../components/ui/button';
-import { useDeploymentFallbackPolling } from '../hooks/useDeploymentFallbackPolling';
+import { DashboardRealtimeConnected } from '../hooks/useDashboardRealtime';
+import { useDeploymentLogs } from '../hooks/useDeploymentFallbackPolling';
 import { setPageContext } from '../lib/pageContextNav';
 import { deploymentTone, TONE_STYLE } from '../lib/deployment-format';
 import { ServiceIcon, type ServiceIconSource } from '../components/shared/ServiceIcon';
@@ -24,7 +25,8 @@ interface Deployment {
 
 export default function DeploymentShow({ deployment, done }: { deployment: Deployment; done: boolean }) {
     const deploymentTitle = `Deployment #${deployment.id}`;
-    const connected = useDeploymentFallbackPolling(!done, ['deployment', 'done']);
+    const connected = useContext(DashboardRealtimeConnected);
+    const logs = useDeploymentLogs(deployment, !done, () => router.reload({ only: ['deployment', 'done'] }));
 
     useEffect(() => {
         setPageContext({ breadcrumbs: [{ label: 'Deployments', href: '/deployments' }, { label: deploymentTitle }] });
@@ -70,7 +72,7 @@ export default function DeploymentShow({ deployment, done }: { deployment: Deplo
             <div data-slot="list-region" className="flex min-h-0 flex-1 flex-col overflow-hidden">
                 <LogViewer
                     key={deployment.id}
-                    logs={deployment.logs}
+                    logs={logs}
                     live={!done}
                     emptyText={done ? 'No output captured.' : 'Waiting for queue worker to start SSH deployment...'}
                     className="flex-1"

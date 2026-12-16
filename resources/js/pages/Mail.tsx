@@ -1,6 +1,18 @@
 import { RowMenu } from '../components/ListKit';
 import { Head, Link, router, useForm, useHttp } from '@inertiajs/react';
-import { Check, Eye, EyeOff, Mail as MailIcon, Mails, Plus, RefreshCw, X } from 'lucide-react';
+import {
+    Check,
+    Eye,
+    EyeOff,
+    Lock,
+    LockKeyhole,
+    LockOpen,
+    Mail as MailIcon,
+    Mails,
+    Plus,
+    RefreshCw,
+    X,
+} from 'lucide-react';
 import { type FormEvent, useMemo, useState } from 'react';
 import {
     ConfirmDialog,
@@ -52,6 +64,7 @@ import {
     testConnectionLabel,
 } from '../components/shared/TestConnectionButton';
 import { SearchSelect } from '../components/ui/search-select';
+import { iconOption } from '../components/shared/OptionIcons';
 
 interface MailProviderItem {
     id: number;
@@ -250,7 +263,7 @@ export default function Mail({ providers }: { providers: MailProviderItem[] }) {
     return (
         <>
             <Head title="Mail / SMTP" />
-            <div data-slot="page-inset" className="mx-auto flex w-full max-w-[1600px] flex-col gap-5 px-6 pt-5 pb-10">
+            <div data-slot="page-inset" className="mx-auto flex w-full max-w-[1600px] flex-col gap-5">
                 <SectionHeader
                     title="Mail / SMTP"
                     description="Legacy SMTP and Resend connections. Nothing sends through these."
@@ -521,9 +534,9 @@ export default function Mail({ providers }: { providers: MailProviderItem[] }) {
                                             value={data.encryption}
                                             onValueChange={(v) => setData('encryption', v)}
                                             options={[
-                                                { value: 'starttls', label: 'STARTTLS (587)' },
-                                                { value: 'tls', label: 'SSL / TLS (465)' },
-                                                { value: 'none', label: 'None (25 / 1025)' },
+                                                iconOption('starttls', 'STARTTLS (587)', LockKeyhole),
+                                                iconOption('tls', 'SSL / TLS (465)', Lock),
+                                                iconOption('none', 'None (25 / 1025)', LockOpen),
                                             ]}
                                         />
                                     </WizardField>

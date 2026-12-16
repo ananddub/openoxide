@@ -316,8 +316,10 @@ impl PruneServerMetrics {
     }
 }
 
+const EXEC_ROW_TTL_SECONDS: u64 = 2 * 3600;
+
 /// Deletes finished mailbox rows. `exec` rows are the panel's own plumbing, read once by the
-/// process that queued them, so they are kept for a day; requested commands are history.
+/// process that queued them, so they are kept for two hours; requested commands are history.
 #[derive(Queueable)]
 pub struct PruneAgentCommands;
 
@@ -326,7 +328,7 @@ impl PruneAgentCommands {
     async fn handle(self) -> laravel::Result<()> {
         let days = u64::from(laravel::config().section::<Agent>().command_retention_days);
         let history = agent::seconds_ago(days * 86_400);
-        let plumbing = agent::seconds_ago(days.min(1) * 86_400);
+        let plumbing = agent::seconds_ago((days * 86_400).min(EXEC_ROW_TTL_SECONDS));
 
         for expired in [
             AgentCommand::kind.eq("exec") & AgentCommand::created_at.lt(plumbing),

@@ -78,8 +78,20 @@ pub struct DeploymentHistoryQuery {
 }
 
 #[laravel::query]
+pub struct DeploymentLogQuery {
+    pub from: Option<usize>,
+}
+
+#[laravel::query]
 pub struct ClearDeploymentsQuery {
     pub force: Option<bool>,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct DeleteDeployments {
+    #[validate(required)]
+    pub ids: Vec<u64>,
 }
 
 #[laravel::input]

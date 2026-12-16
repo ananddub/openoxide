@@ -28,6 +28,7 @@ use crate::services::agent::AgentRegistry;
 use crate::services::agent::grpc::{self, parse_stats_line};
 use crate::services::agent::types::ContainerStat;
 use crate::services::container_usage;
+use crate::services::host_usage;
 use crate::services::server_executor::{Route, ServerExecutor, route};
 
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
@@ -301,7 +302,8 @@ async fn publish_ssh(server: Server) {
         server,
         executor: Mutex::default(),
     });
-    publish_while_watched(
+    let usage = host_usage::publish(link.server.clone());
+    let containers = publish_while_watched(
         || has_viewers(server_id),
         |latest| {
             let link = link.clone();
@@ -336,8 +338,8 @@ async fn publish_ssh(server: Server) {
             })
         },
         |sequence, containers| broadcast(server_id, sequence, containers),
-    )
-    .await;
+    );
+    tokio::join!(containers, usage);
 }
 
 fn linked_executor(mut server: Server) -> Result<ServerExecutor, String> {

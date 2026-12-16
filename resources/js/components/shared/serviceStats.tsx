@@ -38,6 +38,15 @@ export function formatBytes(bytes: number): string {
     return `${value >= 100 ? Math.round(value) : value.toFixed(1)} ${units[unit]}`;
 }
 
+/** `3.1 / 8.0 GB`: the unit is written once when both sides share it. */
+export function formatMemoryPair(used: number, total: number): string {
+    const [usedValue, usedUnit] = formatBytes(used).split(' ');
+    const [totalValue, totalUnit] = formatBytes(total).split(' ');
+    return usedUnit === totalUnit
+        ? `${usedValue} / ${totalValue} ${totalUnit}`
+        : `${usedValue} ${usedUnit} / ${totalValue} ${totalUnit}`;
+}
+
 /** Bytes for a configured limit spelled the way Docker accepts it: `512m`, `1g`, `1.5GB`. */
 function parseMemoryLimit(limit: string): number | null {
     const match = /^(\d*\.?\d+)\s*(?:([kmg])i?b?|b)?$/i.exec(limit.trim());

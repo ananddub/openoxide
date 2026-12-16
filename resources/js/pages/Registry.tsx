@@ -1,6 +1,6 @@
 import { RowMenu } from '../components/ListKit';
 import { Head, router, useForm, useHttp } from '@inertiajs/react';
-import { Eye, EyeOff, Loader2, MoreVertical, Package, Pencil, Plus, Search } from 'lucide-react';
+import { Globe, Loader2, MoreVertical, Package, Pencil, Plus, Search, Server } from 'lucide-react';
 import { type FormEvent, useMemo, useState } from 'react';
 import { toast } from '../lib/toast';
 import {
@@ -25,7 +25,8 @@ import {
 import { RegistryIcon } from '../components/shared/RegistryIcon';
 import { ServerRef, serverOption } from '../components/shared/ResourceIcons';
 import { FormErrors } from '../components/shared/FormErrors';
-import { WizardField } from '../components/shared/StepTimeline';
+import { Advanced, Field, FieldRow, INPUT_CLS, SecretInput } from '../components/shared/FormKit';
+import { cn } from '../lib/utils';
 import { Button } from '../components/ui/button';
 import {
     DropdownMenu,
@@ -53,6 +54,7 @@ import {
     TestConnectionIcon,
     testConnectionLabel,
 } from '../components/shared/TestConnectionButton';
+import { allOption, iconOption } from '../components/shared/OptionIcons';
 
 interface RegistryItem {
     id: number;
@@ -117,7 +119,6 @@ export default function Registry({ registries, servers }: { registries: Registry
     const [sheetOpen, setSheetOpen] = useState(false);
     const [editing, setEditing] = useState<RegistryItem | null>(null);
     const [deleteTarget, setDeleteTarget] = useState<RegistryItem | null>(null);
-    const [showPassword, setShowPassword] = useState(false);
     const [cardTestStatus, setCardTestStatus] = useState<Record<number, TestStatus>>({});
     const [formTestStatus, setFormTestStatus] = useState<TestStatus>(undefined);
 
@@ -179,7 +180,6 @@ export default function Registry({ registries, servers }: { registries: Registry
             password: '',
             server_id: hostId || PANEL,
         });
-        setShowPassword(false);
         setFormTestStatus(undefined);
         setSheetOpen(true);
     };
@@ -194,7 +194,6 @@ export default function Registry({ registries, servers }: { registries: Registry
             password: '',
             server_id: r.server_id ? String(r.server_id) : PANEL,
         });
-        setShowPassword(false);
         setFormTestStatus(undefined);
         setSheetOpen(true);
     };
@@ -294,7 +293,7 @@ export default function Registry({ registries, servers }: { registries: Registry
                     active={serverFilter !== 'all'}
                     value={serverFilter}
                     onValueChange={setServerFilter}
-                    options={[{ value: 'all', label: 'All servers' }, ...servers.map(serverOption)]}
+                    options={[allOption('all', 'All servers', Server), ...servers.map(serverOption)]}
                 />
                 <FilterMenu
                     title="Connection test"
@@ -481,94 +480,68 @@ export default function Registry({ registries, servers }: { registries: Registry
                         autoComplete="off"
                         className="flex min-h-0 flex-1 flex-col"
                     >
-                        <div className="flex-1 overflow-y-auto px-6 py-6">
-                            <div className="flex flex-col gap-5">
-                                <WizardField label="Name" htmlFor="reg-name" required>
+                        <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-6 py-6">
+                            <FieldRow>
+                                <Field label="Name">
                                     <input
-                                        id="reg-name"
                                         name="registry_name"
-                                        type="text"
                                         autoComplete="off"
                                         value={data.name}
                                         onChange={(e) => setData('name', e.target.value)}
                                         placeholder="Production GHCR"
-                                        className="h-9 w-full rounded-md border border-input bg-card px-3 text-sm text-foreground focus:border-ring focus:outline-none"
+                                        className={INPUT_CLS}
                                         required
                                         autoFocus
                                     />
-                                </WizardField>
-
-                                <WizardField
-                                    label="Image Prefix (URL)"
-                                    htmlFor="reg-url"
-                                    required
-                                    hint={
-                                        <>
-                                            Examples: <code className="font-mono text-foreground">ghcr.io/my-org</code>,{' '}
-                                            <code className="font-mono text-foreground">docker.io/my-user</code>
-                                        </>
-                                    }
-                                >
+                                </Field>
+                                <Field label="Username">
                                     <input
-                                        id="reg-url"
-                                        name="registry_url"
-                                        type="text"
-                                        autoComplete="off"
-                                        value={data.registry_url}
-                                        onChange={(e) => setData('registry_url', e.target.value)}
-                                        placeholder="ghcr.io/my-org"
-                                        className="h-9 w-full rounded-md border border-input bg-card px-3 font-mono text-sm text-foreground focus:border-ring focus:outline-none"
-                                        required
-                                    />
-                                </WizardField>
-
-                                <WizardField label="Username" htmlFor="reg-user" required>
-                                    <input
-                                        id="reg-user"
                                         name="registry_username"
-                                        type="text"
                                         autoComplete="off"
                                         value={data.username}
                                         onChange={(e) => setData('username', e.target.value)}
                                         placeholder="octocat"
-                                        className="h-9 w-full rounded-md border border-input bg-card px-3 font-mono text-sm text-foreground focus:border-ring focus:outline-none"
+                                        className={cn(INPUT_CLS, 'font-mono')}
                                         required
                                     />
-                                </WizardField>
-
-                                <WizardField
-                                    label="Password / Token"
-                                    htmlFor="reg-pass"
+                                </Field>
+                            </FieldRow>
+                            <Field
+                                label="Image Prefix (URL)"
+                                hint={
+                                    <>
+                                        Examples: <code className="font-mono text-foreground">ghcr.io/my-org</code>,{' '}
+                                        <code className="font-mono text-foreground">docker.io/my-user</code>
+                                    </>
+                                }
+                            >
+                                <input
+                                    name="registry_url"
+                                    autoComplete="off"
+                                    value={data.registry_url}
+                                    onChange={(e) => setData('registry_url', e.target.value)}
+                                    placeholder="ghcr.io/my-org"
+                                    className={cn(INPUT_CLS, 'font-mono')}
+                                    required
+                                />
+                            </Field>
+                            <Field
+                                label="Password / Token"
+                                optional={!!editing}
+                                hint={editing ? 'Leave blank to keep the existing encrypted password.' : undefined}
+                            >
+                                <SecretInput
+                                    name="registry_password"
+                                    label="password"
+                                    value={data.password}
+                                    onChange={(value) => setData('password', value)}
+                                    placeholder="Personal access token or password"
                                     required={!editing}
-                                    optional={!!editing}
-                                    hint={editing ? 'Leave blank to keep the existing encrypted password.' : undefined}
-                                >
-                                    <div className="relative flex w-full items-center">
-                                        <input
-                                            id="reg-pass"
-                                            name="registry_password"
-                                            type={showPassword ? 'text' : 'password'}
-                                            autoComplete="new-password"
-                                            value={data.password}
-                                            onChange={(e) => setData('password', e.target.value)}
-                                            placeholder="Personal access token or password"
-                                            className="h-9 w-full rounded-md border border-input bg-card pr-10 pl-3 font-mono text-sm text-foreground focus:border-ring focus:outline-none"
-                                            required={!editing}
-                                        />
-                                        <button
-                                            type="button"
-                                            aria-label={showPassword ? 'Hide password' : 'Show password'}
-                                            onClick={() => setShowPassword((v) => !v)}
-                                            className="absolute right-2 flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"
-                                        >
-                                            {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
-                                        </button>
-                                    </div>
-                                </WizardField>
-
-                                <WizardField
+                                />
+                            </Field>
+                            <Advanced key={editing?.id ?? 'new'} defaultOpen={!!editing && !!editing.server_id}>
+                                <Field
                                     label="Test from"
-                                    optional
                                     hint="Connection tests run `docker login` on this server, or check over HTTP from the panel. Deployments always sign in on the server the service runs on."
                                 >
                                     <SearchSelect
@@ -578,12 +551,12 @@ export default function Registry({ registries, servers }: { registries: Registry
                                         onValueChange={(v) => setData('server_id', v)}
                                         searchable
                                         options={[
-                                            { value: PANEL, label: 'Panel (HTTP check)' },
+                                            iconOption(PANEL, 'Panel (HTTP check)', Globe),
                                             ...servers.map(serverOption),
                                         ]}
                                     />
-                                </WizardField>
-                            </div>
+                                </Field>
+                            </Advanced>
                         </div>
 
                         <FormErrors errors={errors} />

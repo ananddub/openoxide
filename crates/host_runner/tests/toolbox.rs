@@ -473,3 +473,52 @@ fn toolbox_image_ships_the_tools_the_host_allows_there() {
         );
     }
 }
+
+#[test]
+fn build_tools_missing_on_the_host_run_in_the_default_toolbox() {
+    struct Collect(Vec<u8>);
+    impl exec::Sink for Collect {
+        fn chunk(&mut self, _: Pipe, data: &[u8]) -> bool {
+            self.0.extend_from_slice(data);
+            true
+        }
+        fn cancelled(&self) -> bool {
+            false
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root: PathBuf = dir.path().canonicalize().unwrap();
+    let (mut policy, log) = mock(
+        &root,
+        Daemon {
+            exists: true,
+            hang: false,
+            needs_pull: false,
+        },
+    );
+    policy.toolbox = None;
+    let plan = root.join("railpack-plan.json").display().to_string();
+
+    for (program, args) in [
+        ("railpack", vec!["prepare", ".", "--plan-out", plan.as_str()]),
+        ("nixpacks", vec!["build", "."]),
+        ("pack", vec!["build", "app"]),
+    ] {
+        let exit = exec::run_streaming(
+            &policy,
+            &request(program, &args),
+            Duration::from_secs(5),
+            &mut Collect(Vec::new()),
+        )
+        .unwrap();
+        assert_eq!(exit, 7, "{program}");
+    }
+
+    let log = log.lock().unwrap();
+    let execs: Vec<_> = log
+        .iter()
+        .filter(|(l, _, _)| l == "POST /containers/openoxide-toolbox/exec")
+        .collect();
+    let programs: Vec<_> = execs.iter().map(|(_, body, _)| body["Cmd"][0].clone()).collect();
+    assert_eq!(programs, [json!("railpack"), json!("nixpacks"), json!("pack")]);
+}

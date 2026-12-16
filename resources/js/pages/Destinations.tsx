@@ -3,6 +3,7 @@ import { Head, router, useForm, useHttp } from '@inertiajs/react';
 import { Eye, Filter, EyeOff, HardDrive, Loader2, MoreVertical, Pencil, Plus, Search } from 'lucide-react';
 import { type FormEvent, useMemo, useState } from 'react';
 import { toast } from '../lib/toast';
+import { cn } from '../lib/utils';
 import {
     ConfirmDialog,
     ListRegion,
@@ -23,10 +24,9 @@ import {
     TEST_OPTIONS,
     testOutcome,
 } from '../components/ListKit';
-import { WizardField } from '../components/shared/StepTimeline';
+import { SHEET_INPUT_CLS, SheetField, SwitchRow } from '../components/shared/SheetFields';
 import { FormErrors } from '../components/shared/FormErrors';
 import { Button } from '../components/ui/button';
-import { Checkbox } from '../components/ui/checkbox';
 import {
     DropdownMenu,
     DropdownMenuContent,
@@ -413,7 +413,12 @@ export default function Destinations({ destinations, keyedIds }: { destinations:
                             options={PROVIDER_FILTERS.map((f) => ({
                                 value: f,
                                 label: f === 'All' ? 'All Providers' : f,
-                                icon: f === 'All' ? undefined : <DestinationIcon provider={FILTER_BRANDS[f]} />,
+                                icon:
+                                    f === 'All' ? (
+                                        <Filter className="text-muted-foreground" />
+                                    ) : (
+                                        <DestinationIcon provider={FILTER_BRANDS[f]} />
+                                    ),
                             }))}
                         />
                         <ViewToggle view={view} onChange={setView} />
@@ -597,9 +602,9 @@ export default function Destinations({ destinations, keyedIds }: { destinations:
                         autoComplete="off"
                         className="flex min-h-0 flex-1 flex-col"
                     >
-                        <div className="flex-1 overflow-y-auto px-6 py-6">
-                            <div className="flex flex-col gap-5">
-                                <WizardField label="Provider" hint="Where the backups live.">
+                        <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-6 py-6">
+                            <div className="flex flex-col gap-4">
+                                <SheetField label="Provider">
                                     <SearchSelect
                                         aria-label="Provider"
                                         searchPlaceholder="Search providers…"
@@ -612,102 +617,85 @@ export default function Destinations({ destinations, keyedIds }: { destinations:
                                             icon: <DestinationIcon provider={p.id} />,
                                         }))}
                                     />
-                                </WizardField>
-
-                                <WizardField label="Name" htmlFor="dest-name" required>
+                                </SheetField>
+                                <SheetField label="Name" htmlFor="dest-name">
                                     <input
                                         id="dest-name"
                                         name="destination_name"
-                                        type="text"
                                         autoComplete="off"
                                         value={data.name}
                                         onChange={(e) => setData('name', e.target.value)}
-                                        placeholder="Nightly backups bucket"
-                                        className="h-9 w-full rounded-md border border-input bg-card px-3 text-sm text-foreground focus:border-ring focus:outline-none"
+                                        placeholder="Nightly backups"
+                                        className={SHEET_INPUT_CLS}
                                         required
                                         autoFocus
                                     />
-                                </WizardField>
-
-                                <WizardField label="Bucket" htmlFor="dest-bucket" required>
-                                    <input
-                                        id="dest-bucket"
-                                        name="s3_bucket"
-                                        type="text"
-                                        autoComplete="off"
-                                        value={data.bucket}
-                                        onChange={(e) => setData('bucket', e.target.value)}
-                                        placeholder="my-bucket-name"
-                                        className="h-9 w-full rounded-md border border-input bg-card px-3 font-mono text-sm text-foreground focus:border-ring focus:outline-none"
-                                        required
-                                    />
-                                </WizardField>
-
-                                <WizardField
-                                    label="Region"
-                                    htmlFor="dest-region"
-                                    optional
-                                    hint={
-                                        <>
-                                            Used when signing requests —{' '}
-                                            <code className="font-mono text-foreground">us-east-1</code> for AWS,{' '}
-                                            <code className="font-mono text-foreground">auto</code> for R2.
-                                        </>
-                                    }
-                                >
-                                    <input
-                                        id="dest-region"
-                                        name="s3_region"
-                                        type="text"
-                                        autoComplete="off"
-                                        value={data.region}
-                                        onChange={(e) => setData('region', e.target.value)}
-                                        placeholder="us-east-1"
-                                        className="h-9 w-full rounded-md border border-input bg-card px-3 font-mono text-sm text-foreground focus:border-ring focus:outline-none"
-                                    />
-                                </WizardField>
-
-                                <WizardField
+                                </SheetField>
+                            </div>
+                            <div className="flex flex-col gap-4">
+                                <SheetField
                                     label="Endpoint"
                                     htmlFor="dest-endpoint"
                                     optional={data.provider === 'aws'}
-                                    required={data.provider !== 'aws'}
                                     hint={selectedProviderMeta.endpointHint}
                                 >
                                     <input
                                         id="dest-endpoint"
                                         name="s3_endpoint"
-                                        type="text"
                                         autoComplete="off"
                                         value={data.endpoint}
                                         onChange={(e) => setData('endpoint', e.target.value)}
                                         placeholder={selectedProviderMeta.endpointPlaceholder}
-                                        className="h-9 w-full rounded-md border border-input bg-card px-3 font-mono text-sm text-foreground focus:border-ring focus:outline-none"
+                                        className={cn(SHEET_INPUT_CLS, 'font-mono')}
                                     />
-                                </WizardField>
-
-                                <WizardField label="Access Key ID" htmlFor="dest-ak" required>
+                                </SheetField>
+                                <SheetField
+                                    label="Region"
+                                    htmlFor="dest-region"
+                                    optional
+                                    hint="us-east-1 for AWS, auto for R2."
+                                >
+                                    <input
+                                        id="dest-region"
+                                        name="s3_region"
+                                        autoComplete="off"
+                                        value={data.region}
+                                        onChange={(e) => setData('region', e.target.value)}
+                                        placeholder="us-east-1"
+                                        className={cn(SHEET_INPUT_CLS, 'font-mono')}
+                                    />
+                                </SheetField>
+                            </div>
+                            <SheetField label="Bucket" htmlFor="dest-bucket">
+                                <input
+                                    id="dest-bucket"
+                                    name="s3_bucket"
+                                    autoComplete="off"
+                                    value={data.bucket}
+                                    onChange={(e) => setData('bucket', e.target.value)}
+                                    placeholder="my-bucket-name"
+                                    className={cn(SHEET_INPUT_CLS, 'font-mono')}
+                                    required
+                                />
+                            </SheetField>
+                            <div className="flex flex-col gap-4">
+                                <SheetField label="Access Key ID" htmlFor="dest-ak">
                                     <input
                                         id="dest-ak"
                                         name="s3_access_key"
-                                        type="text"
                                         autoComplete="off"
                                         value={data.access_key}
                                         onChange={(e) => setData('access_key', e.target.value)}
                                         placeholder="AKIAIOSFODNN7EXAMPLE"
-                                        className="h-9 w-full rounded-md border border-input bg-card px-3 font-mono text-sm text-foreground focus:border-ring focus:outline-none"
+                                        className={cn(SHEET_INPUT_CLS, 'font-mono')}
                                         required
                                     />
-                                </WizardField>
-
-                                <WizardField
+                                </SheetField>
+                                <SheetField
                                     label="Secret Access Key"
                                     htmlFor="dest-sk"
-                                    required={!editing}
                                     optional={!!editing}
-                                    hint={
-                                        editing ? 'Leave blank to keep the existing encrypted secret key.' : undefined
-                                    }
+                                    hint={editing ? 'Blank keeps the saved key.' : undefined}
                                 >
                                     <div className="relative flex w-full items-center">
                                         <input
@@ -717,59 +705,51 @@ export default function Destinations({ destinations, keyedIds }: { destinations:
                                             autoComplete="new-password"
                                             value={data.secret_access_key}
                                             onChange={(e) => setData('secret_access_key', e.target.value)}
-                                            placeholder="Secret Access Key"
-                                            className="h-9 w-full rounded-md border border-input bg-card pr-10 pl-3 font-mono text-sm text-foreground focus:border-ring focus:outline-none"
+                                            placeholder={editing ? '••••••••' : 'Secret Access Key'}
+                                            className={cn(SHEET_INPUT_CLS, 'pr-9 font-mono')}
                                             required={!editing}
                                         />
                                         <button
                                             type="button"
                                             aria-label={showSecret ? 'Hide secret key' : 'Show secret key'}
                                             onClick={() => setShowSecret((v) => !v)}
-                                            className="absolute right-2 flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"
+                                            className="absolute right-1.5 flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:text-foreground"
                                         >
                                             {showSecret ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
                                         </button>
                                     </div>
-                                </WizardField>
-
-                                <div className="flex items-start gap-2.5">
-                                    <Checkbox
-                                        id="dest-encryption"
-                                        className="mt-0.5"
-                                        checked={data.encryption_enabled}
-                                        onCheckedChange={(checked) => setData('encryption_enabled', checked)}
-                                    />
-                                    <label htmlFor="dest-encryption" className="flex flex-col gap-1 text-xs">
-                                        <span className="font-semibold text-foreground">Encrypt backups</span>
-                                        <span className="text-muted-foreground">
-                                            New backups are encrypted with rclone crypt before they are uploaded.
-                                            {hasStoredKey && ' The saved key is kept, so older backups stay readable.'}
-                                        </span>
-                                    </label>
-                                </div>
-
-                                {needsKey && (
-                                    <WizardField
-                                        label="Encryption Key"
-                                        htmlFor="dest-key"
-                                        required
-                                        error={errors.encryption_key}
-                                        hint="At least 16 characters. It cannot be changed later, and encrypted backups cannot be restored without it — keep a copy outside this panel."
-                                    >
-                                        <input
-                                            id="dest-key"
-                                            name="backup_encryption_key"
-                                            type={showSecret ? 'text' : 'password'}
-                                            autoComplete="new-password"
-                                            value={data.encryption_key}
-                                            onChange={(e) => setData('encryption_key', e.target.value)}
-                                            minLength={16}
-                                            className="h-9 w-full rounded-md border border-input bg-card px-3 font-mono text-sm text-foreground focus:border-ring focus:outline-none"
-                                            required
-                                        />
-                                    </WizardField>
-                                )}
+                                </SheetField>
                             </div>
+                            <SwitchRow
+                                label="Encrypt backups"
+                                hint={
+                                    hasStoredKey
+                                        ? 'Encrypted with rclone crypt. The saved key is kept, so older backups stay readable.'
+                                        : 'New backups are encrypted with rclone crypt before upload.'
+                                }
+                                checked={data.encryption_enabled}
+                                onChange={(checked) => setData('encryption_enabled', checked)}
+                            />
+                            {needsKey && (
+                                <SheetField
+                                    label="Encryption Key"
+                                    htmlFor="dest-key"
+                                    error={errors.encryption_key}
+                                    hint="At least 16 characters. It cannot be changed later, and encrypted backups cannot be restored without it."
+                                >
+                                    <input
+                                        id="dest-key"
+                                        name="backup_encryption_key"
+                                        type={showSecret ? 'text' : 'password'}
+                                        autoComplete="new-password"
+                                        value={data.encryption_key}
+                                        onChange={(e) => setData('encryption_key', e.target.value)}
+                                        minLength={16}
+                                        className={cn(SHEET_INPUT_CLS, 'font-mono')}
+                                        required
+                                    />
+                                </SheetField>
+                            )}
                         </div>
 
                         <FormErrors errors={errors} />

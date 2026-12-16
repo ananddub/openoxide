@@ -31,3 +31,22 @@ fn failures_surface_stderr_then_stdout() {
     };
     assert_eq!(ok.into_success().as_deref(), Ok("fine"));
 }
+
+#[test]
+fn output_keeps_flowing_after_the_stored_head_is_dropped() {
+    let mut sent = Delivered::default();
+    let line = |n: usize| format!("line {n:08}\n");
+    let mut stored = String::new();
+    let mut n = 0;
+    let mut received = String::new();
+    while n < MAX_OUTPUT_BYTES / 13 + 5000 {
+        for _ in 0..1000 {
+            stored.push_str(&line(n));
+            n += 1;
+        }
+        stored = crate::services::agent::session::append_output(None, &stored);
+        received.push_str(&String::from_utf8(new_output(Some(&stored), &mut sent)).unwrap());
+    }
+    assert!(received.ends_with(&line(n - 1)));
+    assert_eq!(received.lines().count(), n);
+}

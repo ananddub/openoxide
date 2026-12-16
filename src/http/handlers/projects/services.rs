@@ -16,26 +16,28 @@ use crate::actions;
 use crate::events::{AuditRecorded, DashboardInvalidated, DashboardScope};
 use crate::http::dto::deployments::ClearDeploymentsQuery;
 use crate::http::dto::errors::ApiError;
+use crate::http::dto::git_providers::SshKeyOption;
 use crate::http::dto::servers::OpenTerminalInput;
 use crate::http::dto::services::{
-    ContainerLogsQuery, ContainerLogsResponse, DeleteServiceQuery, InstallTemplate, RotateWebhookResponse, ServiceView,
-    StoreService, UpdateService,
+    ContainerLogsQuery, ContainerLogsResponse, DeleteServiceQuery, DependencyDirection, InstallTemplate,
+    RotateWebhookResponse, ServiceDependency, ServiceView, StoreService, UpdateService,
 };
 use crate::http::handlers::{projects, servers};
 use crate::jobs::deploy_service::{ComposePlan, compose_plan, compose_service_names, container_name};
 use crate::models::{
     Deployment, DeploymentStatus, Destination, Environment, GitProvider, Project, ProjectPolicy, Registry, Schedule,
     Server, ServerPolicy, Service, ServiceBackup, ServiceBackupRun, ServiceDomain, ServiceKind, ServiceMount,
-    ServicePolicy, ServicePort, ServiceRedirect, ServiceSecurity, ServiceStatus, User,
+    ServicePolicy, ServicePort, ServiceRedirect, ServiceSecurity, ServiceStatus, SshKey, User,
 };
 use crate::services::deploy::{
     LOG_DRIVERS, RESTART_POLICIES, compose_error, compose_includes, memory_limit, parse_labels, parse_networks,
-    restart_stack, stack_containers, stack_logs, stack_services,
+    restart_stack, sqld_error, stack_containers, stack_logs, stack_services,
 };
 use crate::services::public_ip;
 use crate::services::server_executor::ServerExecutor;
 use crate::services::templates::{self, ResolveOptions, TemplateDefaults};
 use crate::services::terminal;
+use crate::services::topology;
 use crate::services::vault;
 use os::docker::DockerCli;
 use os::docker::query::filter::ContainerFilter;
@@ -43,7 +45,7 @@ use os::docker::query::filter::ContainerFilter;
 const CONTAINER_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Authorizes, then resolves the executor for the service's server. Never the panel host itself.
-async fn load_authorized_service(
+pub(super) async fn load_authorized_service(
     user: &User,
     service_id: u64,
     ability: fn(&User, &Service) -> bool,
@@ -77,7 +79,7 @@ fn remote_failed(action: &str, error: ExecError) -> laravel::Error {
 }
 
 #[derive(Clone, Copy)]
-enum ContainerOperation {
+pub(super) enum ContainerOperation {
     Stop,
     Restart,
 }
@@ -128,7 +130,7 @@ fn stack(service: &Service) -> laravel::Result<ComposePlan> {
 
 /// Stops or restarts the container while holding the service's operation lock, so a deployment
 /// cannot start underneath it.
-async fn operate_container(
+pub(super) async fn operate_container(
     service: &mut Service,
     executor: &ServerExecutor,
     operation: ContainerOperation,
@@ -175,6 +177,7 @@ async fn ensure_references_owned(
     project_id: u64,
     environment_id: Option<u64>,
     git_provider_id: Option<u64>,
+    ssh_key_id: Option<u64>,
     registry_id: Option<u64>,
 ) -> laravel::Result<()> {
     if let Some(id) = environment_id
@@ -192,6 +195,14 @@ async fn ensure_references_owned(
             .await?
     {
         invalid!(git_provider_id => "Selected Git provider was not found.");
+    }
+    if let Some(id) = ssh_key_id
+        && !SshKey::query()
+            .filter(SshKey::id.eq(id) & SshKey::user_id.eq(user.id) & SshKey::is_local.is_null())
+            .exists()
+            .await?
+    {
+        invalid!(ssh_key_id => "Selected SSH key was not found.");
     }
     if let Some(id) = registry_id
         && !Registry::query()
@@ -222,6 +233,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, service: Service) ->
         environments,
         servers,
         git_providers,
+        ssh_keys,
         registries,
         destinations,
         domains,
@@ -241,6 +253,10 @@ pub async fn show(Authenticated(user): Authenticated<User>, service: Service) ->
         GitProvider::query()
             .filter(GitProvider::user_id.eq(user.id))
             .order_by(GitProvider::name.asc())
+            .get(),
+        SshKey::query()
+            .filter(SshKey::user_id.eq(user.id) & SshKey::is_local.is_null())
+            .order_by(SshKey::name.asc())
             .get(),
         Registry::query()
             .filter(Registry::user_id.eq(user.id))
@@ -292,6 +308,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, service: Service) ->
         .get()
         .await?;
 
+    let dependencies = service_dependencies(&service, &project, &environments, &servers).await?;
     let service_view = ServiceView::from(service);
     let servers = servers
         .into_iter()
@@ -309,7 +326,13 @@ pub async fn show(Authenticated(user): Authenticated<User>, service: Service) ->
             service => service_view,
             environments => environments,
             servers => servers,
-            gitProviders => git_providers,
+            gitProviders => git_providers.into_iter().map(crate::http::handlers::git_providers::to_view).collect::<Vec<_>>(),
+            sshKeys => ssh_keys.into_iter().map(|key| SshKeyOption {
+                key_type: key.public_key.split_whitespace().next().map(str::to_string),
+                id: key.id,
+                name: key.name,
+                fingerprint: key.fingerprint,
+            }).collect::<Vec<_>>(),
             registries => registries,
             destinations => destinations,
             domains => domains,
@@ -321,8 +344,68 @@ pub async fn show(Authenticated(user): Authenticated<User>, service: Service) ->
             backupRuns => backup_runs,
             deployments => deployments,
             schedules => schedules,
+            dependencies => dependencies,
         },
     ))
+}
+
+/// What this service calls and what calls it, from the project's environment variables.
+async fn service_dependencies(
+    service: &Service,
+    project: &Project,
+    environments: &[Environment],
+    servers: &[Server],
+) -> laravel::Result<Vec<ServiceDependency>> {
+    let siblings = project.services().get().await?;
+    let edges = topology::project_edges(&siblings, servers, environments).await?;
+    let server_name = |id: Option<u64>| {
+        id.and_then(|id| servers.iter().find(|server| server.id == id))
+            .map(|server| server.name.clone())
+    };
+    Ok(edges
+        .into_iter()
+        .filter_map(|edge| {
+            let (direction, other_id, server_id) = if edge.source_service_id == service.id {
+                (
+                    DependencyDirection::Outgoing,
+                    edge.target_service_id,
+                    edge.target_server_id,
+                )
+            } else if edge.target_service_id == service.id {
+                (
+                    DependencyDirection::Incoming,
+                    edge.source_service_id,
+                    edge.source_server_id,
+                )
+            } else {
+                return None;
+            };
+            let other = siblings.iter().find(|candidate| candidate.id == other_id)?;
+            Some(ServiceDependency {
+                direction,
+                kind: edge.kind,
+                env_key: edge.env_key,
+                protocol: edge.protocol,
+                port: edge.port,
+                service_id: other.id,
+                name: other.name.clone(),
+                status: other.status,
+                service_kind: other.kind,
+                db_kind: other.db_kind.clone(),
+                image: other.image.clone(),
+                repo_url: other.repo_url.clone(),
+                template_id: other.template_id.clone(),
+                template_logo: other.template_logo.clone(),
+                runtime: other.runtime.clone(),
+                compose_yaml: other.compose_yaml.clone(),
+                compose_type: other.compose_type.clone(),
+                source_type: other.source_type.clone(),
+                container_id: other.container_id.clone(),
+                server_id,
+                server_name: server_name(server_id),
+            })
+        })
+        .collect())
 }
 
 pub async fn store(
@@ -338,6 +421,7 @@ pub async fn store(
         project.id,
         form.environment_id,
         form.git_provider_id,
+        form.ssh_key_id,
         form.registry_id,
     )
     .await?;
@@ -347,6 +431,10 @@ pub async fn store(
     }
     if let Some(error) = form.compose_yaml.as_deref().and_then(compose_error) {
         invalid!(compose_yaml => error);
+    }
+    let sqld_node = form.sqld_node.as_deref().unwrap_or("primary");
+    if form.kind == ServiceKind::Database && is_libsql(form.db_kind.as_deref(), form.image.as_deref()) {
+        check_sqld(sqld_node, form.sqld_primary_url.as_deref())?;
     }
     if let Some(env_vars) = form.env_vars.as_deref()
         && let Err(error) = vault::check_references(user.id, env_vars).await
@@ -376,6 +464,7 @@ pub async fn store(
         branch: branch,
         dockerfile_path: form.dockerfile_path.as_deref(),
         build_type: build_type,
+        runtime: form.runtime.as_deref(),
         compose_yaml: form.compose_yaml.as_deref(),
         compose_type: compose_type,
         cpu_limit: form.cpu_limit.as_deref(),
@@ -385,6 +474,7 @@ pub async fn store(
         db_user: form.db_user.as_deref(),
         db_password_encrypted: form.db_password.as_deref(),
         git_provider_id: form.git_provider_id,
+        ssh_key_id: form.ssh_key_id,
         registry_id: form.registry_id,
         install_command: form.install_command.as_deref(),
         build_command: form.build_command.as_deref(),
@@ -393,6 +483,9 @@ pub async fn store(
         port: form.port,
         domain: form.domain.as_deref(),
         env_vars_encrypted: form.env_vars.as_deref(),
+        sqld_node: sqld_node,
+        sqld_primary_url: form.sqld_primary_url.as_deref().filter(|url| !url.trim().is_empty()),
+        enable_namespaces: form.enable_namespaces,
         status: ServiceStatus::Idle,
     })
     .await?;
@@ -429,7 +522,7 @@ pub async fn install_template(
         .as_ref()
         .and_then(public_ip::server_public_ip)
         .map(|ip| ip.to_string());
-    ensure_references_owned(&user, project.id, form.environment_id, None, None).await?;
+    ensure_references_owned(&user, project.id, form.environment_id, None, None, None).await?;
 
     let (compose_yaml, template_toml) = match form.compose_yaml {
         Some(yaml) => (yaml, form.template_toml.unwrap_or_default()),
@@ -577,6 +670,7 @@ pub async fn update(
         service.project_id,
         form.environment_id.present().copied().flatten(),
         form.git_provider_id.present().copied().flatten(),
+        form.ssh_key_id.present().copied().flatten(),
         form.registry_id.present().copied().flatten(),
     )
     .await?;
@@ -600,6 +694,7 @@ pub async fn update(
         invalid!(env_vars => error);
     }
     validate_definition(&service, &form)?;
+    validate_sqld(&service, &form)?;
     if form.clear_external_port == Some(true) {
         form.external_port = Sometimes::Present(None);
     }
@@ -656,6 +751,42 @@ fn validate_definition(service: &Service, form: &UpdateService) -> laravel::Resu
         invalid!(compose_yaml => error);
     }
     Ok(())
+}
+
+/// A replica needs its primary and nothing else follows one, judged on the values after the save.
+fn validate_sqld(service: &Service, form: &UpdateService) -> laravel::Result<()> {
+    let kind = match form.db_kind.present() {
+        Some(kind) => kind.as_deref(),
+        None => service.db_kind.as_deref(),
+    };
+    let image = match form.image.present() {
+        Some(image) => image.as_deref(),
+        None => service.image.as_deref(),
+    };
+    if service.kind != ServiceKind::Database || !is_libsql(kind, image) {
+        return Ok(());
+    }
+    let node = form.sqld_node.present().unwrap_or(&service.sqld_node);
+    let primary_url = match form.sqld_primary_url.present() {
+        Some(url) => url.as_deref(),
+        None => service.sqld_primary_url.as_deref(),
+    };
+    check_sqld(node, primary_url)
+}
+
+fn check_sqld(node: &str, primary_url: Option<&str>) -> laravel::Result<()> {
+    match sqld_error(node, primary_url) {
+        Some(("sqld_node", error)) => invalid!(sqld_node => error),
+        Some((_, error)) => invalid!(sqld_primary_url => error),
+        None => Ok(()),
+    }
+}
+
+fn is_libsql(db_kind: Option<&str>, image: Option<&str>) -> bool {
+    db_kind
+        .filter(|kind| !kind.is_empty())
+        .or(image)
+        .is_some_and(|kind| kind.to_ascii_lowercase().contains("libsql"))
 }
 
 /// Refused here rather than at the next deploy.

@@ -10,7 +10,7 @@ export function DatabaseConnectionCard({ service, servers }: { service: ServiceD
     const { internalUrl, externalUrl } = databaseConnection(service, servers);
 
     return (
-        <section className="flex flex-col gap-3 rounded-lg border p-4">
+        <section className="flex flex-col gap-3">
             <h2 className="text-sm font-medium text-foreground">Connection string</h2>
             <SecretCredential label="Internal (apps on the same Docker network)" value={internalUrl} />
             {externalUrl ? (

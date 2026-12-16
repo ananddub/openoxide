@@ -169,6 +169,7 @@ fn repository() -> serde_json::Value {
         "clone_url": "https://github.com/acme/web.git",
         "default_branch": "trunk",
         "private": true,
+        "owner": { "avatar_url": "https://avatars.example/acme.png" },
     })
 }
 
@@ -185,6 +186,7 @@ async fn repos_and_branches_are_listed_with_the_stored_token(app: Application) -
         .await
         .assert_ok()
         .assert_see("acme/web")
+        .assert_see("https://avatars.example/acme.png")
         .assert_dont_see("ghp_token");
     app.get(format!("/git-providers/{}/branches?repo=acme/web", provider.id))
         .acting_as(&user)
@@ -590,5 +592,153 @@ async fn a_github_providers_installation_and_token_can_be_edited(app: Applicatio
         saved.config_json.get("access_token").map(String::as_str),
         Some("github_pat_abc")
     );
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_first_profile_fetch_renames_a_github_provider_to_the_login(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let provider = github_provider(&user, &[("access_token", "ghp_token")]).await?;
+    let _http = client::fake().with(
+        "api.github.com/user*",
+        json!({ "login": "octocat", "avatar_url": "https://a/1.png", "html_url": "https://github.com/octocat", "type": "User" }),
+    );
+
+    app.post(format!("/git-providers/{}/test", provider.id))
+        .acting_as(&user)
+        .await
+        .assert_ok();
+
+    let saved = GitProvider::find_or_fail(provider.id).await?;
+    assert_eq!(saved.name, "octocat");
+    assert_eq!(
+        saved.config_json.get("account_login").map(String::as_str),
+        Some("octocat")
+    );
+
+    app.patch(format!("/git-providers/{}", provider.id))
+        .acting_as(&user)
+        .form([("name", "work")])
+        .await;
+    app.post(format!("/git-providers/{}/test", provider.id))
+        .acting_as(&user)
+        .await
+        .assert_ok();
+    assert_eq!(GitProvider::find_or_fail(provider.id).await?.name, "work");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn connecting_a_github_token_names_the_provider_after_the_profile(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let _http = client::fake().with("api.github.com/user*", json!({ "login": "octocat" }));
+
+    app.post("/git-providers")
+        .acting_as(&user)
+        .form([
+            ("name", "GitHub"),
+            ("provider_type", "github"),
+            ("config_json", r#"{"access_token":"ghp_token"}"#),
+        ])
+        .await;
+
+    let saved = GitProvider::query()
+        .filter(GitProvider::user_id.eq(user.id))
+        .first_or_fail()
+        .await?;
+    assert_eq!(saved.name, "octocat");
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_blank_name_defaults_to_the_provider_label(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+
+    for _ in 0..2 {
+        app.post("/git-providers")
+            .acting_as(&user)
+            .json(json!({ "name": "", "provider_type": "gitlab", "config_json": "{}" }))
+            .await
+            .assert_redirect_to("/git-providers");
+    }
+
+    let names: Vec<String> = GitProvider::query()
+        .filter(GitProvider::user_id.eq(user.id))
+        .order_by(GitProvider::id.asc())
+        .get()
+        .await?
+        .into_iter()
+        .map(|provider| provider.name)
+        .collect();
+    assert_eq!(names, ["GitLab", "GitLab 2"]);
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_blank_name_is_replaced_by_the_token_owners_login(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let _http = client::fake().with("api.github.com/user*", json!({ "login": "octocat" }));
+
+    app.post("/git-providers")
+        .acting_as(&user)
+        .json(json!({
+            "provider_type": "github",
+            "config_json": r#"{"access_token":"ghp_token"}"#,
+        }))
+        .await
+        .assert_redirect_to("/git-providers");
+
+    let saved = GitProvider::query()
+        .filter(GitProvider::user_id.eq(user.id))
+        .first_or_fail()
+        .await?;
+    assert_eq!(saved.name, "octocat");
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_manifest_callback_stores_the_app_owner_and_names_the_provider_after_it(
+    app: Application,
+) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let _http = client::fake().with(
+        "*",
+        client::response().status(201).json(json!({
+            "id": 7,
+            "name": "My App",
+            "slug": "my-app",
+            "owner": {
+                "login": "octo-org",
+                "avatar_url": "https://avatars.example/octo.png",
+                "html_url": "https://github.com/octo-org",
+                "type": "Organization",
+            },
+        })),
+    );
+
+    app.get("/git-providers/github/manifest/callback?code=abc123&state=s1")
+        .acting_as(&user)
+        .with_session(json!({ "github_manifest_state": "s1" }))
+        .await;
+
+    let saved = GitProvider::query()
+        .filter(GitProvider::user_id.eq(user.id))
+        .first_or_fail()
+        .await?;
+    assert_eq!(saved.name, "octo-org");
+    assert_eq!(
+        saved.config_json.get("account_login").map(String::as_str),
+        Some("octo-org")
+    );
+    assert_eq!(
+        saved.config_json.get("account_type").map(String::as_str),
+        Some("Organization")
+    );
+    assert_eq!(
+        saved.config_json.get("account_url").map(String::as_str),
+        Some("https://github.com/octo-org")
+    );
+    assert!(saved.config_json.contains_key("account_avatar_url"));
     Ok(())
 }

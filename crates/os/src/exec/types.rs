@@ -326,6 +326,37 @@ impl CommandExecutor {
         }
     }
 
+    /// Like [`run_stream`](Self::run_stream), but stops the command with `ExecError::StreamCancelled`
+    /// when `cancel` fires, so a long build can emit output live and still be cancelled.
+    pub async fn run_stream_cancelled<I, S>(
+        &self,
+        program: &str,
+        args: I,
+        sender: mpsc::Sender<ExecStreamEvent>,
+        cancel: &CancellationToken,
+    ) -> ExecResult<ExecExitStatus>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<OsStr>,
+    {
+        let args = args
+            .into_iter()
+            .map(|v| v.as_ref().to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        // Dropping the losing future stops the child (local `kill_on_drop`, agent transport, SSH channel).
+        let run = async {
+            match self {
+                Self::Local(e) => e.run_stream(program, &args, sender).await,
+                Self::Remote(e) => e.run_stream_cancelled(program, &args, sender, cancel).await,
+                Self::Agent(e) => e.run_stream(program, &args, sender).await,
+            }
+        };
+        tokio::select! {
+            result = run => result,
+            _ = cancel.cancelled() => Err(ExecError::StreamCancelled),
+        }
+    }
+
     pub async fn write_file(&self, path: &str, content: &str) -> ExecResult<ExecOutput> {
         self.run_with_stdin("tee", &[path], content).await
     }

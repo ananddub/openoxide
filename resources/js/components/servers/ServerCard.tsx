@@ -4,6 +4,7 @@ import { cn } from '../../lib/utils';
 import type { AgentStatus } from '../../types/agent';
 import { CARD_SURFACE, CardBody, CardFooter, CardHeader } from '../ListKit';
 import { OsLogo } from '../OsLogo';
+import { formatMemoryPair } from '../shared/serviceStats';
 import { UsageRing } from '../shared/UsageRing';
 
 export interface ServerCardData {
@@ -19,6 +20,8 @@ export interface ServerCardData {
     agent_status?: AgentStatus;
     cpu_percent: number | null;
     memory_percent: number | null;
+    mem_used?: number | null;
+    mem_total?: number | null;
     created_at?: string;
     updated_at?: string;
 }
@@ -41,13 +44,27 @@ const STATUS_LABEL: Record<ServerCardData['status'], string> = {
     pending: 'Pending',
 };
 
-function Usage({ name, kind, percent }: { name: string; kind: 'cpu' | 'mem'; percent: number | null }) {
+function Usage({
+    name,
+    kind,
+    percent,
+    detail,
+}: {
+    name: string;
+    kind: 'cpu' | 'mem';
+    percent: number | null;
+    detail?: string;
+}) {
     return (
         <UsageRing
             kind={kind}
             percent={percent ?? 0}
             ready={percent !== null}
-            title={percent !== null ? `${name} ${percent.toFixed(1)}%` : `${name} — no stats`}
+            title={
+                percent !== null
+                    ? `${name} ${percent.toFixed(1)}%${detail ? ` · ${detail}` : ''}`
+                    : `${name} — no stats`
+            }
         />
     );
 }
@@ -89,7 +106,16 @@ export function ServerCard({
             >
                 <div className="flex shrink-0 items-center gap-2">
                     <Usage name="CPU" kind="cpu" percent={server.cpu_percent} />
-                    <Usage name="Memory" kind="mem" percent={server.memory_percent} />
+                    <Usage
+                        name="Memory"
+                        kind="mem"
+                        percent={server.memory_percent}
+                        detail={
+                            server.mem_used != null && server.mem_total
+                                ? formatMemoryPair(server.mem_used, server.mem_total)
+                                : undefined
+                        }
+                    />
                     <button
                         type="button"
                         onClick={onContextMenu}

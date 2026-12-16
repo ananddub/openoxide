@@ -215,6 +215,21 @@ impl DockerCli {
         let args = self.arguments(args);
         self.executor.run_stream(&self.executable, args, sender).await
     }
+    pub async fn run_stream_cancelled<I, S>(
+        &self,
+        args: I,
+        sender: mpsc::Sender<DockerStreamEvent>,
+        cancel: &CancellationToken,
+    ) -> DockerResult<DockerExitStatus>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<OsStr>,
+    {
+        let args = self.arguments(args);
+        self.executor
+            .run_stream_cancelled(&self.executable, args, sender, cancel)
+            .await
+    }
     fn arguments<I, S>(&self, args: I) -> Vec<String>
     where
         I: IntoIterator<Item = S>,
@@ -483,7 +498,11 @@ impl DockerCli {
             {
                 return Err(crate::exec::ExecError::StreamCancelled);
             }
-            match self.run_stream(&refs, sender.clone()).await {
+            let streamed = match &builder.cancel_token {
+                Some(cancel) => self.run_stream_cancelled(&refs, sender.clone(), cancel).await,
+                None => self.run_stream(&refs, sender.clone()).await,
+            };
+            match streamed {
                 Ok(out) => return Ok(out),
                 Err(e)
                     if attempts <= builder.retry_limit.unwrap_or(0)

@@ -13,12 +13,40 @@ use crate::services::git::{self, BITBUCKET_API, api_url, github_json, setting};
 /// A picker holds at most this many pages; anything past that is typed by hand.
 const MAX_PAGES: u32 = 10;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize)]
 pub struct Repository {
     pub full_name: String,
     pub clone_url: String,
     pub default_branch: String,
     pub private: bool,
+    /// The owner's or organization's avatar.
+    pub avatar_url: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Avatar {
+    avatar_url: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct GithubRepository {
+    full_name: String,
+    clone_url: String,
+    default_branch: String,
+    private: bool,
+    owner: Option<Avatar>,
+}
+
+impl From<GithubRepository> for Repository {
+    fn from(repo: GithubRepository) -> Self {
+        Self {
+            full_name: repo.full_name,
+            clone_url: repo.clone_url,
+            default_branch: repo.default_branch,
+            private: repo.private,
+            avatar_url: repo.owner.and_then(|owner| owner.avatar_url),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -28,7 +56,7 @@ struct Named {
 
 #[derive(Deserialize)]
 struct InstallationRepositories {
-    repositories: Vec<Repository>,
+    repositories: Vec<GithubRepository>,
 }
 
 #[derive(Deserialize)]
@@ -42,6 +70,9 @@ struct GitlabProject {
     http_url_to_repo: String,
     default_branch: Option<String>,
     visibility: Option<String>,
+    avatar_url: Option<String>,
+    namespace: Option<Avatar>,
+    owner: Option<Avatar>,
 }
 
 #[derive(Deserialize)]
@@ -50,6 +81,7 @@ struct GiteaRepository {
     clone_url: String,
     default_branch: Option<String>,
     private: bool,
+    owner: Option<Avatar>,
 }
 
 #[derive(Deserialize)]
@@ -64,6 +96,23 @@ struct BitbucketRepository {
     is_private: bool,
     mainbranch: Option<Named>,
     links: BitbucketLinks,
+    workspace: Option<BitbucketOwner>,
+    owner: Option<BitbucketOwner>,
+}
+
+#[derive(Deserialize)]
+struct BitbucketOwner {
+    links: Option<BitbucketOwnerLinks>,
+}
+
+#[derive(Deserialize)]
+struct BitbucketOwnerLinks {
+    avatar: Option<BitbucketAvatar>,
+}
+
+#[derive(Deserialize)]
+struct BitbucketAvatar {
+    href: String,
 }
 
 #[derive(Deserialize)]
@@ -215,7 +264,9 @@ async fn github_repositories(provider: &GitProvider) -> Result<Vec<Repository>, 
 
     if let Some(token) = setting(&provider.config_json, "access_token") {
         let url = format!("{api}/user/repos?sort=pushed");
-        return paginate(&url, "per_page", 100, |request| github_json(request, token)).await;
+        let repos: Vec<GithubRepository> =
+            paginate(&url, "per_page", 100, |request| github_json(request, token)).await?;
+        return Ok(repos.into_iter().map(Repository::from).collect());
     }
 
     let jwt = git::github_app_jwt(&provider.config_json)?;
@@ -243,7 +294,7 @@ async fn github_repositories(provider: &GitProvider) -> Result<Vec<Repository>, 
         repos.extend(found);
     }
 
-    Ok(repos)
+    Ok(repos.into_iter().map(Repository::from).collect())
 }
 
 async fn github_branches(provider: &GitProvider, repo: &str) -> Result<Vec<Named>, String> {
@@ -301,6 +352,10 @@ async fn gitlab_repositories(provider: &GitProvider) -> Result<Vec<Repository>, 
             clone_url: project.http_url_to_repo,
             default_branch: project.default_branch.unwrap_or_else(|| "main".to_string()),
             private: project.visibility.as_deref() != Some("public"),
+            avatar_url: project
+                .avatar_url
+                .or_else(|| project.namespace.and_then(|n| n.avatar_url))
+                .or_else(|| project.owner.and_then(|o| o.avatar_url)),
         })
         .collect())
 }
@@ -318,6 +373,7 @@ async fn gitea_repositories(provider: &GitProvider) -> Result<Vec<Repository>, S
             clone_url: repo.clone_url,
             default_branch: repo.default_branch.unwrap_or_else(|| "main".to_string()),
             private: repo.private,
+            avatar_url: repo.owner.and_then(|owner| owner.avatar_url),
         })
         .collect())
 }
@@ -365,6 +421,11 @@ async fn bitbucket_repositories(provider: &GitProvider) -> Result<Vec<Repository
                 full_name: repo.full_name,
                 default_branch: repo.mainbranch.map_or_else(|| "main".to_string(), |branch| branch.name),
                 private: repo.is_private,
+                avatar_url: repo
+                    .workspace
+                    .or(repo.owner)
+                    .and_then(|owner| owner.links?.avatar)
+                    .map(|avatar| avatar.href),
             })
         })
         .collect())

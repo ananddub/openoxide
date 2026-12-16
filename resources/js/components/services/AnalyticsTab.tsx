@@ -13,11 +13,11 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { csrfToken } from '../../lib/csrfToken';
 import { cn } from '../../lib/utils';
-import { SectionHeader, ToolbarButton } from '../ListKit';
+import { SectionHeader, SlidingGroup, ToolbarButton } from '../ListKit';
 import { formatBytes } from '../shared/serviceStats';
 import { Button } from '../ui/button';
 import { AnalyticsGeography } from './AnalyticsGeography';
-import { AnalyticsRequestsChart } from './AnalyticsRequestsChart';
+import { AnalyticsRequestsChart, Sparkline } from './AnalyticsRequestsChart';
 import {
     RANGES,
     share,
@@ -51,16 +51,18 @@ function Kpi({
     label,
     value,
     badge,
+    spark,
     children,
 }: {
     icon: LucideIcon;
     label: string;
     value: string;
     badge?: ReactNode;
+    spark?: ReactNode;
     children: ReactNode;
 }) {
     return (
-        <div className="flex min-w-0 flex-col rounded-xl border border-border bg-card p-4">
+        <div className="flex h-full min-w-0 flex-col rounded-xl border border-border bg-card p-4">
             <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
                 {label}
                 <Icon className="size-3.5 shrink-0" />
@@ -69,6 +71,7 @@ function Kpi({
                 <span className="text-2xl font-semibold tracking-[-0.02em] text-foreground tabular-nums">{value}</span>
                 {badge}
             </div>
+            {spark && <div className="mt-3">{spark}</div>}
             <div className="mt-auto pt-3 text-[11px] text-muted-foreground tabular-nums">{children}</div>
         </div>
     );
@@ -87,12 +90,12 @@ function Pill({ tone, children }: { tone: 'success' | 'warning' | 'danger'; chil
 
 function StatusBar({ counts, total, className }: { counts: StatusCounts; total: number; className?: string }) {
     return (
-        <div className={cn('flex gap-0.5 overflow-hidden rounded-full', className)}>
+        <div className={cn('flex gap-0.5 overflow-hidden rounded-full bg-muted', className)}>
             {STATUS_CLASSES.filter((status) => counts[status.key] > 0).map((status) => (
                 <div
                     key={status.key}
                     className={cn('min-w-1', status.color)}
-                    style={{ flexGrow: counts[status.key] / total, flexBasis: 0 }}
+                    style={{ flexGrow: counts[status.key] / Math.max(1, total), flexBasis: 0 }}
                     title={`${status.label}: ${counts[status.key].toLocaleString()}`}
                 />
             ))}
@@ -104,18 +107,34 @@ function Summary({ report }: { report: Report }) {
     const { summary } = report;
     const errors = summary.status_4xx + summary.status_5xx;
     const latency = summary.avg_latency_ms;
-    const seconds = report.series.length * report.step_seconds;
-    const peak = Math.max(...report.series.map((point) => point.requests));
+    const seconds = Math.max(1, report.series.length * report.step_seconds);
+    const peak = Math.max(0, ...report.series.map((point) => point.requests));
 
     return (
         <div className="grid grid-cols-2 gap-3 @3xl:grid-cols-4">
-            <Kpi icon={Activity} label="Total requests" value={summary.requests.toLocaleString()}>
+            <Kpi
+                icon={Activity}
+                label="Total requests"
+                value={summary.requests.toLocaleString()}
+                spark={
+                    <Sparkline
+                        values={report.series.map((point) => point.requests)}
+                        className="text-blue-500 dark:text-blue-400"
+                    />
+                }
+            >
                 {(summary.requests / (seconds / 60)).toFixed(1)} / min average · peak {peak.toLocaleString()}
             </Kpi>
             <Kpi
                 icon={ShieldCheck}
                 label="Error rate"
                 value={`${(summary.error_rate * 100).toFixed(1)}%`}
+                spark={
+                    <Sparkline
+                        values={report.series.map((point) => point.status_4xx + point.status_5xx)}
+                        className="text-red-500"
+                    />
+                }
                 badge={
                     <Pill
                         tone={summary.error_rate < 0.01 ? 'success' : summary.error_rate < 0.05 ? 'warning' : 'danger'}
@@ -124,23 +143,24 @@ function Summary({ report }: { report: Report }) {
                     </Pill>
                 }
             >
-                <StatusBar counts={summary} total={summary.requests} className="mb-1.5 h-1" />
                 {share(summary.status_2xx, summary.requests)} 2xx · {errors.toLocaleString()} errors
             </Kpi>
             <Kpi
                 icon={Timer}
                 label="Avg latency"
-                value={`${Math.round(latency).toLocaleString()} ms`}
+                value={summary.requests === 0 ? '—' : `${Math.round(latency).toLocaleString()} ms`}
                 badge={
-                    <Pill tone={latency < 300 ? 'success' : latency < 1000 ? 'warning' : 'danger'}>
-                        {latency < 300 ? 'Fast' : latency < 1000 ? 'Moderate' : 'Slow'}
-                    </Pill>
+                    summary.requests > 0 && (
+                        <Pill tone={latency < 300 ? 'success' : latency < 1000 ? 'warning' : 'danger'}>
+                            {latency < 300 ? 'Fast' : latency < 1000 ? 'Moderate' : 'Slow'}
+                        </Pill>
+                    )
                 }
             >
                 Mean response time at the proxy
             </Kpi>
             <Kpi icon={ArrowDownUp} label="Bandwidth" value={formatBytes(summary.bytes_sent)}>
-                {formatBytes(Math.round(summary.bytes_sent / summary.requests))} per response
+                {formatBytes(Math.round(summary.bytes_sent / Math.max(1, summary.requests)))} per response
             </Kpi>
         </div>
     );
@@ -148,7 +168,7 @@ function Summary({ report }: { report: Report }) {
 
 function StatusCodes({ summary }: { summary: Report['summary'] }) {
     return (
-        <section className="rounded-xl border border-border bg-card p-4">
+        <section className="flex h-full flex-col rounded-xl border border-border bg-card p-4">
             <h4 className="text-sm font-medium text-foreground">Status codes</h4>
             <StatusBar counts={summary} total={summary.requests} className="mt-4 h-2.5" />
             <ul className="mt-3 divide-y divide-border text-xs">
@@ -174,7 +194,7 @@ function TopPaths({ paths, total }: { paths: Ranked[]; total: number }) {
     const peak = Math.max(1, ...paths.map((row) => row.requests));
 
     return (
-        <section className="min-w-0 rounded-xl border border-border bg-card p-4">
+        <section className="flex h-full min-w-0 flex-col rounded-xl border border-border bg-card p-4">
             <h4 className="text-sm font-medium text-foreground">Top paths</h4>
             <table className="mt-2 w-full table-fixed text-xs">
                 <thead className="text-[11px] text-muted-foreground">
@@ -185,33 +205,57 @@ function TopPaths({ paths, total }: { paths: Ranked[]; total: number }) {
                         <th className="w-14 pr-2 text-right font-medium">Share</th>
                     </tr>
                 </thead>
-                <tbody className="tabular-nums">
-                    {paths.map((row) => (
-                        <tr key={row.value} className="hover:bg-muted">
-                            <td className="py-1 pr-3">
-                                <div className="relative px-2 py-1">
-                                    <span
-                                        className="absolute inset-y-0 left-0 rounded bg-blue-500/10 dark:bg-blue-400/15"
-                                        style={{ width: `${(row.requests / peak) * 100}%` }}
-                                    />
-                                    <span
-                                        className="relative block truncate font-mono text-foreground"
-                                        title={row.value}
-                                    >
-                                        {row.value}
-                                    </span>
-                                </div>
-                            </td>
-                            <td className="hidden text-right text-muted-foreground @xl:table-cell">
-                                {formatBytes(row.bytes_sent)}
-                            </td>
-                            <td className="text-right font-medium text-foreground">{row.requests.toLocaleString()}</td>
-                            <td className="pr-2 text-right text-muted-foreground">{share(row.requests, total)}</td>
-                        </tr>
-                    ))}
-                </tbody>
+                {paths.length > 0 && (
+                    <tbody className="tabular-nums">
+                        {paths.map((row) => (
+                            <tr key={row.value} className="hover:bg-muted">
+                                <td className="py-1 pr-3">
+                                    <div className="relative px-2 py-1">
+                                        <span
+                                            className="absolute inset-y-0 left-0 rounded bg-blue-500/10 dark:bg-blue-400/15"
+                                            style={{ width: `${(row.requests / peak) * 100}%` }}
+                                        />
+                                        <span
+                                            className="relative block truncate font-mono text-foreground"
+                                            title={row.value}
+                                        >
+                                            {row.value}
+                                        </span>
+                                    </div>
+                                </td>
+                                <td className="hidden text-right text-muted-foreground @xl:table-cell">
+                                    {formatBytes(row.bytes_sent)}
+                                </td>
+                                <td className="text-right font-medium text-foreground">
+                                    {row.requests.toLocaleString()}
+                                </td>
+                                <td className="pr-2 text-right text-muted-foreground">{share(row.requests, total)}</td>
+                            </tr>
+                        ))}
+                    </tbody>
+                )}
             </table>
+            {paths.length === 0 && (
+                <div className="flex flex-1 items-center justify-center py-6 text-center text-xs text-muted-foreground">
+                    No paths recorded yet
+                </div>
+            )}
         </section>
+    );
+}
+
+function NoTraffic() {
+    return (
+        <div className="flex items-start gap-3 rounded-xl border border-dashed border-border px-4 py-3">
+            <ChartColumn className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+            <div>
+                <p className="text-sm font-medium text-foreground">No traffic recorded in this range</p>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                    Requests appear once this service has a domain and its server's proxy writes the JSON access log. On
+                    a server set up earlier, apply the proxy configuration again, then press Refresh.
+                </p>
+            </div>
+        </div>
     );
 }
 
@@ -220,10 +264,15 @@ function Switch({ checked }: { checked: boolean }) {
         <span
             className={cn(
                 'flex h-4 w-7 shrink-0 rounded-full p-0.5 transition-colors',
-                checked ? 'bg-blue-500' : 'bg-muted-foreground/40',
+                checked ? 'bg-primary' : 'bg-muted-foreground/40',
             )}
         >
-            <span className={cn('size-3 rounded-full bg-white transition-transform', checked && 'translate-x-3')} />
+            <span
+                className={cn(
+                    'size-3 rounded-full transition-transform',
+                    checked ? 'translate-x-3 bg-primary-foreground' : 'bg-background',
+                )}
+            />
         </span>
     );
 }
@@ -399,24 +448,28 @@ function AnalyticsDashboard({
                             <Switch checked />
                         </button>
                         {live !== undefined && <LiveVisitors count={live} />}
-                        <div className="flex h-8 items-center rounded-lg border border-border bg-card p-0.5">
+                        <SlidingGroup
+                            activeKey={range}
+                            className="flex h-8 items-center rounded-lg border border-border bg-card p-0.5"
+                        >
                             {RANGES.map((option) => (
                                 <button
                                     key={option}
                                     type="button"
                                     aria-pressed={range === option}
+                                    data-active={range === option}
                                     onClick={() => setRange(option)}
                                     className={cn(
-                                        'h-full cursor-pointer rounded-md px-2.5 text-xs font-medium transition-colors',
+                                        'relative z-10 h-full cursor-pointer rounded-md px-2.5 text-xs font-medium transition-colors duration-200 outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
                                         range === option
-                                            ? 'bg-muted text-foreground'
+                                            ? 'text-foreground'
                                             : 'text-muted-foreground hover:text-foreground',
                                     )}
                                 >
                                     {option}
                                 </button>
                             ))}
-                        </div>
+                        </SlidingGroup>
                         <ToolbarButton
                             icon={RefreshCw}
                             label={syncing ? 'Refreshing…' : 'Refresh'}
@@ -440,19 +493,11 @@ function AnalyticsDashboard({
                         Loading analytics…
                     </div>
                 )
-            ) : summary.requests === 0 ? (
-                <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-border px-4 py-16 text-center">
-                    <ChartColumn className="size-6 text-muted-foreground" />
-                    <p className="text-sm font-medium text-foreground">No traffic recorded in this range</p>
-                    <p className="max-w-md text-xs text-muted-foreground">
-                        Requests appear once this service has a domain and its server's proxy writes the JSON access
-                        log. On a server set up earlier, apply the proxy configuration again, then press Refresh.
-                    </p>
-                </div>
             ) : (
-                <div className="@container flex flex-col gap-3">
+                <div className="@container flex min-w-0 flex-col gap-3">
                     <Summary report={current} />
-                    <AnalyticsRequestsChart series={current.series} range={range} />
+                    {summary.requests === 0 && <NoTraffic />}
+                    <AnalyticsRequestsChart series={current.series} range={range} empty={summary.requests === 0} />
                     <AnalyticsGeography
                         countries={current.countries}
                         regions={current.regions}
@@ -460,7 +505,7 @@ function AnalyticsDashboard({
                     />
                     <div className="grid gap-3 @3xl:grid-cols-[19rem_minmax(0,1fr)]">
                         <StatusCodes summary={summary} />
-                        <div className="@container min-w-0">
+                        <div className="@container h-full min-w-0">
                             <TopPaths paths={current.paths} total={summary.requests} />
                         </div>
                     </div>

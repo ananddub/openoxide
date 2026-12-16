@@ -19,6 +19,7 @@ import {
     type ScheduleItem,
     type ServerItem,
     type ServiceBackupItem,
+    type ServiceDependency,
     type ServiceDetail,
     type ServiceDomainItem,
 } from './types';
@@ -31,6 +32,7 @@ interface GeneralTabProps {
     domains: ServiceDomainItem[];
     schedules: ScheduleItem[];
     backups: ServiceBackupItem[];
+    dependencies: ServiceDependency[];
     deployments: DeploymentItem[];
     isDeploying: boolean;
     onDeploy: () => void;
@@ -45,6 +47,7 @@ export function GeneralTab({
     domains,
     schedules,
     backups,
+    dependencies,
     deployments,
     isDeploying,
     onDeploy,
@@ -124,6 +127,7 @@ export function GeneralTab({
                 domains={domains}
                 schedules={schedules}
                 backups={backups}
+                dependencies={dependencies}
                 deployments={deployments}
                 onOpenArchitecture={onOpenArchitecture}
                 actions={

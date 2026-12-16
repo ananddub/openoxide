@@ -98,16 +98,18 @@ export function SheetGroup({
     title,
     description,
     className,
+    divider = true,
     children,
 }: {
     title: string;
     description?: string;
     className?: string;
+    divider?: boolean;
     children: ReactNode;
 }) {
     return (
-        <section className={cn('flex flex-col gap-5', className)}>
-            <div className="flex flex-col gap-1 border-b border-border pb-3">
+        <section className={cn('flex flex-col', divider ? 'gap-5' : 'gap-4', className)}>
+            <div className={cn('flex flex-col gap-1', divider && 'border-b border-border pb-3')}>
                 <h4 className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">{title}</h4>
                 {description && <p className="text-[13px] leading-snug text-muted-foreground">{description}</p>}
             </div>

@@ -40,6 +40,8 @@ fn dockerfile_defaults_and_keeps_each_variable_as_one_argument() {
             "/opt/app/Dockerfile",
             "--tag",
             "app:1",
+            "--progress",
+            "plain",
             "--build-arg",
             "GREETING=hello; rm -rf /",
             "/opt/app",

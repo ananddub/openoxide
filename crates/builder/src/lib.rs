@@ -6,7 +6,10 @@
 
 pub mod utils;
 
+mod lines;
 mod plan;
+
+pub use lines::LineSplitter;
 
 pub use plan::{Build, BuildStrategy, Command, Plan, PlanError, Tool};
 pub use utils::builder::application::adapter;

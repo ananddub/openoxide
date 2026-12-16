@@ -50,7 +50,7 @@ export function CronScheduleInput({
                 />
                 <Autocomplete.Portal>
                     <Autocomplete.Positioner align="start" sideOffset={4} className="isolate z-50 outline-none">
-                        <Autocomplete.Popup className="max-h-[min(18rem,var(--available-height))] w-(--anchor-width) min-w-56 overflow-y-auto rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-[0_1px_1px_rgba(0,0,0,0.02),0_8px_16px_-4px_rgba(0,0,0,0.06),0_24px_32px_-8px_rgba(0,0,0,0.08)] outline-none">
+                        <Autocomplete.Popup className="popup-motion max-h-[min(18rem,var(--available-height))] w-(--anchor-width) min-w-56 overflow-y-auto rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-[0_1px_1px_rgba(0,0,0,0.02),0_8px_16px_-4px_rgba(0,0,0,0.06),0_24px_32px_-8px_rgba(0,0,0,0.08)] outline-none">
                             <Autocomplete.List>
                                 {(preset: Preset) => (
                                     <Autocomplete.Item

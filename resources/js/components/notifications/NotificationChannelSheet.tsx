@@ -1,10 +1,10 @@
 import { useForm, useHttp } from '@inertiajs/react';
-import { Check, Eye, EyeOff, Plus, Trash2, X } from 'lucide-react';
+import { Bot, Check, Eye, EyeOff, Link2, Lock, LockKeyhole, LockOpen, Plus, Trash2, X } from 'lucide-react';
 import { type FormEvent, type ReactNode, useState } from 'react';
 import { connectionTestFeedback } from '../../lib/connectionTest';
 import { TestConnectionButton } from '../shared/TestConnectionButton';
 import { FormErrors } from '../shared/FormErrors';
-import { WizardField } from '../shared/StepTimeline';
+import { Disclosure, SHEET_INPUT_CLS as INPUT_CLS, SheetField, SwitchRow } from '../shared/SheetFields';
 import { Button } from '../ui/button';
 import { Checkbox } from '../ui/checkbox';
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '../ui/sheet';
@@ -19,9 +19,7 @@ import {
     providerMeta,
 } from './providers';
 import { SearchSelect } from '../ui/search-select';
-
-const INPUT_CLS =
-    'flex h-9 w-full rounded-md border border-input bg-card px-3 text-sm text-foreground shadow-[0_1px_1px_rgba(0,0,0,0.02)] transition-colors duration-150 outline-none placeholder:text-muted-foreground focus:border-foreground/40 focus:ring-2 focus:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-50';
+import { iconOption } from '../shared/OptionIcons';
 
 type HeaderRow = { key: string; value: string };
 
@@ -55,14 +53,14 @@ const DEFAULT_PRIORITY: Partial<Record<ChannelKind, string>> = {
 type SlackMode = 'webhook' | 'bot';
 
 const SLACK_MODES = [
-    { value: 'webhook', label: 'Webhook URL' },
-    { value: 'bot', label: 'Bot Token + Channel ID' },
+    { value: 'webhook', label: 'Webhook URL', icon: Link2 },
+    { value: 'bot', label: 'Bot Token + Channel ID', icon: Bot },
 ];
 
 const ENCRYPTIONS = [
-    { value: 'starttls', label: 'STARTTLS (587)' },
-    { value: 'tls', label: 'TLS / SSL (465)' },
-    { value: 'none', label: 'None' },
+    { value: 'starttls', label: 'STARTTLS (587)', icon: LockKeyhole },
+    { value: 'tls', label: 'TLS / SSL (465)', icon: Lock },
+    { value: 'none', label: 'None', icon: LockOpen },
 ];
 
 function numberOrNull(value: string) {
@@ -258,7 +256,7 @@ function ChannelForm({ editing, onClose }: ChannelFormProps) {
             type?: string;
         } = {},
     ) => (
-        <WizardField label={label} required={!extra.optional} optional={extra.optional} hint={extra.hint}>
+        <SheetField label={label} optional={extra.optional} hint={extra.hint}>
             <input
                 type={extra.type ?? 'text'}
                 placeholder={extra.placeholder}
@@ -266,7 +264,7 @@ function ChannelForm({ editing, onClose }: ChannelFormProps) {
                 onChange={(e) => setData(name, e.target.value)}
                 className={`${INPUT_CLS} font-mono`}
             />
-        </WizardField>
+        </SheetField>
     );
 
     const secret = (
@@ -287,9 +285,8 @@ function ChannelForm({ editing, onClose }: ChannelFormProps) {
         const kept = stored && !removing;
         const visible = shown[name];
         return (
-            <WizardField
+            <SheetField
                 label={kept ? `${label} (saved — blank to keep)` : label}
-                required={!extra.optional && !kept}
                 optional={extra.optional && !kept}
                 hint={extra.hint}
             >
@@ -318,21 +315,21 @@ function ChannelForm({ editing, onClose }: ChannelFormProps) {
                         )}
                     </div>
                 )}
-            </WizardField>
+            </SheetField>
         );
     };
 
     const priority = (label = 'Priority') => {
         const options = PRIORITIES[data.kind] ?? [];
         return (
-            <WizardField label={label}>
+            <SheetField label={label}>
                 <SearchSelect
                     aria-label={label}
                     value={data.priority || DEFAULT_PRIORITY[data.kind] || ''}
                     onValueChange={(v) => setData('priority', v)}
                     options={options.map((o) => ({ value: o.value, label: o.label }))}
                 />
-            </WizardField>
+            </SheetField>
         );
     };
 
@@ -355,13 +352,20 @@ function ChannelForm({ editing, onClose }: ChannelFormProps) {
     const hasSavedValue = (key: string) =>
         saved.includes('headers') && !!editing?.config.headers?.some((h) => h.key === key.trim());
 
+    const pair = (...children: ReactNode[]) => <div className="flex flex-col gap-4">{children}</div>;
+
+    // Optional overrides stay tucked away unless the saved channel already uses one.
+    const advanced = (names: (keyof typeof data)[], ...children: ReactNode[]) => (
+        <Disclosure defaultOpen={!!editing && names.some((n) => !!data[n] || keeps(n))}>{children}</Disclosure>
+    );
+
     const webhookHint = 'Treated as a secret; it is never shown again after saving.';
 
     const connectionFields = (
         <div className="flex flex-col gap-4">
             {data.kind === 'slack' && (
                 <>
-                    <WizardField label="Connect with">
+                    <SheetField label="Connect with">
                         <SearchSelect
                             aria-label="Connect with"
                             value={slackMode}
@@ -369,20 +373,23 @@ function ChannelForm({ editing, onClose }: ChannelFormProps) {
                                 setSlackMode(v as SlackMode);
                                 setModalTestResult(null);
                             }}
-                            options={SLACK_MODES}
+                            options={SLACK_MODES.map((m) => iconOption(m.value, m.label, m.icon))}
                         />
-                    </WizardField>
+                    </SheetField>
                     {slackMode === 'webhook' ? (
                         <>
                             {secret('webhook_url', 'Webhook URL', {
                                 placeholder: 'https://hooks.slack.com/services/…',
                                 hint: webhookHint,
                             })}
-                            {text('channel', 'Channel', {
-                                placeholder: '#ops',
-                                optional: true,
-                                hint: 'Leave blank for the webhook default.',
-                            })}
+                            {advanced(
+                                ['channel'],
+                                text('channel', 'Channel', {
+                                    placeholder: '#ops',
+                                    optional: true,
+                                    hint: 'Leave blank for the webhook default.',
+                                }),
+                            )}
                         </>
                     ) : (
                         <>
@@ -399,11 +406,13 @@ function ChannelForm({ editing, onClose }: ChannelFormProps) {
             {data.kind === 'telegram' && (
                 <>
                     {secret('bot_token', 'Bot Token', { placeholder: '123456:ABC-DEF…' })}
-                    {text('chat_id', 'Chat ID', { placeholder: '-1001234567890' })}
-                    {text('message_thread_id', 'Message Thread ID', {
-                        optional: true,
-                        hint: 'The topic to post in, for forum groups.',
-                    })}
+                    {pair(
+                        text('chat_id', 'Chat ID', { placeholder: '-1001234567890' }),
+                        text('message_thread_id', 'Thread ID', {
+                            optional: true,
+                            placeholder: 'Forum topic',
+                        }),
+                    )}
                 </>
             )}
 
@@ -413,7 +422,12 @@ function ChannelForm({ editing, onClose }: ChannelFormProps) {
                         placeholder: 'https://discord.com/api/webhooks/…',
                         hint: webhookHint,
                     })}
-                    {toggle('Decorate messages with emoji', data.decoration, (v) => setData('decoration', v))}
+                    <SwitchRow
+                        label="Emoji decoration"
+                        hint="Decorate messages with emoji."
+                        checked={data.decoration}
+                        onChange={(v) => setData('decoration', v)}
+                    />
                 </>
             )}
 
@@ -425,37 +439,36 @@ function ChannelForm({ editing, onClose }: ChannelFormProps) {
 
             {data.kind === 'smtp' && (
                 <>
-                    <div className="grid grid-cols-3 gap-3">
-                        <div className="col-span-2">
-                            {text('smtp_host', 'SMTP server', {
-                                placeholder: 'smtp.example.com',
-                            })}
-                        </div>
-                        {text('smtp_port', 'SMTP port', {
+                    {pair(
+                        text('smtp_host', 'SMTP server', {
+                            placeholder: 'smtp.example.com',
+                        }),
+                        text('smtp_port', 'SMTP port', {
                             placeholder: '587',
                             type: 'number',
-                        })}
-                    </div>
-                    <WizardField label="Encryption">
+                        }),
+                    )}
+                    <SheetField label="Encryption">
                         <SearchSelect
                             aria-label="Encryption"
                             value={data.encryption}
                             onValueChange={(v) => setData('encryption', v)}
-                            options={ENCRYPTIONS.map((o) => ({
-                                value: o.value,
-                                label: o.label,
-                            }))}
+                            options={ENCRYPTIONS.map((o) => iconOption(o.value, o.label, o.icon))}
                         />
-                    </WizardField>
-                    {text('username', 'Username', { optional: true })}
-                    {secret('password', 'Password', { optional: true })}
-                    {text('from_address', 'From address', {
-                        placeholder: 'alerts@example.com',
-                    })}
-                    {text('from_name', 'From name', {
-                        placeholder: 'OpenOxide',
-                        optional: true,
-                    })}
+                    </SheetField>
+                    {pair(
+                        text('username', 'Username', { optional: true }),
+                        secret('password', 'Password', { optional: true }),
+                    )}
+                    {pair(
+                        text('from_address', 'From address', {
+                            placeholder: 'alerts@example.com',
+                        }),
+                        text('from_name', 'From name', {
+                            placeholder: 'OpenOxide',
+                            optional: true,
+                        }),
+                    )}
                     {text('to_addresses', 'To addresses', {
                         placeholder: 'a@b.com, c@d.com',
                         hint: 'Separate several recipients with commas.',
@@ -466,13 +479,15 @@ function ChannelForm({ editing, onClose }: ChannelFormProps) {
             {data.kind === 'resend' && (
                 <>
                     {secret('api_key', 'API Key', { placeholder: 're_…' })}
-                    {text('from_address', 'From address', {
-                        placeholder: 'alerts@example.com',
-                    })}
-                    {text('from_name', 'From name', {
-                        placeholder: 'OpenOxide',
-                        optional: true,
-                    })}
+                    {pair(
+                        text('from_address', 'From address', {
+                            placeholder: 'alerts@example.com',
+                        }),
+                        text('from_name', 'From name', {
+                            placeholder: 'OpenOxide',
+                            optional: true,
+                        }),
+                    )}
                     {text('to_addresses', 'To addresses', {
                         placeholder: 'a@b.com, c@d.com',
                         hint: 'Separate several recipients with commas.',
@@ -485,21 +500,32 @@ function ChannelForm({ editing, onClose }: ChannelFormProps) {
                     {text('server_url', 'Server URL', {
                         placeholder: 'https://gotify.example.com',
                     })}
-                    {secret('app_token', 'App Token')}
-                    {priority()}
-                    {toggle('Decorate messages with emoji', data.decoration, (v) => setData('decoration', v))}
+                    {pair(secret('app_token', 'App Token'), priority())}
+                    <SwitchRow
+                        label="Emoji decoration"
+                        hint="Decorate messages with emoji."
+                        checked={data.decoration}
+                        onChange={(v) => setData('decoration', v)}
+                    />
                 </>
             )}
 
             {data.kind === 'ntfy' && (
                 <>
-                    {text('server_url', 'Server URL', { placeholder: 'https://ntfy.sh' })}
-                    {text('topic', 'Topic', { placeholder: 'openoxide-alerts' })}
-                    {secret('access_token', 'Access Token', {
-                        optional: true,
-                        hint: 'Only for protected topics.',
-                    })}
+                    {pair(
+                        text('server_url', 'Server URL', {
+                            placeholder: 'https://ntfy.sh',
+                        }),
+                        text('topic', 'Topic', { placeholder: 'openoxide-alerts' }),
+                    )}
                     {priority()}
+                    {advanced(
+                        ['access_token'],
+                        secret('access_token', 'Access Token', {
+                            optional: true,
+                            hint: 'Only for protected topics.',
+                        }),
+                    )}
                 </>
             )}
 
@@ -509,32 +535,33 @@ function ChannelForm({ editing, onClose }: ChannelFormProps) {
                         placeholder: 'https://mattermost.example.com/hooks/…',
                         hint: webhookHint,
                     })}
-                    {text('channel', 'Channel', {
-                        placeholder: 'town-square',
-                        optional: true,
-                    })}
+                    {advanced(
+                        ['channel'],
+                        text('channel', 'Channel', {
+                            placeholder: 'town-square',
+                            optional: true,
+                        }),
+                    )}
                 </>
             )}
 
             {data.kind === 'pushover' && (
                 <>
-                    {secret('api_token', 'API Token')}
-                    {secret('user_key', 'User Key')}
+                    {pair(secret('api_token', 'API Token'), secret('user_key', 'User Key'))}
                     {priority()}
-                    {data.priority === '2' && (
-                        <div className="grid grid-cols-2 gap-3">
-                            {text('retry', 'Retry (s)', {
+                    {data.priority === '2' &&
+                        pair(
+                            text('retry', 'Retry (s)', {
                                 placeholder: '30',
                                 type: 'number',
                                 optional: true,
-                            })}
-                            {text('expire', 'Expire (s)', {
+                            }),
+                            text('expire', 'Expire (s)', {
                                 placeholder: '3600',
                                 type: 'number',
                                 optional: true,
-                            })}
-                        </div>
-                    )}
+                            }),
+                        )}
                 </>
             )}
 
@@ -544,7 +571,7 @@ function ChannelForm({ editing, onClose }: ChannelFormProps) {
                         placeholder: 'https://example.com/hooks/openoxide',
                         hint: 'Receives a JSON POST with title, message and event.',
                     })}
-                    <WizardField
+                    <SheetField
                         label="Headers"
                         optional
                         hint={
@@ -611,14 +638,14 @@ function ChannelForm({ editing, onClose }: ChannelFormProps) {
                                 <Plus className="size-3.5" /> Add header
                             </Button>
                         </div>
-                    </WizardField>
+                    </SheetField>
                 </>
             )}
 
             {data.kind === 'sms' && (
                 <>
                     {secret('api_key', 'Telnyx API Key', { placeholder: 'KEY…' })}
-                    <div className="grid grid-cols-2 gap-3">
+                    <div className="flex flex-col gap-4">
                         {text('from_number', 'From number', {
                             placeholder: '+15555550100',
                         })}
@@ -643,51 +670,54 @@ function ChannelForm({ editing, onClose }: ChannelFormProps) {
             <form
                 id="notification-channel-form"
                 onSubmit={submit}
-                className="flex-1 space-y-4 overflow-y-auto px-6 py-5"
+                className="flex flex-1 flex-col gap-4 overflow-y-auto px-6 py-6"
             >
-                <WizardField label="Provider" hint={provider.description}>
-                    <SearchSelect
-                        aria-label="Provider"
-                        searchPlaceholder="Search providers…"
-                        value={data.kind}
-                        onValueChange={(v) => {
-                            setData('kind', v as ChannelKind);
-                            setModalTestResult(null);
-                        }}
-                        searchable
-                        options={PROVIDERS.map((p) => ({
-                            value: p.id,
-                            label: p.label,
-                            icon: <ProviderIcon kind={p.id} className="size-4" />,
-                        }))}
-                    />
-                </WizardField>
+                <div className="flex flex-col gap-4">
+                    <SheetField label="Provider">
+                        <SearchSelect
+                            aria-label="Provider"
+                            searchPlaceholder="Search providers…"
+                            value={data.kind}
+                            onValueChange={(v) => {
+                                setData('kind', v as ChannelKind);
+                                setModalTestResult(null);
+                            }}
+                            searchable
+                            options={PROVIDERS.map((p) => ({
+                                value: p.id,
+                                label: p.label,
+                                icon: <ProviderIcon kind={p.id} className="size-4" />,
+                            }))}
+                        />
+                    </SheetField>
 
-                <WizardField label="Channel Name" required>
-                    <input
-                        autoFocus
-                        required
-                        placeholder="e.g. Ops alerts"
-                        value={data.name}
-                        onChange={(e) => setData('name', e.target.value)}
-                        className={INPUT_CLS}
-                    />
-                </WizardField>
+                    <SheetField label="Channel Name">
+                        <input
+                            autoFocus
+                            required
+                            placeholder="e.g. Ops alerts"
+                            value={data.name}
+                            onChange={(e) => setData('name', e.target.value)}
+                            className={INPUT_CLS}
+                        />
+                    </SheetField>
+                </div>
+                <p className="-mt-2 text-[11px] leading-snug text-muted-foreground">{provider.description}</p>
 
                 {connectionFields}
 
-                <div className="flex flex-col gap-2.5 border-t pt-4">
-                    <p className="text-xs font-semibold text-foreground">Send alerts for</p>
-                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <SheetField label="Send alerts for">
+                    <div className="flex flex-col gap-2">
                         {EVENTS.map((event) => (
-                            <div key={event.key}>
-                                {toggle(event.label, data.events[event.key], (v) =>
-                                    setData('events', { ...data.events, [event.key]: v }),
-                                )}
-                            </div>
+                            <SwitchRow
+                                key={event.key}
+                                label={event.label}
+                                checked={data.events[event.key]}
+                                onChange={(v) => setData('events', { ...data.events, [event.key]: v })}
+                            />
                         ))}
                     </div>
-                </div>
+                </SheetField>
 
                 {modalTestResult && (
                     <div
@@ -706,18 +736,12 @@ function ChannelForm({ editing, onClose }: ChannelFormProps) {
                     </div>
                 )}
 
-                <label
-                    onClick={() => setData('is_default', !data.is_default)}
-                    className="flex cursor-pointer items-center gap-2.5 pt-1 text-xs text-foreground select-none"
-                >
-                    <Checkbox checked={data.is_default} onCheckedChange={(v) => setData('is_default', !!v)} />
-                    <span>
-                        Set as default notification channel
-                        <span className="ml-1.5 text-[11px] text-muted-foreground">
-                            Also gets alerts no channel is subscribed to.
-                        </span>
-                    </span>
-                </label>
+                <SwitchRow
+                    label="Default channel"
+                    hint="Also gets alerts no channel is subscribed to."
+                    checked={data.is_default}
+                    onChange={(v) => setData('is_default', v)}
+                />
             </form>
 
             <FormErrors errors={errors} />

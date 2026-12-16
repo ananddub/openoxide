@@ -7,11 +7,13 @@ import { WizardField } from '../components/shared/StepTimeline';
 import { Button } from '../components/ui/button';
 import { Checkbox } from '../components/ui/checkbox';
 import { SearchSelect } from '../components/ui/search-select';
+import { destinationOption } from '../components/shared/ResourceIcons';
 
 interface Destination {
     id: number;
     name: string;
     bucket: string;
+    provider?: string | null;
     encryption_enabled: boolean;
 }
 
@@ -171,7 +173,7 @@ export default function PanelBackup({ destinations, backup }: { destinations: De
                                 }}
                                 searchable
                                 options={destinations.map((d) => ({
-                                    value: String(d.id),
+                                    ...destinationOption(d),
                                     label: d.encryption_enabled ? `${d.name} (encrypted)` : d.name,
                                 }))}
                             />

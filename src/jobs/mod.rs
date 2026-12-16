@@ -6,7 +6,7 @@
 
 pub mod agent;
 pub mod analytics;
-pub(crate) mod deploy_log;
+pub mod deploy_log;
 pub mod deploy_service;
 pub mod install_certificate;
 pub mod panel_backup;
@@ -23,7 +23,7 @@ pub use analytics::{PruneServiceAnalytics, SyncAccessLogs};
 pub use deploy_service::DeployService;
 pub use install_certificate::{InstallCertificate, RemoveCertificate};
 pub use panel_backup::RunPanelBackup;
-pub use retention::{PruneAuditLogs, PruneDeployments};
+pub use retention::{OptimizeDatabase, PruneAuditLogs, PruneDeployments, PruneQueueTables, PruneScheduleRuns};
 pub use run_schedule::RunSchedule;
 pub use service_backup::{BackupOperation, RunServiceBackup};
 pub use setup_server::SetupServer;

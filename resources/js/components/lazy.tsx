@@ -1,5 +1,5 @@
 // The terminal, code editor and flow canvas carry the heaviest dependencies, so they load on first use.
-import { Component, type ComponentProps, lazy, type ReactNode, Suspense } from 'react';
+import { Component, type ComponentProps, lazy, type ReactNode, Suspense, useEffect, useState } from 'react';
 import { cn } from '../lib/utils';
 
 const Terminal = lazy(() => import('./ServerTerminalModal').then((m) => ({ default: m.ServerTerminalModal })));
@@ -7,7 +7,15 @@ const Editor = lazy(() => import('./YamlCodeEditor').then((m) => ({ default: m.Y
 const Canvas = lazy(() => import('./services/ArchitectureCanvas').then((m) => ({ default: m.ArchitectureCanvas })));
 
 export function ServerTerminalModal(props: ComponentProps<typeof Terminal>) {
-    if (!props.server) return null;
+    // Stay mounted after the first open so the sheet can slide closed.
+    const [opened, setOpened] = useState(false);
+    // Warm the chunk once the page settles so the first open doesn't wait on it and slides in like every later one.
+    useEffect(() => {
+        const timer = window.setTimeout(() => void import('./ServerTerminalModal'), 1500);
+        return () => window.clearTimeout(timer);
+    }, []);
+    if (props.server && !opened) setOpened(true);
+    if (!opened) return null;
 
     return (
         <Deferred>

@@ -1,6 +1,6 @@
 import { router } from '@inertiajs/react';
-import { Play } from 'lucide-react';
-import { useState } from 'react';
+import { Play, SquareTerminal, Terminal } from 'lucide-react';
+import { type ReactNode, useState } from 'react';
 import { cronError } from '../../lib/cron';
 import { toast } from '../../lib/toast';
 import { cn } from '../../lib/utils';
@@ -8,15 +8,13 @@ import { ContainerSelect, defaultContainer } from '../shared/ContainerSelect';
 import { CronScheduleInput } from '../shared/CronScheduleInput';
 import { TimezoneSelect } from '../shared/TimezoneSelect';
 import { Button } from '../ui/button';
-import { Checkbox } from '../ui/checkbox';
 import { SearchSelect } from '../ui/search-select';
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '../ui/sheet';
+import { Switch } from '../ui/switch';
 import { INPUT_CLS, type ScheduleItem, type ServiceDetail } from './types';
+import { iconOption } from '../shared/OptionIcons';
 
-const SHELL_OPTIONS = [
-    { value: 'sh', label: 'sh' },
-    { value: 'bash', label: 'bash' },
-];
+const SHELL_OPTIONS = [iconOption('sh', 'sh', Terminal), iconOption('bash', 'bash', SquareTerminal)];
 
 interface ScheduleFormProps {
     service: ServiceDetail;
@@ -54,6 +52,15 @@ export function ScheduleSheet({
     );
 }
 
+function Field({ label, className, children }: { label: string; className?: string; children: ReactNode }) {
+    return (
+        <div className={cn('flex min-w-0 flex-col gap-1.5', className)}>
+            <span className="text-xs font-medium text-foreground">{label}</span>
+            {children}
+        </div>
+    );
+}
+
 function ScheduleForm({ service, schedule, defaultServiceName, onClose }: ScheduleFormProps) {
     const [name, setName] = useState(schedule?.name ?? '');
     const [cronExpression, setCronExpression] = useState(schedule?.cron_expression ?? '*/15 * * * *');
@@ -61,7 +68,9 @@ function ScheduleForm({ service, schedule, defaultServiceName, onClose }: Schedu
     const [description, setDescription] = useState(schedule?.description ?? '');
     const [timezone, setTimezone] = useState(schedule?.timezone ?? 'UTC');
     const [container, setContainer] = useState(() =>
-        schedule ? (schedule.service_name ?? '') : (defaultServiceName ?? defaultContainer(service)),
+        schedule
+            ? schedule.service_name || defaultContainer(service)
+            : (defaultServiceName ?? defaultContainer(service)),
     );
     const [shellType, setShellType] = useState(schedule?.shell_type ?? 'sh');
     const [enabled, setEnabled] = useState(schedule?.enabled ?? true);
@@ -104,53 +113,41 @@ function ScheduleForm({ service, schedule, defaultServiceName, onClose }: Schedu
         <>
             <SheetHeader>
                 <SheetTitle>{schedule ? 'Edit Cron Job' : 'New Cron Job'}</SheetTitle>
-                <SheetDescription>Schedule a recurring command in a container or on the server.</SheetDescription>
+                <SheetDescription>Schedule a recurring command in a container.</SheetDescription>
             </SheetHeader>
             <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-6 py-6">
-                <label className="flex flex-col gap-1.5">
-                    <span className="text-xs font-medium text-foreground">Job Name</span>
+                <Field label="Job Name">
                     <input
                         value={name}
                         onChange={(e) => setName(e.target.value)}
                         placeholder="cleanup-sessions"
                         className={INPUT_CLS}
                     />
-                </label>
-                <label className="flex flex-col gap-1.5">
-                    <span className="text-xs font-medium text-foreground">Description (optional)</span>
-                    <input
-                        value={description}
-                        onChange={(e) => setDescription(e.target.value)}
-                        placeholder="Removes expired sessions"
-                        maxLength={500}
-                        className={INPUT_CLS}
-                    />
-                </label>
-                <div className="flex flex-col gap-1.5">
-                    <span className="text-xs font-medium text-foreground">Schedule</span>
-                    <CronScheduleInput value={cronExpression} onChange={setCronExpression} timezone={timezone} />
+                </Field>
+                <div className="grid grid-cols-2 items-start gap-3">
+                    <Field label="Schedule">
+                        <CronScheduleInput value={cronExpression} onChange={setCronExpression} timezone={timezone} />
+                    </Field>
+                    <Field label="Time Zone">
+                        <TimezoneSelect value={timezone} onChange={setTimezone} />
+                    </Field>
                 </div>
-                <div className="flex flex-col gap-1.5">
-                    <span className="text-xs font-medium text-foreground">Time Zone</span>
-                    <TimezoneSelect value={timezone} onChange={setTimezone} />
+                <div className="grid grid-cols-2 items-start gap-3">
+                    <Field label="Run In" className={container.trim() ? undefined : 'col-span-2'}>
+                        <ContainerSelect service={service} value={container} onChange={setContainer} />
+                    </Field>
+                    {container.trim() && (
+                        <Field label="Shell">
+                            <SearchSelect
+                                aria-label="Shell"
+                                value={shellType}
+                                onValueChange={(value) => setShellType(value === 'bash' ? 'bash' : 'sh')}
+                                options={SHELL_OPTIONS}
+                            />
+                        </Field>
+                    )}
                 </div>
-                <div className="flex flex-col gap-1.5">
-                    <span className="text-xs font-medium text-foreground">Run In</span>
-                    <ContainerSelect service={service} value={container} onChange={setContainer} />
-                </div>
-                {container.trim() && (
-                    <div className="flex flex-col gap-1.5">
-                        <span className="text-xs font-medium text-foreground">Shell</span>
-                        <SearchSelect
-                            aria-label="Shell"
-                            value={shellType}
-                            onValueChange={(value) => setShellType(value === 'bash' ? 'bash' : 'sh')}
-                            options={SHELL_OPTIONS}
-                        />
-                    </div>
-                )}
-                <label className="flex flex-col gap-1.5">
-                    <span className="text-xs font-medium text-foreground">Command</span>
+                <Field label="Command">
                     <input
                         value={command}
                         onChange={(e) => setCommand(e.target.value)}
@@ -158,11 +155,25 @@ function ScheduleForm({ service, schedule, defaultServiceName, onClose }: Schedu
                         maxLength={500}
                         className={cn(INPUT_CLS, 'font-mono')}
                     />
-                </label>
-                <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-foreground">
-                    <Checkbox checked={enabled} onCheckedChange={(c) => setEnabled(Boolean(c))} />
-                    Enabled
-                </label>
+                </Field>
+                <Field label="Description (optional)">
+                    <input
+                        value={description}
+                        onChange={(e) => setDescription(e.target.value)}
+                        placeholder="Removes expired sessions"
+                        maxLength={500}
+                        className={INPUT_CLS}
+                    />
+                </Field>
+                <div className="flex items-center justify-between gap-3 rounded-md border border-input bg-card px-3 py-2.5">
+                    <div className="flex flex-col gap-0.5">
+                        <span className="text-xs font-medium text-foreground">Enabled</span>
+                        <span className="text-[11px] leading-snug text-muted-foreground">
+                            Run this job on its schedule.
+                        </span>
+                    </div>
+                    <Switch aria-label="Enabled" checked={enabled} onCheckedChange={setEnabled} />
+                </div>
             </div>
             <SheetFooter className="justify-between">
                 <div className="flex items-center gap-2">

@@ -100,7 +100,10 @@ export function useLiveContainers(serverIds: (number | null)[]) {
         (service.server_id === null ? null : servers[service.server_id])?.filter((c) => c.service_id === service.id) ??
         null;
 
-    return { containersFor, feeds };
+    const serverContainers = (serverId: number | null | undefined): LiveContainer[] | null =>
+        serverId == null ? null : (servers[serverId] ?? null);
+
+    return { containersFor, serverContainers, feeds };
 }
 
 /** Combined usage of the running containers; the limit is only known when every one of them is capped. */

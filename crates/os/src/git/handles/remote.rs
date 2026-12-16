@@ -10,6 +10,7 @@ pub struct CloneBuilder<'a> {
     url: String,
     args: ArgBuilder,
     destination: Option<String>,
+    end_of_options: bool,
 }
 
 impl<'a> CloneBuilder<'a> {
@@ -19,6 +20,7 @@ impl<'a> CloneBuilder<'a> {
             url: url.into(),
             args: ArgBuilder::cmd(&["clone"]),
             destination: None,
+            end_of_options: false,
         }
     }
 
@@ -63,10 +65,15 @@ impl<'a> CloneBuilder<'a> {
         self.args.flag("--quiet");
         self
     }
+    /// Forces progress output even when stderr is not a terminal, so streamed clones report live.
+    pub fn progress(mut self) -> Self {
+        self.args.flag("--progress");
+        self
+    }
 
     /// Emits `--`, so a URL or path starting with `-` is never read as an option.
     pub fn end_of_options(mut self) -> Self {
-        self.args.flag("--");
+        self.end_of_options = true;
         self
     }
 
@@ -76,6 +83,9 @@ impl<'a> CloneBuilder<'a> {
 
     fn finalize(&self) -> ArgBuilder {
         let mut a = self.args.clone();
+        if self.end_of_options {
+            a.flag("--");
+        }
         a.push(&self.url);
         if let Some(dest) = &self.destination {
             a.push(dest);
@@ -106,11 +116,24 @@ impl<'a> CloneBuilder<'a> {
         let refs: Vec<&str> = built.iter().map(String::as_str).collect();
         self.cli.run_raw_stream(&refs, sender).await
     }
+
+    pub async fn stream_cancelled(
+        self,
+        sender: mpsc::Sender<ExecStreamEvent>,
+        cancel: &CancellationToken,
+    ) -> ExecResult<ExecExitStatus> {
+        let built = self.finalize().build();
+        let refs: Vec<&str> = built.iter().map(String::as_str).collect();
+        self.cli.run_raw_stream_cancelled(&refs, sender, cancel).await
+    }
 }
 
 pub struct FetchBuilder<'a> {
     cli: &'a GitCli,
     args: ArgBuilder,
+    end_of_options: bool,
+    remote: Option<String>,
+    refspec: Option<String>,
 }
 
 impl<'a> FetchBuilder<'a> {
@@ -118,20 +141,23 @@ impl<'a> FetchBuilder<'a> {
         Self {
             cli,
             args: ArgBuilder::cmd(&["fetch"]),
+            end_of_options: false,
+            remote: None,
+            refspec: None,
         }
     }
 
-    /// Emits `--`; call it before `remote` and `refspec`.
+    /// Emits `--` before the positional `remote` and `refspec`.
     pub fn end_of_options(mut self) -> Self {
-        self.args.flag("--");
+        self.end_of_options = true;
         self
     }
     pub fn remote(mut self, remote: impl Into<String>) -> Self {
-        self.args.push(remote.into());
+        self.remote = Some(remote.into());
         self
     }
     pub fn refspec(mut self, refspec: impl Into<String>) -> Self {
-        self.args.push(refspec.into());
+        self.refspec = Some(refspec.into());
         self
     }
     pub fn auth(mut self, auth: GitAuth) -> Self {
@@ -159,27 +185,61 @@ impl<'a> FetchBuilder<'a> {
         self.args.pair("--depth", n.to_string());
         self
     }
+    /// Forces progress output even when stderr is not a terminal, so streamed fetches report live.
+    pub fn progress(mut self) -> Self {
+        self.args.flag("--progress");
+        self
+    }
+
+    pub fn argv(&self) -> Vec<String> {
+        self.finalize().build()
+    }
+
+    /// Options always precede the positional `remote` and `refspec`, whatever the call order.
+    fn finalize(&self) -> ArgBuilder {
+        let mut a = self.args.clone();
+        if self.end_of_options {
+            a.flag("--");
+        }
+        if let Some(remote) = &self.remote {
+            a.push(remote);
+        }
+        if let Some(refspec) = &self.refspec {
+            a.push(refspec);
+        }
+        a
+    }
 
     pub fn print(&self) -> String {
-        self.args.preview()
+        self.finalize().preview()
     }
 
     pub async fn run(self) -> ExecResult<ExecOutput> {
-        let built = self.args.build();
+        let built = self.finalize().build();
         let refs: Vec<&str> = built.iter().map(String::as_str).collect();
         self.cli.run(&refs).await
     }
 
     pub async fn run_cancelled(self, cancel: &CancellationToken) -> ExecResult<ExecOutput> {
-        let built = self.args.build();
+        let built = self.finalize().build();
         let refs: Vec<&str> = built.iter().map(String::as_str).collect();
         self.cli.run_cancelled(&refs, cancel).await
     }
 
     pub async fn stream(self, sender: mpsc::Sender<ExecStreamEvent>) -> ExecResult<ExecExitStatus> {
-        let built = self.args.build();
+        let built = self.finalize().build();
         let refs: Vec<&str> = built.iter().map(String::as_str).collect();
         self.cli.run_stream(&refs, sender).await
+    }
+
+    pub async fn stream_cancelled(
+        self,
+        sender: mpsc::Sender<ExecStreamEvent>,
+        cancel: &CancellationToken,
+    ) -> ExecResult<ExecExitStatus> {
+        let built = self.finalize().build();
+        let refs: Vec<&str> = built.iter().map(String::as_str).collect();
+        self.cli.run_stream_cancelled(&refs, sender, cancel).await
     }
 }
 

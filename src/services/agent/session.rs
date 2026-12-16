@@ -14,7 +14,7 @@ use crate::models::{AgentCommand, AgentCommandStatus, AgentStatus, Server, Serve
 
 /// Renewed on every heartbeat, so only a dead owner lets it lapse.
 const COMMAND_LEASE_SECONDS: i64 = 90;
-const MAX_OUTPUT_BYTES: usize = 256 * 1024;
+pub(crate) const MAX_OUTPUT_BYTES: usize = 256 * 1024;
 const METRIC_ROW_EVERY: Duration = Duration::from_secs(60);
 const SERVICE_STATS_EVERY: Duration = Duration::from_secs(15);
 
@@ -134,25 +134,12 @@ impl Session {
             .metric_row_written
             .is_none_or(|at| at.elapsed() >= METRIC_ROW_EVERY)
         {
-            match self.store_metrics(metrics).await {
+            match store_metrics(self.server.id, metrics).await {
                 Ok(_) => self.metric_row_written = Some(Instant::now()),
                 Err(error) => tracing::warn!(server_id = self.server.id, %error, "Could not store server metrics"),
             }
         }
-
-        let _ = ServerMetricsUpdated {
-            server_id: self.server.id,
-            cpu_percent: metrics.cpu_percent,
-            mem_used: metrics.mem_used,
-            mem_total: metrics.mem_total,
-            disk_used: metrics.disk_used,
-            disk_total: metrics.disk_total,
-            load1: metrics.load1,
-            containers_running: metrics.containers_running,
-            recorded_at: laravel::now().to_string(),
-        }
-        .dispatch()
-        .await;
+        broadcast_metrics(self.server.id, metrics).await;
     }
 
     /// Caches the latest per-service usage on `services`, for the first paint of a page.
@@ -199,23 +186,6 @@ impl Session {
                 tracing::warn!(service_id, %error, "Could not record service stats");
             }
         }
-    }
-
-    async fn store_metrics(&self, metrics: &Metrics) -> laravel::Result<ServerMetric> {
-        create!(ServerMetric {
-            server_id: self.server.id,
-            cpu_percent: metrics.cpu_percent,
-            mem_used: clamp(metrics.mem_used),
-            mem_total: clamp(metrics.mem_total),
-            disk_used: clamp(metrics.disk_used),
-            disk_total: clamp(metrics.disk_total),
-            load1: metrics.load1,
-            net_rx: clamp(metrics.net_rx),
-            net_tx: clamp(metrics.net_tx),
-            containers_running: i32::try_from(metrics.containers_running).unwrap_or(i32::MAX),
-            recorded_at: laravel::now(),
-        })
-        .await
     }
 
     /// Moves a pending command to this link; `false` when someone else got there first.
@@ -426,6 +396,44 @@ pub fn aggregate_service_stats(containers: &[ContainerStat]) -> Vec<ServiceStat>
     }
     totals
 }
+
+/// Pushes the sample to every page subscribed to the server's channel.
+pub async fn broadcast_metrics(server_id: u64, metrics: &Metrics) {
+    let _ = ServerMetricsUpdated {
+        server_id,
+        cpu_percent: metrics.cpu_percent,
+        mem_used: metrics.mem_used,
+        mem_total: metrics.mem_total,
+        disk_used: metrics.disk_used,
+        disk_total: metrics.disk_total,
+        load1: metrics.load1,
+        containers_running: metrics.containers_running,
+        recorded_at: laravel::now().to_string(),
+    }
+    .dispatch()
+    .await;
+}
+
+/// The history row; callers throttle it to `METRIC_ROW_EVERY`.
+pub async fn store_metrics(server_id: u64, metrics: &Metrics) -> laravel::Result<ServerMetric> {
+    create!(ServerMetric {
+        server_id,
+        cpu_percent: metrics.cpu_percent,
+        mem_used: clamp(metrics.mem_used),
+        mem_total: clamp(metrics.mem_total),
+        disk_used: clamp(metrics.disk_used),
+        disk_total: clamp(metrics.disk_total),
+        load1: metrics.load1,
+        net_rx: clamp(metrics.net_rx),
+        net_tx: clamp(metrics.net_tx),
+        containers_running: i32::try_from(metrics.containers_running).unwrap_or(i32::MAX),
+        recorded_at: laravel::now(),
+    })
+    .await
+}
+
+/// How often a sample becomes a history row, however often samples arrive.
+pub const METRIC_ROW_INTERVAL: Duration = METRIC_ROW_EVERY;
 
 fn clamp(value: u64) -> i64 {
     i64::try_from(value).unwrap_or(i64::MAX)

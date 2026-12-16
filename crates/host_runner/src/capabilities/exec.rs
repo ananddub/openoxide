@@ -694,6 +694,11 @@ pub fn run_streaming(
         .env_clear()
         .env("PATH", "/usr/local/bin:/usr/bin:/bin")
         .env("GIT_TERMINAL_PROMPT", "0")
+        // No TTY: ask tools to flush line by line and print plain progress.
+        .env("GIT_FLUSH", "1")
+        .env("BUILDKIT_PROGRESS", "plain")
+        .env("DOCKER_CLI_HINTS", "false")
+        .env("COMPOSE_PROGRESS", "plain")
         .process_group(0);
     for key in ["HOME", "DOCKER_HOST", "DOCKER_CONFIG"] {
         if let Ok(v) = std::env::var(key) {

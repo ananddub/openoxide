@@ -1,13 +1,15 @@
 import { FitAddon } from '@xterm/addon-fit';
 import { type ITheme, Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
-import { Eraser, Maximize2, Minimize2, RotateCw, Terminal as TerminalIcon, X } from 'lucide-react';
+import { Eraser, RotateCw, Terminal as TerminalIcon, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from './ui/button';
 import { SearchSelect } from './ui/search-select';
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from './ui/sheet';
 import { ServiceIcon } from './shared/ServiceIcon';
 import { csrfToken } from '../lib/csrfToken';
 import { cn } from '../lib/utils';
+import { SlidingGroup } from './ListKit';
 
 export interface ServerTarget {
     id: number;
@@ -66,22 +68,18 @@ function terminalTheme(surface: HTMLElement): ITheme {
 const STATUS = {
     connecting: {
         label: 'Connecting',
-        pill: 'border-warning-border bg-warning-bg text-warning',
         dot: 'animate-pulse bg-warning-solid',
     },
     connected: {
         label: 'Connected',
-        pill: 'border-success-border bg-success-bg text-success',
         dot: 'bg-success-solid',
     },
     closed: {
         label: 'Session closed',
-        pill: 'border-neutral-border bg-neutral-bg text-neutral',
         dot: 'bg-neutral-solid',
     },
     error: {
         label: 'Failed',
-        pill: 'border-danger-border bg-danger-bg text-danger',
         dot: 'bg-danger-solid',
     },
 };
@@ -95,19 +93,43 @@ export function ServerTerminalModal({
     container?: ContainerTarget | null;
     onClose: () => void;
 }) {
-    if (!server) return null;
+    const key = server ? `${server.id}:${container?.id ?? 'host'}:${container?.composeService ?? ''}` : null;
+    const [shown, setShown] = useState<{ key: string; server: ServerTarget; container: ContainerTarget | null } | null>(
+        null,
+    );
+    // Keep the last target so the sheet content survives its slide-out after the caller clears it.
+    if (server && key && shown?.key !== key) {
+        setShown({ key, server, container: container ?? null });
+    }
+
+    // The lazy chunk mounts this already "open"; let one closed frame paint first so the first open slides in too.
+    const [ready, setReady] = useState(false);
+    useEffect(() => {
+        const timer = window.setTimeout(() => setReady(true), 50);
+        return () => window.clearTimeout(timer);
+    }, []);
 
     return (
-        <TerminalModalDialog
-            key={`${server.id}:${container?.id ?? 'host'}:${container?.composeService ?? ''}`}
-            server={server}
-            container={container ?? null}
-            onClose={onClose}
-        />
+        <Sheet open={server !== null && ready} onOpenChange={(open) => !open && onClose()}>
+            <SheetContent
+                side="right"
+                showCloseButton={false}
+                className="w-full gap-0 overflow-hidden sm:data-[side=right]:max-w-[920px]"
+            >
+                {shown && (
+                    <TerminalSession
+                        key={shown.key}
+                        server={shown.server}
+                        container={shown.container}
+                        onClose={onClose}
+                    />
+                )}
+            </SheetContent>
+        </Sheet>
     );
 }
 
-function TerminalModalDialog({
+function TerminalSession({
     server,
     container,
     onClose,
@@ -119,8 +141,7 @@ function TerminalModalDialog({
     const containerRef = useRef<HTMLDivElement | null>(null);
     const termRef = useRef<Terminal | null>(null);
     const [attempt, setAttempt] = useState(0);
-    const [maximized, setMaximized] = useState(false);
-    const [shell, setShell] = useState<'bash' | 'sh'>(container ? 'sh' : 'bash');
+    const [shell, setShell] = useState<'bash' | 'sh'>('bash');
     const composeServices = container?.composeServices ?? [];
     const [composeService, setComposeService] = useState(container?.composeService ?? composeServices[0]);
     const [status, setStatus] = useState<'connecting' | 'connected' | 'closed' | 'error'>('connecting');
@@ -150,7 +171,12 @@ function TerminalModalDialog({
         const fit = new FitAddon();
         term.loadAddon(fit);
         term.open(containerRef.current);
-        fit.fit();
+        const safeFit = () => {
+            if (containerRef.current && containerRef.current.clientWidth > 0) fit.fit();
+        };
+        safeFit();
+        // The sheet is still sliding in on first paint; refit once it settles.
+        const settle = window.setTimeout(safeFit, 350);
         term.focus();
 
         const encoder = new TextEncoder();
@@ -165,7 +191,7 @@ function TerminalModalDialog({
             }
         });
 
-        const resizeObserver = new ResizeObserver(() => fit.fit());
+        const resizeObserver = new ResizeObserver(safeFit);
         resizeObserver.observe(containerRef.current);
         const themeObserver = new MutationObserver(() => {
             term.options.theme = terminalTheme(surface);
@@ -247,6 +273,7 @@ function TerminalModalDialog({
 
         return () => {
             cancelled = true;
+            window.clearTimeout(settle);
             resizeObserver.disconnect();
             themeObserver.disconnect();
             termRef.current = null;
@@ -263,164 +290,133 @@ function TerminalModalDialog({
     const ended = status === 'closed' || status === 'error';
     const reconnect = () => setAttempt((n) => n + 1);
 
+    const title = container ? container.name : server.name;
+    const target = `${server.username}@${server.host}:${server.port}`;
+
     return (
-        <div
-            className={cn(
-                'fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-[2px]',
-                maximized ? 'p-2' : 'p-3 sm:p-6',
-            )}
-            onMouseDown={(e) => {
-                // mousedown, not click: a text selection dragged past the edge must not close the session.
-                if (e.target === e.currentTarget) onClose();
-            }}
-        >
-            <div
-                role="dialog"
-                aria-modal="true"
-                aria-label={`Terminal for ${container ? container.name : server.name}`}
-                className={cn(
-                    'flex w-full flex-col overflow-hidden rounded-xl border border-border bg-card shadow-2xl',
-                    maximized ? 'h-full' : 'h-[78vh] max-w-5xl',
-                )}
-            >
-                <header className="flex items-center gap-3 border-b border-border px-3 py-2.5 sm:px-4">
-                    <div className="flex size-8 shrink-0 items-center justify-center rounded-md border border-border bg-background text-foreground">
+        <>
+            <SheetHeader className="gap-0 border-b border-border px-4 pt-3.5 pb-3 sm:px-5">
+                <div className="flex items-center gap-3">
+                    <div className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-border bg-background text-foreground">
                         <TerminalIcon className="size-4" />
                     </div>
                     <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
-                            <h2 className="truncate text-sm font-semibold text-foreground">
-                                {container ? `${container.name} · Container` : server.name}
-                            </h2>
+                            <SheetTitle className="truncate text-[15px] leading-5">{title}</SheetTitle>
                             <span
                                 role="status"
-                                className={cn(
-                                    'inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium',
-                                    state.pill,
-                                )}
+                                className="inline-flex shrink-0 items-center gap-1.5 text-[11px] font-medium text-muted-foreground"
                             >
                                 <span className={cn('size-1.5 rounded-full', state.dot)} />
                                 {state.label}
                             </span>
                         </div>
-                        <p className="truncate font-mono text-xs text-muted-foreground">
+                        <SheetDescription className="truncate font-mono text-xs">
                             {container
-                                ? `${composeService ? `compose service ${composeService}` : `docker exec -it ${container.containerName}`} · ${server.username}@${server.host}:${server.port}`
-                                : `${server.username}@${server.host}:${server.port}`}
-                        </p>
+                                ? `${composeService ? `compose service ${composeService}` : `docker exec -it ${container.containerName}`} · ${target}`
+                                : `Host shell · ${target}`}
+                        </SheetDescription>
                     </div>
+                    <Button type="button" variant="ghost" size="icon-sm" onClick={onClose} aria-label="Close terminal">
+                        <X />
+                    </Button>
+                </div>
+            </SheetHeader>
+
+            <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2.5 sm:px-5">
+                {composeServices.length > 0 && (
+                    <SearchSelect
+                        aria-label="Container"
+                        className="h-8 w-44 rounded-md border-border bg-transparent px-2.5 font-mono text-xs shadow-none hover:bg-muted/60 data-popup-open:bg-muted/60"
+                        searchPlaceholder="Search containers…"
+                        value={composeService}
+                        onValueChange={setComposeService}
+                        searchable
+                        options={composeServices.map((name) => ({
+                            value: name,
+                            label: name,
+                            icon: (
+                                <ServiceIcon
+                                    key={name}
+                                    service={{ kind: 'compose', name, image: container?.composeImages?.[name] }}
+                                    className="size-4"
+                                />
+                            ),
+                        }))}
+                    />
+                )}
+                <SlidingGroup
+                    role="group"
+                    aria-label="Shell"
+                    activeKey={shell}
+                    pillClassName="rounded-[5px] bg-card shadow-[0_1px_1.5px_rgba(0,0,0,0.12)]"
+                    className="inline-flex h-8 items-center rounded-md border border-border bg-muted/50 p-0.5 font-mono text-xs"
+                >
+                    {(['bash', 'sh'] as const).map((s) => (
+                        <button
+                            key={s}
+                            type="button"
+                            aria-pressed={shell === s}
+                            data-active={shell === s}
+                            onClick={() => setShell(s)}
+                            className={cn(
+                                'relative z-10 h-full cursor-pointer rounded-[5px] px-3 transition-colors duration-200 outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                                shell === s
+                                    ? 'font-medium text-foreground'
+                                    : 'text-muted-foreground hover:text-foreground',
+                            )}
+                        >
+                            {s}
+                        </button>
+                    ))}
+                </SlidingGroup>
+                <div className="ml-auto flex items-center gap-0.5 text-muted-foreground">
                     <Button
                         type="button"
                         variant="ghost"
                         size="icon-sm"
-                        onClick={onClose}
-                        aria-label="Close terminal"
-                        title="Close"
+                        onClick={() => {
+                            termRef.current?.clear();
+                            termRef.current?.focus();
+                        }}
+                        aria-label="Clear terminal"
+                        title="Clear terminal"
                     >
-                        <X />
+                        <Eraser />
                     </Button>
-                </header>
-
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-1.5 sm:px-4">
-                    {composeServices.length > 0 && (
-                        <SearchSelect
-                            aria-label="Container"
-                            className="h-7 w-48 font-mono"
-                            searchPlaceholder="Search containers…"
-                            value={composeService}
-                            onValueChange={setComposeService}
-                            searchable
-                            options={composeServices.map((name) => ({
-                                value: name,
-                                label: name,
-                                icon: (
-                                    <ServiceIcon
-                                        key={name}
-                                        service={{ kind: 'compose', name, image: container?.composeImages?.[name] }}
-                                        className="size-4"
-                                    />
-                                ),
-                            }))}
-                        />
-                    )}
-                    <div
-                        role="group"
-                        aria-label="Shell"
-                        className="inline-flex rounded-md bg-muted p-0.5 font-mono text-xs"
+                    <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        onClick={reconnect}
+                        aria-label="Start a new session"
+                        title="Start a new session"
                     >
-                        {(['bash', 'sh'] as const).map((s) => (
-                            <button
-                                key={s}
-                                type="button"
-                                aria-pressed={shell === s}
-                                onClick={() => setShell(s)}
-                                className={cn(
-                                    'cursor-pointer rounded px-3 py-0.5 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                                    shell === s
-                                        ? 'bg-card font-medium text-foreground shadow-sm'
-                                        : 'text-muted-foreground hover:text-foreground',
-                                )}
-                            >
-                                {s}
-                            </button>
-                        ))}
-                    </div>
-                    <div className="ml-auto flex items-center gap-1 text-muted-foreground">
-                        <Button type="button" variant="ghost" size="xs" onClick={reconnect} title="Start a new session">
-                            <RotateCw />
-                            Reconnect
-                        </Button>
-                        <Button
-                            type="button"
-                            variant="ghost"
-                            size="xs"
-                            onClick={() => {
-                                termRef.current?.clear();
-                                termRef.current?.focus();
-                            }}
-                        >
-                            <Eraser />
-                            Clear
-                        </Button>
-                        <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon-xs"
-                            onClick={() => {
-                                setMaximized((m) => !m);
-                                termRef.current?.focus();
-                            }}
-                            aria-label={maximized ? 'Restore size' : 'Maximize'}
-                            title={maximized ? 'Restore size' : 'Maximize'}
-                        >
-                            {maximized ? <Minimize2 /> : <Maximize2 />}
-                        </Button>
-                    </div>
+                        <RotateCw />
+                    </Button>
                 </div>
-
-                {errorMsg && (
-                    <div
-                        role="alert"
-                        className="border-b border-danger-border bg-danger-bg px-4 py-2 text-xs text-danger"
-                    >
-                        {errorMsg}
-                    </div>
-                )}
-
-                {/* The padding sits outside the xterm mount node: FitAddon would count it as usable rows. */}
-                <div className="min-h-0 flex-1 bg-background py-2 pr-1 pl-3 text-foreground">
-                    <div ref={containerRef} className="h-full w-full overflow-hidden" />
-                </div>
-
-                {ended && (
-                    <footer className="flex items-center justify-between gap-3 border-t border-border px-4 py-2 text-xs text-muted-foreground">
-                        <span>The shell is no longer attached.</span>
-                        <Button type="button" size="xs" onClick={reconnect}>
-                            Reconnect
-                        </Button>
-                    </footer>
-                )}
             </div>
-        </div>
+
+            {errorMsg && (
+                <div role="alert" className="border-b border-danger-border bg-danger-bg px-5 py-2 text-xs text-danger">
+                    {errorMsg}
+                </div>
+            )}
+
+            {/* The padding sits outside the xterm mount node: FitAddon would count it as usable rows. */}
+            <div className="min-h-0 flex-1 bg-background py-3 pr-2 pl-4 text-foreground">
+                <div ref={containerRef} className="h-full w-full overflow-hidden" />
+            </div>
+
+            {ended && (
+                <div className="flex items-center justify-between gap-3 border-t border-border bg-muted/30 px-5 py-2.5 text-xs text-muted-foreground">
+                    <span>The shell is no longer attached.</span>
+                    <Button type="button" size="xs" onClick={reconnect}>
+                        <RotateCw />
+                        Reconnect
+                    </Button>
+                </div>
+            )}
+        </>
     );
 }

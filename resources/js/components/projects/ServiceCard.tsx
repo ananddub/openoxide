@@ -10,11 +10,12 @@ import {
     RefreshCw,
     Rocket,
     Square,
+    SquareTerminal,
     Terminal,
     Trash2,
     MoreVertical,
 } from 'lucide-react';
-import { type ComponentType, type FormEvent, type MouseEvent, useEffect, useMemo, useState } from 'react';
+import { type ComponentType, type FormEvent, type MouseEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { requestId } from '../../lib/requestId';
 import { cn } from '../../lib/utils';
 import { CARD_SURFACE, CardBody, CardFooter, CardHeader } from '../ListKit';
@@ -31,7 +32,10 @@ import {
     type ServiceStatsFields,
 } from '../shared/serviceStats';
 import { UsageRing } from '../shared/UsageRing';
+import { useRetained } from '../../hooks/useRetained';
 import { Button } from '../ui/button';
+import { Checkbox } from '../ui/checkbox';
+import { Tooltip } from '../ui/tooltip';
 
 export type ServiceCardKind = 'app' | 'compose' | 'database';
 
@@ -49,6 +53,7 @@ export interface ServiceCardItem {
     compose_type: string | null;
     template_id?: string | null;
     template_logo?: string | null;
+    runtime?: string | null;
     db_kind: string | null;
     repo_url: string | null;
     branch: string;
@@ -99,27 +104,49 @@ function getStatusDotColor(flags: ReturnType<typeof getStatusFlags>): string {
     return 'bg-muted-foreground/40';
 }
 
-function ServiceUsage({ stats, memoryLimit }: { stats: ServiceStats | null; memoryLimit: string | null }) {
+function ServiceUsage({
+    serviceId,
+    stats,
+    memoryLimit,
+}: {
+    serviceId: number | string;
+    stats: ServiceStats | null;
+    memoryLimit: string | null;
+}) {
     const cap = stats ? memoryCap(stats, memoryLimit) : null;
     const memPercent = stats && cap ? (stats.mem_used / cap) * 100 : 0;
+    const open = () => router.visit(`/services/${serviceId}`);
+    const cpuTip = stats ? (
+        <div className="flex items-center gap-1.5 whitespace-nowrap">
+            <span className="text-muted-foreground">CPU</span>
+            <span className="font-mono tabular-nums">{stats.cpu_percent.toFixed(1)}%</span>
+        </div>
+    ) : (
+        'CPU — no stats'
+    );
+    const memTip = stats ? (
+        <div className="flex items-center gap-1.5 whitespace-nowrap">
+            <span className="text-muted-foreground">RAM</span>
+            <span className="font-mono tabular-nums">
+                {formatBytes(stats.mem_used)}
+                {cap ? ` / ${formatBytes(cap)} · ${memPercent.toFixed(0)}%` : ' · no limit'}
+            </span>
+        </div>
+    ) : (
+        'Memory — no stats'
+    );
     return (
         <div className="flex shrink-0 items-end gap-3">
-            <UsageRing
-                kind="cpu"
-                percent={stats?.cpu_percent ?? 0}
-                ready={!!stats}
-                title={stats ? `Live CPU ${stats.cpu_percent.toFixed(1)}%` : 'CPU — no stats'}
-            />
-            <UsageRing
-                kind="mem"
-                percent={memPercent}
-                ready={!!stats}
-                title={
-                    stats
-                        ? `Memory ${formatBytes(stats.mem_used)}${cap ? ` of ${formatBytes(cap)}` : ' (no limit)'}`
-                        : 'Memory — no stats'
-                }
-            />
+            <Tooltip content={cpuTip}>
+                <div className="pointer-events-auto cursor-pointer" onClick={open}>
+                    <UsageRing kind="cpu" percent={stats?.cpu_percent ?? 0} ready={!!stats} />
+                </div>
+            </Tooltip>
+            <Tooltip content={memTip}>
+                <div className="pointer-events-auto cursor-pointer" onClick={open}>
+                    <UsageRing kind="mem" percent={memPercent} ready={!!stats} />
+                </div>
+            </Tooltip>
         </div>
     );
 }
@@ -238,14 +265,18 @@ function serviceSource(service: ServiceCardItem): {
 function ServiceSource({ service }: { service: ServiceCardItem }) {
     const { Icon, text, mono } = serviceSource(service);
     return (
-        <span className="flex min-w-0 items-center gap-2 text-[11px] text-muted-foreground">
+        <Link
+            href={`/services/${service.id}`}
+            tabIndex={-1}
+            className="pointer-events-auto flex min-w-0 items-center gap-2 text-[11px] text-muted-foreground"
+        >
             <span className="flex size-6 shrink-0 items-center justify-center">
                 <Icon className="size-3.5" />
             </span>
-            <span title={text} className={cn('pointer-events-auto truncate', mono && 'font-mono')}>
+            <span title={text} className={cn('truncate', mono && 'font-mono')}>
                 {text}
             </span>
-        </span>
+        </Link>
     );
 }
 
@@ -344,35 +375,71 @@ function DeleteServiceDialog({
     );
 }
 
+// Only one card action menu may be open at a time.
+let activeMenuClose: (() => void) | null = null;
+
 export function ServiceCard({
     service,
     servers,
     stats,
     containers,
     onOpenLogs,
+    onOpenTerminal,
+    selected = false,
+    selecting = false,
+    onToggleSelect,
 }: {
     service: ServiceCardItem;
     servers: ServiceCardServer[];
     stats: ServiceStats | null;
     containers: LiveContainer[] | null;
     onOpenLogs: (service: ServiceCardItem) => void;
+    onOpenTerminal?: (service: ServiceCardData) => void;
+    selected?: boolean;
+    /** True while any card is selected, which keeps every checkbox visible. */
+    selecting?: boolean;
+    onToggleSelect?: (service: ServiceCardItem) => void;
 }) {
     const [contextMenu, setContextMenu] = useState<{
         x: number;
         y: number;
     } | null>(null);
+    const shownMenu = useRetained(contextMenu);
     const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
     const [deployRequestPending, setDeployRequestPending] = useState(false);
     const isDeploying = deployRequestPending || service.has_active_deployment;
 
+    const menuRef = useRef<HTMLDivElement>(null);
+    const triggerRef = useRef<HTMLButtonElement>(null);
+
     useEffect(() => {
         if (!contextMenu) return;
-        const handleClose = () => setContextMenu(null);
-        window.addEventListener('click', handleClose);
-        window.addEventListener('scroll', handleClose, true);
+        const close = () => setContextMenu(null);
+        activeMenuClose?.();
+        activeMenuClose = close;
+
+        const onPointerDown = (e: PointerEvent) => {
+            const target = e.target as Node;
+            if (menuRef.current?.contains(target) || triggerRef.current?.contains(target)) return;
+            close();
+            // Swallow the click that finishes this press so an outside click never navigates a card.
+            const swallow = (ev: Event) => {
+                ev.stopPropagation();
+                ev.preventDefault();
+            };
+            window.addEventListener('click', swallow, { capture: true, once: true });
+            setTimeout(() => window.removeEventListener('click', swallow, true), 400);
+        };
+        const onKeyDown = (e: KeyboardEvent) => e.key === 'Escape' && close();
+
+        window.addEventListener('pointerdown', onPointerDown, true);
+        window.addEventListener('keydown', onKeyDown);
+        window.addEventListener('scroll', close, true);
         return () => {
-            window.removeEventListener('click', handleClose);
-            window.removeEventListener('scroll', handleClose, true);
+            if (activeMenuClose === close) activeMenuClose = null;
+            window.removeEventListener('pointerdown', onPointerDown, true);
+            window.removeEventListener('keydown', onKeyDown);
+            window.removeEventListener('scroll', close, true);
         };
     }, [contextMenu]);
 
@@ -394,6 +461,12 @@ export function ServiceCard({
         compose: service.template_id && service.template_id !== service.name ? service.template_id : 'Compose stack',
         database: service.db_kind || 'Database',
     }[service.kind];
+
+    const closeMenu = (e: MouseEvent) => {
+        e.preventDefault();
+        e.stopPropagation();
+        setContextMenu(null);
+    };
 
     const openContextMenu = (e: MouseEvent) => {
         e.preventDefault();
@@ -469,6 +542,16 @@ export function ServiceCard({
             },
             disabled: false,
         },
+        {
+            id: 'terminal',
+            label: 'Open Terminal',
+            Icon: SquareTerminal,
+            onClick: () => {
+                setContextMenu(null);
+                onOpenTerminal?.(service as ServiceCardData);
+            },
+            disabled: !onOpenTerminal || flags.isStopped || flags.isStopping || isUnassigned,
+        },
     ];
 
     const serviceTypeLabel =
@@ -483,6 +566,23 @@ export function ServiceCard({
                     aria-label={`Open ${service.name}`}
                 />
 
+                {onToggleSelect && (
+                    <div
+                        className={cn(
+                            'pointer-events-auto absolute top-1 left-1 z-20 flex size-4 items-center justify-center transition-opacity duration-150',
+                            selecting || selected
+                                ? 'opacity-100'
+                                : 'opacity-0 group-focus-within:opacity-100 group-hover:opacity-100',
+                        )}
+                    >
+                        <Checkbox
+                            checked={selected}
+                            onCheckedChange={() => onToggleSelect(service)}
+                            aria-label={`Select ${service.name}`}
+                        />
+                    </div>
+                )}
+
                 <div className="pointer-events-none relative z-10 flex flex-1 flex-col">
                     <CardHeader
                         icon={
@@ -492,11 +592,13 @@ export function ServiceCard({
                         }
                         title={<span title={service.name}>{service.name}</span>}
                         subtitle={subtitle}
+                        className={onToggleSelect ? 'pt-5 pl-5' : undefined}
                     >
                         <div className="flex shrink-0 items-center self-start">
                             <button
                                 type="button"
-                                onClick={openMenuFromButton}
+                                ref={triggerRef}
+                                onClick={contextMenu ? closeMenu : openMenuFromButton}
                                 aria-label={`${service.name} actions`}
                                 className="pointer-events-auto -mr-1 flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40"
                             >
@@ -513,7 +615,9 @@ export function ServiceCard({
                                 <ServiceSource service={service} />
                             )}
                         </div>
-                        {!flags.isStopped && <ServiceUsage stats={stats} memoryLimit={service.memory_limit} />}
+                        {!flags.isStopped && (
+                            <ServiceUsage serviceId={service.id} stats={stats} memoryLimit={service.memory_limit} />
+                        )}
                     </CardBody>
 
                     <CardFooter at={service.updated_at ?? service.created_at}>
@@ -521,7 +625,7 @@ export function ServiceCard({
                             role="img"
                             title={flags.statusKey || 'idle'}
                             aria-label={flags.statusKey || 'idle'}
-                            className={cn('pointer-events-auto size-1.5 shrink-0 rounded-full', dotColor)}
+                            className={cn('size-1.5 shrink-0 rounded-full', dotColor)}
                         />
                         <span className="truncate">
                             <span className="font-medium text-foreground capitalize">{flags.statusKey || 'idle'}</span>{' '}
@@ -536,10 +640,12 @@ export function ServiceCard({
                 </div>
             </div>
 
-            {contextMenu && (
+            {shownMenu && (
                 <div
-                    style={{ top: `${contextMenu.y}px`, left: `${contextMenu.x}px` }}
-                    className="fixed z-50 w-44 animate-in rounded-lg bg-popover/95 p-1 text-foreground shadow-md backdrop-blur-md duration-100 fade-in"
+                    ref={menuRef}
+                    data-closed={contextMenu ? undefined : ''}
+                    style={{ top: `${shownMenu.y}px`, left: `${shownMenu.x}px` }}
+                    className="popup-pop fixed z-50 w-44 rounded-lg bg-popover/95 p-1 text-foreground shadow-md backdrop-blur-md"
                     onClick={(e) => e.stopPropagation()}
                 >
                     {actions.map(({ id, label, Icon, onClick, disabled }) => (

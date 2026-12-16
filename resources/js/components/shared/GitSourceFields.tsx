@@ -1,13 +1,27 @@
+import { Link } from '@inertiajs/react';
+import { BookMarked, GitBranch, Globe, KeyRound, Lock, type LucideIcon } from 'lucide-react';
 import { type ReactNode, useEffect, useState } from 'react';
 import { cn } from '../../lib/utils';
 import { Input } from '../ui/input';
-import { SearchSelect } from '../ui/search-select';
-import { gitProviderOption } from './ResourceIcons';
+import { SearchSelect, type SearchSelectOption } from '../ui/search-select';
+import { iconOption } from './OptionIcons';
+import { gitProviderOption, sshKeyOption } from './ResourceIcons';
 
 export type GitProviderOption = {
     id: number;
     name: string;
     provider_type: string;
+    account_login?: string | null;
+    account_avatar_url?: string | null;
+    account_url?: string | null;
+    account_type?: string | null;
+};
+
+export type SshKeyItem = {
+    id: number;
+    name: string;
+    key_type?: string | null;
+    fingerprint?: string | null;
 };
 
 type Repository = {
@@ -15,7 +29,24 @@ type Repository = {
     clone_url: string;
     default_branch: string;
     private: boolean;
+    avatar_url?: string | null;
 };
+
+/** The owner or organization avatar, falling back to a Lucide icon when missing or broken. */
+function OwnerAvatar({ url, fallback: Fallback }: { url?: string | null; fallback: LucideIcon }) {
+    const [failed, setFailed] = useState(false);
+    if (!url || failed) return <Fallback className="text-muted-foreground" />;
+    return (
+        <img
+            src={url}
+            alt=""
+            loading="lazy"
+            referrerPolicy="no-referrer"
+            className="size-4 rounded-full object-cover"
+            onError={() => setFailed(true)}
+        />
+    );
+}
 
 type Listing<T> = { items: T[]; error: string | null; loading: boolean };
 
@@ -76,8 +107,70 @@ const normalizeRepo = (url: string) =>
 function Field({ label, className, children }: { label: string; className?: string; children: ReactNode }) {
     return (
         <div className={cn('flex min-w-0 flex-col gap-1.5', className)}>
-            <span className="text-xs font-medium text-foreground">{label}</span>
+            <span className="text-xs font-semibold text-foreground">{label}</span>
             {children}
+        </div>
+    );
+}
+
+function CustomGitFields({
+    repoUrl,
+    branch,
+    onRepoChange,
+    onBranchChange,
+    sshKeys,
+    sshKeyId,
+    onSshKeyChange,
+}: {
+    repoUrl: string;
+    branch: string;
+    onRepoChange: (url: string) => void;
+    onBranchChange: (branch: string) => void;
+    sshKeys: SshKeyItem[];
+    sshKeyId: string;
+    onSshKeyChange: (id: string) => void;
+}) {
+    return (
+        <div className="flex flex-col gap-4">
+            <div className="grid gap-4 sm:grid-cols-[2fr_1fr]">
+                <Field label="Repository URL">
+                    <Input
+                        aria-label="Repository URL"
+                        placeholder="https://host/org/repo.git or git@host:org/repo.git"
+                        value={repoUrl}
+                        onChange={(e) => onRepoChange(e.target.value)}
+                        className="font-mono"
+                    />
+                </Field>
+                <Field label="Branch">
+                    <Input
+                        aria-label="Branch"
+                        placeholder="main"
+                        value={branch}
+                        onChange={(e) => onBranchChange(e.target.value)}
+                        className="font-mono"
+                    />
+                </Field>
+            </div>
+            <Field label="SSH key">
+                <SearchSelect
+                    searchable
+                    aria-label="SSH key"
+                    searchPlaceholder="Search SSH keys…"
+                    value={sshKeyId || 'none'}
+                    onValueChange={(v) => onSshKeyChange(v === 'none' ? '' : v)}
+                    options={[iconOption('none', 'None (HTTPS / Public)', Globe), ...sshKeys.map(sshKeyOption)]}
+                />
+                <p className="flex items-center gap-1 text-[11px] text-muted-foreground">
+                    <KeyRound className="size-3 shrink-0" />
+                    <span>
+                        Used for <span className="font-mono">git@…</span> URLs.{' '}
+                        <Link href="/ssh-keys" className="underline underline-offset-2 hover:text-foreground">
+                            {sshKeys.length === 0 ? 'Add an SSH key' : 'Manage SSH keys'}
+                        </Link>
+                    </span>
+                </p>
+            </Field>
         </div>
     );
 }
@@ -94,6 +187,9 @@ export function GitSourceFields({
     onProviderChange,
     onRepoChange,
     onBranchChange,
+    sshKeys,
+    sshKeyId = '',
+    onSshKeyChange,
 }: {
     providers: GitProviderOption[];
     /** Empty for a public repository. */
@@ -103,7 +199,25 @@ export function GitSourceFields({
     onProviderChange: (id: string) => void;
     onRepoChange: (url: string) => void;
     onBranchChange: (branch: string) => void;
+    /** Given for a plain Git URL: no provider is asked for, an SSH key is. */
+    sshKeys?: SshKeyItem[];
+    sshKeyId?: string;
+    onSshKeyChange?: (id: string) => void;
 }) {
+    if (sshKeys && onSshKeyChange) {
+        return (
+            <CustomGitFields
+                repoUrl={repoUrl}
+                branch={branch}
+                onRepoChange={onRepoChange}
+                onBranchChange={onBranchChange}
+                sshKeys={sshKeys}
+                sshKeyId={sshKeyId}
+                onSshKeyChange={onSshKeyChange}
+            />
+        );
+    }
+
     const [manual, setManual] = useState(false);
     const provider = providers.find((p) => String(p.id) === providerId);
     const repos = useListing<Repository>(provider ? `/git-providers/${providerId}/repos` : null);
@@ -120,27 +234,26 @@ export function GitSourceFields({
     const pickBranch = pickRepo && !!repo && (branches.loading || branches.items.length > 0);
     const error = provider && !manual ? (repos.error ?? branches.error) : null;
 
-    const repoOptions = repos.items.map((r) => ({
-        value: r.full_name,
-        label: r.full_name,
-        detail: r.private ? 'Private' : undefined,
+    const repoOptions: SearchSelectOption[] = repos.items.map((r) => ({
+        ...iconOption(r.full_name, r.full_name, r.private ? Lock : BookMarked, r.private ? 'Private' : undefined),
+        icon: <OwnerAvatar url={r.avatar_url} fallback={r.private ? Lock : BookMarked} />,
     }));
-    if (repoUrl && !repo) repoOptions.unshift({ value: repoUrl, label: repoUrl, detail: 'Current' });
+    if (repoUrl && !repo) repoOptions.unshift(iconOption(repoUrl, repoUrl, BookMarked, 'Current'));
     const branchNames = !branch || branches.items.includes(branch) ? branches.items : [branch, ...branches.items];
 
     return (
         <div className="flex flex-col gap-4">
-            <Field label="Git provider">
+            <Field label="Account">
                 <SearchSelect
                     searchable
-                    aria-label="Git provider"
-                    searchPlaceholder="Search providers…"
+                    aria-label="Account"
+                    searchPlaceholder="Search accounts…"
                     value={providerId || 'none'}
                     onValueChange={(v) => onProviderChange(v === 'none' ? '' : v)}
-                    options={[{ value: 'none', label: 'Public / None' }, ...providers.map(gitProviderOption)]}
+                    options={[iconOption('none', 'Public / None', Globe), ...providers.map(gitProviderOption)]}
                 />
             </Field>
-            <div className="grid gap-3 sm:grid-cols-[2fr_1fr]">
+            <div className="grid gap-4 sm:grid-cols-[2fr_1fr]">
                 <Field label="Repository">
                     {pickRepo ? (
                         <SearchSelect
@@ -176,10 +289,7 @@ export function GitSourceFields({
                             value={branch}
                             onValueChange={onBranchChange}
                             searchable
-                            options={branchNames.map((name) => ({
-                                value: name,
-                                label: name,
-                            }))}
+                            options={branchNames.map((name) => iconOption(name, name, GitBranch))}
                         />
                     ) : (
                         <Input

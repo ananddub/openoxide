@@ -33,6 +33,7 @@ pub struct ServiceSummary {
     pub image: Option<String>,
     pub template_id: Option<String>,
     pub template_logo: Option<String>,
+    pub runtime: Option<String>,
 }
 
 impl From<Service> for ServiceSummary {
@@ -46,6 +47,7 @@ impl From<Service> for ServiceSummary {
             image: service.image,
             template_id: service.template_id,
             template_logo: service.template_logo,
+            runtime: service.runtime,
         }
     }
 }

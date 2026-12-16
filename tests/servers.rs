@@ -182,7 +182,7 @@ async fn servers_page_shows_the_latest_usage_of_connected_agents_only(app: Appli
             disk_used: 1,
             disk_total: 2,
             load1: 0.1,
-            recorded_at: laravel::now(),
+            recorded_at: app::services::agent::seconds_ago(3_600),
         })
         .await?;
     }
@@ -205,7 +205,40 @@ async fn servers_page_shows_the_latest_usage_of_connected_agents_only(app: Appli
         .await
         .assert_inertia()
         .equals("servers.0.cpu_percent", 12.5)
-        .equals("servers.0.memory_percent", 25.0);
+        .equals("servers.0.memory_percent", 25.0)
+        .equals("servers.0.mem_used", 250)
+        .equals("servers.0.mem_total", 1000);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn servers_page_shows_fresh_samples_of_servers_reached_over_ssh(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().create().await?;
+    app.get("/servers").acting_as(&owner).await.assert_ok();
+    let server = Server::query()
+        .filter(Server::user_id.eq(owner.id))
+        .first_or_fail()
+        .await?;
+    create!(ServerMetric {
+        server_id: server.id,
+        cpu_percent: 40.0,
+        mem_used: 3_100,
+        mem_total: 8_000,
+        disk_used: 0,
+        disk_total: 0,
+        load1: 0.1,
+        recorded_at: laravel::now(),
+    })
+    .await?;
+
+    app.get("/servers")
+        .acting_as(&owner)
+        .await
+        .assert_inertia()
+        .equals("servers.0.cpu_percent", 40.0)
+        .equals("servers.0.mem_used", 3_100)
+        .equals("servers.0.mem_total", 8_000);
 
     Ok(())
 }

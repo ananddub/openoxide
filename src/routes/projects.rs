@@ -26,9 +26,14 @@ pub fn routes(route: &mut Router) {
         .post("/services/{service}/deploy", deployments::deploy)
         .middleware(deploy_limit());
     route.post("/deployments/{deployment}/cancel", deployments::cancel);
+    route.delete("/deployments", deployments::destroy_many);
+    route.delete("/deployments/{deployment}", deployments::destroy);
+    route.get("/deployments/{deployment}/logs", deployments::logs);
     route
         .post("/deployments/{deployment}/rollbacks", deployment_rollbacks::store)
         .middleware(deploy_limit());
+    route.post("/service-bulk-actions", projects::service_bulk_actions::store);
+    route.delete("/service-bulk-actions", projects::service_bulk_actions::destroy);
     route.post("/services/{service}/stop", projects::services::stop);
     route.post("/services/{service}/restart", projects::services::restart);
     route.get("/services/{service}/logs", projects::services::logs);

@@ -11,9 +11,9 @@ services:
         extra_hosts:
             - 'host.docker.internal:host-gateway'
         ports:
-            - '127.0.0.1:${OPENOXIDE_DEV_WEB_PORT:-18000}:8000'
-            - '127.0.0.1:${OPENOXIDE_DEV_REVERB_PORT:-18080}:8080'
-            - '127.0.0.1:${OPENOXIDE_DEV_VITE_PORT:-15173}:5173'
+            - '${OPENOXIDE_DEV_BIND:-0.0.0.0}:${OPENOXIDE_DEV_WEB_PORT:-18000}:8000'
+            - '${OPENOXIDE_DEV_BIND:-0.0.0.0}:${OPENOXIDE_DEV_REVERB_PORT:-18080}:8080'
+            - '${OPENOXIDE_DEV_BIND:-0.0.0.0}:${OPENOXIDE_DEV_VITE_PORT:-15173}:5173'
             - '${OPENOXIDE_DEV_TUNNEL_BIND:-127.0.0.1}:${OPENOXIDE_DEV_TUNNEL_PORT:-17443}:7443'
         env_file:
             # Written by scripts/provision-local-ssh.sh: the account that gets the host key.
@@ -23,7 +23,7 @@ services:
             APP_NAME: OpenOxide
             APP_ENV: local
             APP_DEBUG: 'true'
-            APP_URL: 'http://127.0.0.1:${OPENOXIDE_DEV_WEB_PORT:-18000}'
+            APP_URL: 'http://${OPENOXIDE_DEV_PUBLIC_HOST:-127.0.0.1}:${OPENOXIDE_DEV_WEB_PORT:-18000}'
             SERVER_HOST: '0.0.0.0'
             SERVER_PORT: '8000'
             DB_CONNECTION: sqlite
@@ -41,9 +41,13 @@ services:
             REVERB_SERVER_HOST: '0.0.0.0'
             REVERB_SERVER_PORT: '8080'
             VITE_REVERB_APP_KEY: openoxide-dev
-            VITE_REVERB_HOST: '127.0.0.1'
+            VITE_REVERB_HOST: '${OPENOXIDE_DEV_PUBLIC_HOST:-127.0.0.1}'
             VITE_REVERB_PORT: '${OPENOXIDE_DEV_REVERB_PORT:-18080}'
             VITE_REVERB_SCHEME: http
+            OPENOXIDE_DEV_PUBLIC_HOST: '${OPENOXIDE_DEV_PUBLIC_HOST:-127.0.0.1}'
+            # One tunnel or proxy to the web port serves the panel, Vite and Reverb: Vite is relayed on that origin.
+            OPENOXIDE_DEV_VITE_PROXY: 'http://127.0.0.1:5173'
+            OPENOXIDE_TRUST_PROXIES: '*'
             OPENOXIDE_DEV_VITE_PORT: '${OPENOXIDE_DEV_VITE_PORT:-15173}'
             CARGO_BUILD_BUILD_DIR: /app/target/build
             OPENOXIDE_CURRENT_HOST: host.docker.internal

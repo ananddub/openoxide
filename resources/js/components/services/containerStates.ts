@@ -1,6 +1,7 @@
 import { createContext, useContext, useSyncExternalStore } from 'react';
 import { type LiveContainer, sumUsage } from '../shared/liveContainers';
-import { formatContainerMemory, formatCpu } from '../shared/serviceStats';
+import { statusToneFor } from './serviceStatus';
+import { formatBytes, formatContainerMemory, formatCpu } from '../shared/serviceStats';
 
 /** This service's containers; `null` while the server has not answered, or cannot be reached. */
 export const ContainerStatesContext = createContext<LiveContainer[] | null>(null);
@@ -55,13 +56,16 @@ export function useContainerSummary(composeService: string | null, stackStatus: 
     const replicas = containers?.filter((c) => composeService === null || c.service === composeService);
     const container = replicas?.find((c) => c.state === 'running') ?? replicas?.[0];
     // Without an answer from the server, the stack's recorded status is the best there is.
-    const status = containers ? (container?.state ?? 'not running') : stackStatus || 'idle';
+    const stackTone = statusToneFor(stackStatus);
+    // A build, deploy or failure on the stack outranks whatever the old containers are still doing.
+    const stackLeads = stackTone === 'busy' || (stackTone === 'bad' && container?.state !== 'running');
+    const status = containers && !stackLeads ? (container?.state ?? 'not running') : stackStatus || 'idle';
     const startedAt = container?.started_at ? Date.parse(container.started_at) : Number.NaN;
     const stats = sumUsage(replicas ?? []);
     const usage = stats
         ? {
               cpu: formatCpu(stats.cpu_percent),
-              mem: formatContainerMemory(stats.mem_used, stats.mem_limit),
+              mem: formatBytes(stats.mem_used),
               breakdown: (replicas ?? [])
                   .filter((c) => c.mem_used !== null)
                   .map(

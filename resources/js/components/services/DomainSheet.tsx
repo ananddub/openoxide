@@ -1,6 +1,7 @@
 import { router } from '@inertiajs/react';
 import {
     CheckCircle2,
+    ChevronRight,
     Dices,
     KeyRound,
     List,
@@ -104,12 +105,21 @@ function Field({ label, hint, children }: { label: string; hint?: ReactNode; chi
     );
 }
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
+function Disclosure({ title, defaultOpen, children }: { title: string; defaultOpen: boolean; children: ReactNode }) {
+    const [open, setOpen] = useState(defaultOpen);
     return (
-        <section className="flex flex-col gap-3 border-t pt-4 first:border-t-0 first:pt-0">
-            <h3 className="text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">{title}</h3>
-            {children}
-        </section>
+        <div className="flex flex-col gap-4">
+            <button
+                type="button"
+                aria-expanded={open}
+                onClick={() => setOpen(!open)}
+                className="flex w-fit cursor-pointer items-center gap-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+            >
+                <ChevronRight className={cn('size-3.5 transition-transform', open && 'rotate-90')} />
+                {title}
+            </button>
+            {open && children}
+        </div>
     );
 }
 
@@ -127,7 +137,7 @@ function ToggleRow({
     disabled?: boolean;
 }) {
     return (
-        <div className="flex items-center justify-between gap-3 rounded-lg border px-3 py-2.5">
+        <div className="flex items-center justify-between gap-3">
             <div className="flex flex-col gap-0.5">
                 <span className="text-xs font-medium text-foreground">{label}</span>
                 <span className="text-[11px] leading-snug text-muted-foreground">{hint}</span>
@@ -311,124 +321,117 @@ function DomainForm({ service, servers, domain, defaultServiceName, onClose }: D
                 <SheetDescription>Configure hostname, path routing and TLS termination.</SheetDescription>
             </SheetHeader>
             <div className="flex flex-1 flex-col gap-5 overflow-y-auto px-6 py-6">
-                <Section title="Route">
-                    {service.kind === 'compose' && (
-                        <Field label="Compose Service">
-                            {pickService ? (
-                                <SearchSelect
-                                    searchable
-                                    aria-label="Compose service"
-                                    searchPlaceholder="Search services…"
-                                    placeholder="Select a service"
-                                    value={serviceName}
-                                    onValueChange={selectService}
-                                    options={[
-                                        ...composeServices.map((s) => ({
-                                            value: s.name,
-                                            label: s.name,
-                                            detail: s.image,
-                                            icon: (
-                                                <ServiceIcon
-                                                    key={s.name}
-                                                    service={{
-                                                        kind: 'compose',
-                                                        name: s.name,
-                                                        image: s.image,
-                                                    }}
-                                                    className="size-4"
-                                                />
-                                            ),
-                                        })),
-                                        {
-                                            value: CUSTOM,
-                                            label: 'Custom name…',
-                                            icon: <Pencil className="size-4 text-muted-foreground" />,
-                                        },
-                                    ]}
-                                />
-                            ) : (
-                                <div className="flex items-center gap-1">
-                                    <input
-                                        aria-label="Compose service name"
-                                        value={serviceName}
-                                        onChange={(e) => setServiceName(e.target.value)}
-                                        placeholder="web"
-                                        className={cn(INPUT_CLS, 'font-mono')}
-                                    />
-                                    {composeServices.length > 0 && (
-                                        <IconButton
-                                            label="Choose from services"
-                                            onClick={() => setCustomService(false)}
-                                        >
-                                            <List className="size-4" />
-                                        </IconButton>
-                                    )}
-                                </div>
-                            )}
-                        </Field>
-                    )}
-                    <Field
-                        label="Host"
-                        hint={
-                            !serverIp &&
-                            'Generating needs a server with a public IPv4 address (set OPENOXIDE_PUBLIC_IP for the local host).'
-                        }
-                    >
-                        <div className="flex h-9 items-center gap-0.5 rounded-md border border-input bg-card pr-1 transition-colors focus-within:border-foreground/40 focus-within:ring-2 focus-within:ring-ring/30">
-                            <input
-                                aria-label="Host"
-                                value={host}
-                                onChange={(e) => {
-                                    setHost(e.target.value);
-                                    setValidation(null);
-                                }}
-                                placeholder="app.example.com"
-                                className="h-full min-w-0 flex-1 bg-transparent px-3 font-mono text-sm text-foreground outline-none placeholder:text-muted-foreground"
+                {service.kind === 'compose' && (
+                    <Field label="Compose Service">
+                        {pickService ? (
+                            <SearchSelect
+                                searchable
+                                aria-label="Compose service"
+                                searchPlaceholder="Search services…"
+                                placeholder="Select a service"
+                                value={serviceName}
+                                onValueChange={selectService}
+                                options={[
+                                    ...composeServices.map((s) => ({
+                                        value: s.name,
+                                        label: s.name,
+                                        detail: s.image,
+                                        icon: (
+                                            <ServiceIcon
+                                                key={s.name}
+                                                service={{
+                                                    kind: 'compose',
+                                                    name: s.name,
+                                                    image: s.image,
+                                                }}
+                                                className="size-4"
+                                            />
+                                        ),
+                                    })),
+                                    {
+                                        value: CUSTOM,
+                                        label: 'Custom name…',
+                                        icon: <Pencil className="size-4 text-muted-foreground" />,
+                                    },
+                                ]}
                             />
-                            <IconButton label="Generate sslip.io domain" onClick={generateHost} disabled={!serverIp}>
-                                <Dices className="size-4" />
-                            </IconButton>
-                            <IconButton
-                                label="Validate DNS"
-                                onClick={validateHost}
-                                disabled={!host.trim() || validating}
-                            >
-                                {validating ? (
-                                    <Loader2 className="size-4 animate-spin" />
-                                ) : validation?.valid ? (
-                                    <CheckCircle2 className="size-4 text-emerald-600" />
-                                ) : (
-                                    <ShieldCheck className={cn('size-4', validation && 'text-amber-600')} />
+                        ) : (
+                            <div className="flex items-center gap-1">
+                                <input
+                                    aria-label="Compose service name"
+                                    value={serviceName}
+                                    onChange={(e) => setServiceName(e.target.value)}
+                                    placeholder="web"
+                                    className={cn(INPUT_CLS, 'font-mono')}
+                                />
+                                {composeServices.length > 0 && (
+                                    <IconButton label="Choose from services" onClick={() => setCustomService(false)}>
+                                        <List className="size-4" />
+                                    </IconButton>
                                 )}
-                            </IconButton>
-                        </div>
-                        {validation && (
-                            <div
-                                role="status"
-                                className={cn(
-                                    'flex items-start gap-2 text-[11px] leading-snug',
-                                    validation.valid
-                                        ? 'text-emerald-700 dark:text-emerald-400'
-                                        : 'text-amber-700 dark:text-amber-400',
-                                )}
-                            >
-                                {validation.valid ? (
-                                    <CheckCircle2 className="mt-px size-3.5 shrink-0" />
-                                ) : (
-                                    <TriangleAlert className="mt-px size-3.5 shrink-0" />
-                                )}
-                                <span className="min-w-0 break-words">
-                                    {validation.message}
-                                    {!validation.valid && validation.expected_ip && (
-                                        <span className="block font-mono">
-                                            DNS A record: {host.trim()} → {validation.expected_ip}
-                                        </span>
-                                    )}
-                                </span>
                             </div>
                         )}
                     </Field>
-                    <Field label="Container Port" hint="The port your application listens on inside the container.">
+                )}
+                <Field
+                    label="Host"
+                    hint={
+                        !serverIp &&
+                        'Generating needs a server with a public IPv4 address (set OPENOXIDE_PUBLIC_IP for the local host).'
+                    }
+                >
+                    <div className="flex h-9 items-center gap-0.5 rounded-md border border-input bg-card pr-1 transition-colors focus-within:border-foreground/40 focus-within:ring-2 focus-within:ring-ring/30">
+                        <input
+                            aria-label="Host"
+                            value={host}
+                            onChange={(e) => {
+                                setHost(e.target.value);
+                                setValidation(null);
+                            }}
+                            placeholder="app.example.com"
+                            className="h-full min-w-0 flex-1 bg-transparent px-3 font-mono text-sm text-foreground outline-none placeholder:text-muted-foreground"
+                        />
+                        <IconButton label="Generate sslip.io domain" onClick={generateHost} disabled={!serverIp}>
+                            <Dices className="size-4" />
+                        </IconButton>
+                        <IconButton label="Validate DNS" onClick={validateHost} disabled={!host.trim() || validating}>
+                            {validating ? (
+                                <Loader2 className="size-4 animate-spin" />
+                            ) : validation?.valid ? (
+                                <CheckCircle2 className="size-4 text-emerald-600" />
+                            ) : (
+                                <ShieldCheck className={cn('size-4', validation && 'text-amber-600')} />
+                            )}
+                        </IconButton>
+                    </div>
+                    {validation && (
+                        <div
+                            role="status"
+                            className={cn(
+                                'flex items-start gap-2 text-[11px] leading-snug',
+                                validation.valid
+                                    ? 'text-emerald-700 dark:text-emerald-400'
+                                    : 'text-amber-700 dark:text-amber-400',
+                            )}
+                        >
+                            {validation.valid ? (
+                                <CheckCircle2 className="mt-px size-3.5 shrink-0" />
+                            ) : (
+                                <TriangleAlert className="mt-px size-3.5 shrink-0" />
+                            )}
+                            <span className="min-w-0 break-words">
+                                {validation.message}
+                                {!validation.valid && validation.expected_ip && (
+                                    <span className="block font-mono">
+                                        DNS A record: {host.trim()} → {validation.expected_ip}
+                                    </span>
+                                )}
+                            </span>
+                        </div>
+                    )}
+                </Field>
+                <div className="grid grid-cols-2 gap-3">
+                    <Field label="Container Port">
                         {pickPort ? (
                             <SearchSelect
                                 searchable
@@ -464,29 +467,91 @@ function DomainForm({ service, servers, domain, defaultServiceName, onClose }: D
                             />
                         )}
                     </Field>
-                </Section>
+                    <Field label="Path">
+                        <input
+                            aria-label="Path"
+                            value={path}
+                            onChange={(e) => setPath(e.target.value)}
+                            placeholder="/"
+                            className={cn(INPUT_CLS, 'font-mono')}
+                        />
+                    </Field>
+                </div>
+                <ToggleRow
+                    label="HTTPS / TLS"
+                    hint="Serve over TLS and redirect HTTP to HTTPS."
+                    checked={https}
+                    onCheckedChange={setHttps}
+                />
+                {https && (
+                    <Field
+                        label="Certificate Type"
+                        hint={
+                            certType === 'none'
+                                ? 'Traefik picks an uploaded certificate that matches this host.'
+                                : certType === 'letsencrypt'
+                                  ? 'A certificate is issued automatically for this host.'
+                                  : undefined
+                        }
+                    >
+                        <SearchSelect
+                            aria-label="Certificate Type"
+                            value={certType}
+                            onValueChange={setCertType}
+                            options={[
+                                {
+                                    value: 'none',
+                                    label: 'None',
+                                    icon: <LockOpen className="size-4 shrink-0 text-muted-foreground" />,
+                                },
+                                {
+                                    value: 'letsencrypt',
+                                    label: "Let's Encrypt",
+                                    icon: <ShieldCheck className="size-4 shrink-0 text-emerald-600" />,
+                                },
+                                {
+                                    value: 'custom',
+                                    label: 'Custom',
+                                    icon: <KeyRound className="size-4 shrink-0 text-muted-foreground" />,
+                                },
+                            ]}
+                        />
+                    </Field>
+                )}
+                {https && certType === 'custom' && (
+                    <Field
+                        label="Custom Cert Resolver"
+                        hint="The resolver's name in your Traefik static configuration."
+                    >
+                        <input
+                            aria-label="Custom Cert Resolver"
+                            value={resolver}
+                            onChange={(e) => setResolver(e.target.value)}
+                            placeholder="myresolver"
+                            className={cn(INPUT_CLS, 'font-mono')}
+                        />
+                    </Field>
+                )}
 
-                <Section title="Path">
-                    <div className="grid grid-cols-2 gap-3">
-                        <Field label="Path" hint="Public prefix this route matches.">
-                            <input
-                                aria-label="Path"
-                                value={path}
-                                onChange={(e) => setPath(e.target.value)}
-                                placeholder="/"
-                                className={cn(INPUT_CLS, 'font-mono')}
-                            />
-                        </Field>
-                        <Field label="Internal Path" hint="Prefix your app expects to receive.">
-                            <input
-                                aria-label="Internal Path"
-                                value={internalPath}
-                                onChange={(e) => setInternalPath(e.target.value)}
-                                placeholder="/"
-                                className={cn(INPUT_CLS, 'font-mono')}
-                            />
-                        </Field>
-                    </div>
+                <Disclosure
+                    title="Advanced"
+                    defaultOpen={
+                        !!domain &&
+                        (!!domain.internal_path ||
+                            domain.strip_path ||
+                            !!domain.custom_entrypoint ||
+                            middlewares.length > 0)
+                    }
+                >
+                    <Field label="Internal Path" hint="Prefix your app expects to receive.">
+                        <input
+                            aria-label="Internal Path"
+                            value={internalPath}
+                            onChange={(e) => setInternalPath(e.target.value)}
+                            placeholder="/"
+                            className={cn(INPUT_CLS, 'font-mono')}
+                        />
+                    </Field>
                     <ToggleRow
                         label="Strip Path"
                         hint={
@@ -498,67 +563,6 @@ function DomainForm({ service, servers, domain, defaultServiceName, onClose }: D
                         onCheckedChange={setStripPath}
                         disabled={!canStrip}
                     />
-                </Section>
-
-                <Section title="TLS">
-                    <ToggleRow
-                        label="HTTPS"
-                        hint="Serve over TLS and redirect HTTP to HTTPS."
-                        checked={https}
-                        onCheckedChange={setHttps}
-                    />
-                    {https && (
-                        <Field
-                            label="Certificate Type"
-                            hint={
-                                certType === 'none'
-                                    ? 'Traefik picks an uploaded certificate that matches this host.'
-                                    : certType === 'letsencrypt'
-                                      ? 'A certificate is issued automatically for this host.'
-                                      : undefined
-                            }
-                        >
-                            <SearchSelect
-                                aria-label="Certificate Type"
-                                value={certType}
-                                onValueChange={setCertType}
-                                options={[
-                                    {
-                                        value: 'none',
-                                        label: 'None',
-                                        icon: <LockOpen className="size-4 shrink-0 text-muted-foreground" />,
-                                    },
-                                    {
-                                        value: 'letsencrypt',
-                                        label: "Let's Encrypt",
-                                        icon: <ShieldCheck className="size-4 shrink-0 text-emerald-600" />,
-                                    },
-                                    {
-                                        value: 'custom',
-                                        label: 'Custom',
-                                        icon: <KeyRound className="size-4 shrink-0 text-muted-foreground" />,
-                                    },
-                                ]}
-                            />
-                        </Field>
-                    )}
-                    {https && certType === 'custom' && (
-                        <Field
-                            label="Custom Cert Resolver"
-                            hint="The resolver's name in your Traefik static configuration."
-                        >
-                            <input
-                                aria-label="Custom Cert Resolver"
-                                value={resolver}
-                                onChange={(e) => setResolver(e.target.value)}
-                                placeholder="myresolver"
-                                className={cn(INPUT_CLS, 'font-mono')}
-                            />
-                        </Field>
-                    )}
-                </Section>
-
-                <Section title="Advanced">
                     <ToggleRow
                         label="Custom Entrypoint"
                         hint="By default web or websecure is used."
@@ -616,7 +620,7 @@ function DomainForm({ service, servers, domain, defaultServiceName, onClose }: D
                             </ul>
                         )}
                     </Field>
-                </Section>
+                </Disclosure>
             </div>
             <SheetFooter>
                 <Button type="button" onClick={saveDomain} disabled={saving}>

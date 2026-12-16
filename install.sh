@@ -147,7 +147,7 @@ install_engine() {
         amzn|opencloudos) as_root "$pm" install -y docker ;;
         alpine) as_root apk add --no-cache docker docker-cli-compose && { as_root rc-update add docker default || true; } ;;
         arch|archarm|manjaro) as_root pacman -S --noconfirm docker docker-compose ;;
-        *) need curl "install curl"; curl -fsSL https://get.docker.com | as_root sh ;;
+        *) need curl "install curl"; echo "==> Downloading the Docker install script (get.docker.com)"; curl -fSL --progress-bar https://get.docker.com | as_root sh ;;
     esac
 }
 
@@ -157,8 +157,9 @@ install_compose_plugin() {
     ! "${docker_cmd[@]}" compose version >/dev/null 2>&1 || return 0
     need curl "install curl"
     local bin=/usr/local/lib/docker/cli-plugins/docker-compose
+    echo "==> Downloading the docker compose plugin"
     as_root mkdir -p "${bin%/*}" \
-        && as_root curl -fsSL "https://github.com/docker/compose/releases/latest/download/docker-compose-linux-$(uname -m)" -o "$bin.new" \
+        && as_root curl -fSL --progress-bar "https://github.com/docker/compose/releases/latest/download/docker-compose-linux-$(uname -m)" -o "$bin.new" \
         && as_root chmod 755 "$bin.new" && as_root mv "$bin.new" "$bin" \
         || die "could not install the docker compose plugin: https://docs.docker.com/compose/install/linux/"
 }
@@ -446,7 +447,8 @@ install_docker() {
             || die "cannot write to $dir (OpenOxide was installed there by another user; re-run as that user or with sudo)"
         # A source checkout's compose.yml is the operator's; never overwrite it.
         if [ ! -f "$dir/Dockerfile" ]; then
-            curl -fsSL "$raw/compose.yml" -o "$dir/compose.yml.new"
+            echo "==> Downloading compose.yml"
+            curl -fSL --progress-bar "$raw/compose.yml" -o "$dir/compose.yml.new"
             mv "$dir/compose.yml.new" "$dir/compose.yml"
         fi
     fi
@@ -580,7 +582,7 @@ install_binary() {
     trap "rm -rf '$tmp'" EXIT
     echo "Downloading ${name} (${version:-latest})..."
     curl -fSL --progress-bar "$base/${name}.tar.gz" -o "$tmp/${name}.tar.gz" || die "download failed (no such release for ${version:-latest}?); try --docker"
-    curl -fsSL "$base/${name}.tar.gz.sha256" -o "$tmp/${name}.tar.gz.sha256" || die "checksum download failed"
+    echo "==> Verifying checksum"; curl -fsSL "$base/${name}.tar.gz.sha256" -o "$tmp/${name}.tar.gz.sha256" || die "checksum download failed"
     (cd "$tmp" && sha256sum -c "${name}.tar.gz.sha256") || die "sha256 verification failed"
     tar -C "$tmp" -xzf "$tmp/${name}.tar.gz"
     local pkg="$tmp/$name"

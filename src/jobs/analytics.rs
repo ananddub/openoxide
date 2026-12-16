@@ -4,6 +4,8 @@ use crate::config::analytics::Analytics;
 use crate::models::{Server, ServiceTrafficBreakdown, ServiceTrafficBucket};
 use crate::services::analytics::collector;
 
+const PRUNE_CHUNK: u64 = 1000;
+
 #[derive(Queueable)]
 pub struct SyncAccessLogs {
     pub server_id: u64,
@@ -34,14 +36,28 @@ impl PruneServiceAnalytics {
             return Ok(());
         }
         let cutoff = laravel::now().timestamp().as_second() - i64::from(days) * 86_400;
-        ServiceTrafficBucket::query()
-            .filter(ServiceTrafficBucket::bucket.lt(cutoff))
-            .delete()
-            .await?;
-        ServiceTrafficBreakdown::query()
-            .filter(ServiceTrafficBreakdown::bucket.lt(cutoff))
-            .delete()
-            .await?;
+        loop {
+            let deleted = ServiceTrafficBucket::query()
+                .filter(ServiceTrafficBucket::bucket.lt(cutoff))
+                .order_by(ServiceTrafficBucket::id.asc())
+                .limit(PRUNE_CHUNK)
+                .delete()
+                .await?;
+            if deleted == 0 {
+                break;
+            }
+        }
+        loop {
+            let deleted = ServiceTrafficBreakdown::query()
+                .filter(ServiceTrafficBreakdown::bucket.lt(cutoff))
+                .order_by(ServiceTrafficBreakdown::id.asc())
+                .limit(PRUNE_CHUNK)
+                .delete()
+                .await?;
+            if deleted == 0 {
+                break;
+            }
+        }
         Ok(())
     }
 }

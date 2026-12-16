@@ -12,15 +12,18 @@ pub struct ServerListing {
     pub server: Server,
     pub cpu_percent: Option<f64>,
     pub memory_percent: Option<f64>,
+    pub mem_used: Option<i64>,
+    pub mem_total: Option<i64>,
 }
 
 impl ServerListing {
     pub fn new(server: Server, metric: Option<ServerMetric>) -> Self {
+        let memory = metric.as_ref().filter(|metric| metric.mem_total > 0);
         Self {
             cpu_percent: metric.as_ref().map(|metric| metric.cpu_percent),
-            memory_percent: metric
-                .filter(|metric| metric.mem_total > 0)
-                .map(|metric| metric.mem_used as f64 / metric.mem_total as f64 * 100.0),
+            memory_percent: memory.map(|metric| metric.mem_used as f64 / metric.mem_total as f64 * 100.0),
+            mem_used: memory.map(|metric| metric.mem_used),
+            mem_total: memory.map(|metric| metric.mem_total),
             server,
         }
     }

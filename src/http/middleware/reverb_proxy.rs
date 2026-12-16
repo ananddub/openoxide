@@ -4,6 +4,7 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use futures_util::{SinkExt, StreamExt};
 use tokio_tungstenite::tungstenite::Message as Upstream;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::protocol::CloseFrame as UpstreamClose;
 
 /// Serves Reverb's browser WebSocket (`/app/{key}`) on the panel's own port, so only one port needs
@@ -51,7 +52,18 @@ async fn relay_reverb(browser: WebSocket, target: String) {
 
 /// Pumps frames between a browser socket and the upstream WebSocket at `url` until either side closes.
 pub(super) async fn relay(browser: WebSocket, url: String) {
-    let Ok((reverb, _)) = tokio_tungstenite::connect_async(url).await else {
+    relay_to(browser, url, None).await;
+}
+
+/// Like [`relay`], offering the upstream WebSocket the given subprotocol.
+pub(super) async fn relay_to(browser: WebSocket, url: String, protocol: Option<&str>) {
+    let Ok(mut request) = url.into_client_request() else {
+        return;
+    };
+    if let Some(protocol) = protocol.and_then(|protocol| protocol.parse().ok()) {
+        request.headers_mut().insert("sec-websocket-protocol", protocol);
+    }
+    let Ok((reverb, _)) = tokio_tungstenite::connect_async(request).await else {
         tracing::warn!("Could not reach the upstream WebSocket for a browser connection");
         return;
     };

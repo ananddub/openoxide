@@ -33,6 +33,7 @@ import {
     type ServerItem,
     type ServiceBackupItem,
     type ServiceBackupRunItem,
+    type ServiceDependency,
     type ServiceDetail,
     type ServiceDomainItem,
     type ServiceMountItem,
@@ -45,7 +46,7 @@ import {
 import { ContainerStatesContext } from '../components/services/containerStates';
 import { liveStatus, sumUsage, useLiveContainers } from '../components/shared/liveContainers';
 import { useDeploymentFallbackPolling } from '../hooks/useDeploymentFallbackPolling';
-import { deploymentTone, TONE_STYLE } from '../lib/deployment-format';
+import { deploymentTone, serviceStatusForDeployment, TONE_STYLE } from '../lib/deployment-format';
 import { setPageContext } from '../lib/pageContextNav';
 import { requestId } from '../lib/requestId';
 import { ServiceIcon } from '../components/shared/ServiceIcon';
@@ -67,6 +68,7 @@ interface ServiceShowProps {
     backupRuns: ServiceBackupRunItem[];
     deployments: DeploymentItem[];
     schedules: ScheduleItem[];
+    dependencies: ServiceDependency[];
 }
 
 const TAB_ICONS: Record<ServiceTabId, LucideIcon> = {
@@ -108,6 +110,7 @@ export default function ServiceShow({
     backupRuns,
     deployments,
     schedules,
+    dependencies: recordedDependencies,
 }: ServiceShowProps) {
     const [deployRequestPending, setDeployRequestPending] = useState(false);
     const activeDeployment = deployments.find((item) => TONE_STYLE[deploymentTone(item.status)].pulse);
@@ -127,27 +130,59 @@ export default function ServiceShow({
         );
     };
 
-    const { containersFor, feeds } = useLiveContainers([loadedService.server_id]);
+    const { containersFor, feeds } = useLiveContainers([
+        loadedService.server_id,
+        ...recordedDependencies.map((dependency) => dependency.server_id),
+    ]);
+    // Neighbours are judged by their own containers, the same source as this service, not by the recorded status.
+    const dependencies = recordedDependencies.map((dependency) => ({
+        ...dependency,
+        status: liveStatus(
+            dependency.status,
+            containersFor({
+                id: dependency.service_id,
+                server_id: dependency.server_id,
+            }),
+        ) as ServiceDependency['status'],
+    }));
+    // Builds and failures only reach the recorded status, so keep it fresh while neighbours are shown.
+    useEffect(() => {
+        if (recordedDependencies.length === 0) return;
+        const timer = setInterval(() => router.reload({ only: ['dependencies'] }), 10_000);
+        return () => clearInterval(timer);
+    }, [recordedDependencies.length]);
     const containers = containersFor(loadedService);
     const usage = containers && sumUsage(containers);
+    // A running deploy explains the service better than its containers do.
+    const deployStatus = activeDeployment ? serviceStatusForDeployment(activeDeployment.status) : null;
+    const recordedService = deployStatus ? { ...loadedService, status: deployStatus } : loadedService;
+    const latestFailed = !activeDeployment && deploymentTone(deployments[0]?.status) === 'failed';
+    const settledStatus = liveStatus(loadedService.status, containers, !!activeDeployment);
     const service: ServiceDetail = containers
         ? {
-              ...loadedService,
-              status: liveStatus(loadedService.status, containers, !!activeDeployment),
+              ...recordedService,
+              // A failed latest deploy only outranks the containers when none of them is still serving.
+              status: deployStatus ?? (latestFailed && settledStatus !== 'running' ? 'failed' : settledStatus),
               stats_cpu_percent: usage?.cpu_percent,
               stats_mem_used: usage?.mem_used,
               // The strip compares this with the configured limit, and Docker reports no cap as `0`.
               stats_mem_limit: usage?.mem_limit,
               stats_at: usage ? new Date().toISOString() : null,
           }
-        : loadedService;
+        : recordedService;
     const tabs = tabsForService(service);
     const [activeTab, setActiveTabState] = useState<ServiceTabId>(() => readInitialTab(tabs));
 
     const effectiveTab = tabs.includes(activeTab) ? activeTab : 'General';
-    const fillsHeight = ['Domains', 'Deployments', 'Schedules', 'Backups', 'Volume Backups', 'Logs'].includes(
-        effectiveTab,
-    );
+    const fillsHeight = [
+        'Domains',
+        'Deployments',
+        'Schedules',
+        'Backups',
+        'Volume Backups',
+        'Logs',
+        'Architecture',
+    ].includes(effectiveTab);
     const fillClass = fillsHeight ? 'min-h-0 flex-1' : '';
 
     const setActiveTab = (next: ServiceTabId) => {
@@ -176,12 +211,19 @@ export default function ServiceShow({
         setPageContext({
             label: contextLabel,
             backHref: `/projects/${project.id}`,
-            items: tabs.map((tab) => ({ id: tab, label: tab, icon: TAB_ICONS[tab] ?? Wrench })),
+            items: tabs.map((tab) => ({
+                id: tab,
+                label: tab,
+                icon: TAB_ICONS[tab] ?? Wrench,
+            })),
             active: effectiveTab,
             breadcrumbs: [
                 { label: 'Projects', href: '/projects' },
                 { label: project.name, href: `/projects/${project.id}` },
-                { label: service.name, icon: <ServiceIcon service={service} className="size-4" /> },
+                {
+                    label: service.name,
+                    icon: <ServiceIcon service={service} className="size-4" />,
+                },
             ],
             onSelect: (id) => setActiveTab(id as ServiceTabId),
         });
@@ -207,6 +249,7 @@ export default function ServiceShow({
                                     domains={domains}
                                     schedules={schedules}
                                     backups={backups}
+                                    dependencies={dependencies}
                                     deployments={deployments}
                                     isDeploying={isDeploying}
                                     onDeploy={deploy}
@@ -216,6 +259,7 @@ export default function ServiceShow({
                             {effectiveTab === 'Architecture' && (
                                 <ArchitectureTab
                                     service={service}
+                                    dependencies={dependencies}
                                     domains={domains}
                                     schedules={schedules}
                                     backups={backups}
@@ -225,6 +269,12 @@ export default function ServiceShow({
                                     destinations={destinations}
                                     mounts={mounts}
                                     onOpenLogs={() => setActiveTab('Logs')}
+                                    dependencyContainers={(dependency) =>
+                                        containersFor({
+                                            id: dependency.service_id,
+                                            server_id: dependency.server_id,
+                                        })
+                                    }
                                 />
                             )}
                             {effectiveTab === 'Domains' && (
