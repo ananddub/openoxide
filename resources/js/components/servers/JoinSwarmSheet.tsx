@@ -1,11 +1,13 @@
 import { useHttp } from '@inertiajs/react';
-import { Loader2 } from 'lucide-react';
+import { Loader2, Server as ServerIcon, XCircle } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { errorMessage } from '../../lib/errorMessage';
 import { toast } from '../../lib/toast';
 import { Button } from '../ui/button';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../ui/sheet';
+import { Field } from '../shared/FormKit';
+import { dotOption } from '../shared/OptionIcons';
+import { SearchSelect } from '../ui/search-select';
+import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '../ui/sheet';
 import type { SwarmManagerServer } from './swarmTypes';
 
 interface JoinResponse {
@@ -37,7 +39,10 @@ export function JoinSwarmSheet({
     useEffect(() => {
         if (!open) return;
         setError(null);
-        http.setData({ manager_server_id: managers[0]?.id ?? null, role: 'worker' });
+        http.setData({
+            manager_server_id: managers[0]?.id ?? null,
+            role: 'worker',
+        });
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [open]);
 
@@ -56,7 +61,7 @@ export function JoinSwarmSheet({
 
     return (
         <Sheet open={open} onOpenChange={(next) => !next && onClose()}>
-            <SheetContent side="right" className="w-full sm:data-[side=right]:max-w-[480px]">
+            <SheetContent side="right">
                 <SheetHeader>
                     <SheetTitle className="pr-8">Join a Swarm</SheetTitle>
                     <SheetDescription>
@@ -64,61 +69,58 @@ export function JoinSwarmSheet({
                         7946/tcp+udp and 4789/udp.
                     </SheetDescription>
                 </SheetHeader>
-                <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-6 py-5">
+                <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-6 py-6">
                     {managers.length === 0 ? (
-                        <p className="text-xs text-muted-foreground">
+                        <p className="rounded-lg border border-border bg-secondary/40 p-4 text-xs text-muted-foreground">
                             None of your other servers is a Swarm manager yet. Initialize a Swarm on one first.
                         </p>
                     ) : (
                         <>
-                            <label className="block space-y-1.5 text-xs font-medium text-foreground">
-                                Manager server
-                                <Select
-                                    value={http.data.manager_server_id}
-                                    onValueChange={(value) => http.setData('manager_server_id', value as number)}
-                                >
-                                    <SelectTrigger aria-label="Manager server">
-                                        <SelectValue placeholder="Choose a manager" />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        {managers.map((manager) => (
-                                            <SelectItem key={manager.id} value={manager.id}>
-                                                {manager.name} · {manager.host}
-                                            </SelectItem>
-                                        ))}
-                                    </SelectContent>
-                                </Select>
-                            </label>
-                            <label className="block space-y-1.5 text-xs font-medium text-foreground">
-                                Role
-                                <Select
+                            <Field label="Manager server">
+                                <SearchSelect
+                                    aria-label="Manager server"
+                                    placeholder="Choose a manager"
+                                    value={String(http.data.manager_server_id ?? '')}
+                                    options={managers.map((manager) => ({
+                                        value: String(manager.id),
+                                        label: manager.name,
+                                        detail: manager.host,
+                                        icon: <ServerIcon className="text-muted-foreground" />,
+                                    }))}
+                                    onValueChange={(value) => http.setData('manager_server_id', Number(value))}
+                                />
+                            </Field>
+                            <Field label="Role" hint="Managers also take part in cluster decisions.">
+                                <SearchSelect
+                                    aria-label="Role"
                                     value={http.data.role}
+                                    options={[
+                                        dotOption('worker', 'Worker', 'muted'),
+                                        dotOption('manager', 'Manager', 'info'),
+                                    ]}
                                     onValueChange={(value) => http.setData('role', value as 'worker' | 'manager')}
-                                >
-                                    <SelectTrigger aria-label="Role">
-                                        <SelectValue />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        <SelectItem value="worker">Worker</SelectItem>
-                                        <SelectItem value="manager">Manager</SelectItem>
-                                    </SelectContent>
-                                </Select>
-                            </label>
+                                />
+                            </Field>
                         </>
                     )}
-                    {error && <p className="text-xs text-destructive">{error}</p>}
-                    <div className="flex justify-end">
-                        <Button
-                            type="button"
-                            size="sm"
-                            disabled={http.processing || http.data.manager_server_id === null}
-                            onClick={join}
-                        >
-                            {http.processing && <Loader2 className="size-3.5 animate-spin" />}
-                            Join Swarm
-                        </Button>
-                    </div>
+                    {error && (
+                        <div className="flex items-start gap-2 rounded-lg border border-danger-border bg-danger-bg px-3 py-2.5 text-xs text-danger">
+                            <XCircle className="mt-0.5 size-3.5 shrink-0" />
+                            <span className="break-words">{error}</span>
+                        </div>
+                    )}
                 </div>
+                <SheetFooter>
+                    <Button
+                        type="button"
+                        className="h-10 px-5"
+                        disabled={http.processing || http.data.manager_server_id === null}
+                        onClick={join}
+                    >
+                        {http.processing && <Loader2 className="size-3.5 animate-spin" />}
+                        Join Swarm
+                    </Button>
+                </SheetFooter>
             </SheetContent>
         </Sheet>
     );

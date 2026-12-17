@@ -5,6 +5,7 @@ import {
     LayoutGrid,
     List,
     MoreVertical,
+    Network,
     Pencil,
     Search,
     Trash2,
@@ -253,22 +254,27 @@ export function ToolbarSearch({
 }
 
 export type ViewMode = 'grid' | 'list';
+export type ArchitectureViewMode = ViewMode | 'architecture';
 
-export function useViewMode(key: string, defaultValue: ViewMode = 'grid'): [ViewMode, (view: ViewMode) => void] {
+export function useViewMode<T extends ArchitectureViewMode = ViewMode>(
+    key: string,
+    defaultValue: NoInfer<T> = 'grid' as T,
+    allowed: readonly NoInfer<T>[] = ['grid', 'list'] as T[],
+): [T, (view: T) => void] {
     const storageKey = `openoxide.view.${key}`;
-    const [view, setViewState] = useState<ViewMode>(defaultValue);
+    const [view, setViewState] = useState<T>(defaultValue);
 
     useEffect(() => {
         try {
             const stored = window.localStorage.getItem(storageKey);
-            if (stored === 'grid' || stored === 'list') setViewState(stored);
+            if (stored && (allowed as readonly string[]).includes(stored)) setViewState(stored as T);
         } catch {
             // storage unavailable
         }
     }, [storageKey]);
 
     const setView = useCallback(
-        (next: ViewMode) => {
+        (next: T) => {
             setViewState(next);
             try {
                 window.localStorage.setItem(storageKey, next);
@@ -350,11 +356,20 @@ export function SlidingGroup({
     );
 }
 
-export function ViewToggle({ view, onChange }: { view: 'grid' | 'list'; onChange: (view: 'grid' | 'list') => void }) {
+export function ViewToggle<T extends ArchitectureViewMode = ViewMode>({
+    view,
+    onChange,
+    architecture = false,
+}: {
+    view: T;
+    onChange: (view: T) => void;
+    architecture?: boolean;
+}) {
     const options = [
         { value: 'grid', label: 'Grid view', icon: LayoutGrid },
         { value: 'list', label: 'List view', icon: List },
-    ] as const;
+        ...(architecture ? [{ value: 'architecture', label: 'Architecture view', icon: Network }] : []),
+    ] as { value: ArchitectureViewMode; label: string; icon: typeof List }[];
     return (
         <SlidingGroup
             role="radiogroup"
@@ -372,7 +387,7 @@ export function ViewToggle({ view, onChange }: { view: 'grid' | 'list'; onChange
                     data-active={view === value}
                     aria-label={label}
                     title={label}
-                    onClick={() => onChange(value)}
+                    onClick={() => onChange(value as T)}
                     className={cn(
                         'relative z-10 flex h-full cursor-pointer items-center rounded-md px-2 transition-colors duration-200 outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
                         view === value ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',

@@ -87,10 +87,21 @@ async fn overview(server: &mut Server) -> laravel::Result<Json<Value>> {
     // A host the panel cannot reach is a conflict, not a failed Swarm command.
     docker(server)?;
     let status = swarm::sync(server).await.map_err(remote_failed)?;
+    let mut nodes_error = None;
     let nodes = match swarm::control(server).await {
         Ok((_, docker)) if status.active => {
             let current = if status.manager { status.node_id.clone() } else { None };
-            swarm::nodes(&docker, current.as_deref()).await.unwrap_or_default()
+            match swarm::nodes(&docker, current.as_deref()).await {
+                Ok(nodes) => nodes,
+                Err(error) => {
+                    nodes_error = Some(error);
+                    Vec::new()
+                }
+            }
+        }
+        Err(error) if status.active => {
+            nodes_error = Some(error);
+            Vec::new()
         }
         _ => Vec::new(),
     };
@@ -98,6 +109,7 @@ async fn overview(server: &mut Server) -> laravel::Result<Json<Value>> {
     Ok(Json(json!({
         "status": status,
         "nodes": nodes,
+        "nodes_error": nodes_error,
         "control_server_id": server.swarm_manager_server_id,
     })))
 }

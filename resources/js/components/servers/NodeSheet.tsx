@@ -1,9 +1,13 @@
-import { Loader2, Plus, X } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { useRetained } from '../../hooks/useRetained';
+import { AddRow, FormGrid, RemoveButton } from '../services/swarm/fields';
+import { Field } from '../shared/FormKit';
+import { dotOption } from '../shared/OptionIcons';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../ui/sheet';
-import { StatusBadge } from '../ui/table';
+import { SearchSelect } from '../ui/search-select';
+import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '../ui/sheet';
 import { labelChange, labelError, type NodeChange, type SwarmNode } from './swarmTypes';
 
 interface LabelRow {
@@ -11,7 +15,13 @@ interface LabelRow {
     value: string;
 }
 
-const AVAILABILITY: NodeChange['availability'][] = ['active', 'pause', 'drain'];
+const AVAILABILITY_OPTIONS = [
+    dotOption('active', 'Active', 'success'),
+    dotOption('pause', 'Paused', 'warning'),
+    dotOption('drain', 'Draining', 'info'),
+];
+
+const ROLE_OPTIONS = [dotOption('worker', 'Worker', 'muted'), dotOption('manager', 'Manager', 'info')];
 
 function toRows(labels: Record<string, string>): LabelRow[] {
     return Object.entries(labels)
@@ -20,7 +30,7 @@ function toRows(labels: Record<string, string>): LabelRow[] {
 }
 
 export function NodeSheet({
-    node,
+    node: current,
     lastManager,
     busy,
     onClose,
@@ -35,181 +45,137 @@ export function NodeSheet({
     onUpdate: (node: SwarmNode, change: NodeChange) => void;
     onAsk: (kind: 'drain' | 'demote', node: SwarmNode) => void;
 }) {
+    const node = useRetained(current);
     const [rows, setRows] = useState<LabelRow[]>([]);
-    const [draft, setDraft] = useState<LabelRow>({ key: '', value: '' });
+    const saved = JSON.stringify(node?.labels ?? {});
 
     useEffect(() => {
-        setRows(node ? toRows(node.labels) : []);
-        setDraft({ key: '', value: '' });
-    }, [node]);
+        setRows(toRows(JSON.parse(saved)));
+    }, [node?.id, saved]);
 
-    const addDraft = () => {
-        const key = draft.key.trim();
-        if (!key) return;
-        setRows((current) => [...current.filter((row) => row.key !== key), { key, value: draft.value.trim() }]);
-        setDraft({ key: '', value: '' });
+    const setRow = (index: number, patch: Partial<LabelRow>) =>
+        setRows((all) => all.map((row, at) => (at === index ? { ...row, ...patch } : row)));
+
+    const filled = rows.filter((row) => row.key.trim());
+    const change = node
+        ? labelChange(node.labels, Object.fromEntries(filled.map((row) => [row.key.trim(), row.value.trim()])))
+        : null;
+    const errors = rows.map((row) => (row.key.trim() ? labelError(row.key.trim(), row.value.trim()) : null));
+
+    const setAvailability = (value: string) => {
+        if (!node || value === node.availability) return;
+        if (value === 'drain') onAsk('drain', node);
+        else onUpdate(node, { availability: value as NodeChange['availability'] });
     };
 
-    const after = Object.fromEntries(rows.map((row) => [row.key, row.value]));
-    const change = node ? labelChange(node.labels, after) : null;
-    const rowErrors = rows.map((row) => labelError(row.key, row.value));
-    const draftError = draft.key.trim() ? labelError(draft.key.trim(), draft.value.trim()) : null;
-    const invalid = rowErrors.some(Boolean);
+    const setRole = (value: string) => {
+        if (!node || value === node.role) return;
+        if (value === 'worker') onAsk('demote', node);
+        else onUpdate(node, { role: 'manager' });
+    };
+
+    const cannotDemote = node?.role === 'manager' && lastManager;
 
     return (
-        <Sheet open={node !== null} onOpenChange={(open) => !open && onClose()}>
-            <SheetContent side="right" className="w-full sm:data-[side=right]:max-w-[520px]">
+        <Sheet open={current !== null} onOpenChange={(open) => !open && onClose()}>
+            <SheetContent side="right">
                 <SheetHeader>
-                    <SheetTitle className="flex items-center gap-2 pr-8">
-                        <span className="truncate">{node?.hostname || node?.id || 'Node'}</span>
-                        {node && (
-                            <StatusBadge tone={node.role === 'manager' ? 'info' : 'neutral'}>{node.role}</StatusBadge>
-                        )}
-                    </SheetTitle>
-                    <SheetDescription>
-                        Role, availability and the labels placement constraints match on.
+                    <SheetTitle className="pr-8">{node?.hostname || node?.id || 'Node'}</SheetTitle>
+                    <SheetDescription className="font-mono">
+                        {[node?.addr, node?.engine_version && `Docker ${node.engine_version}`]
+                            .filter(Boolean)
+                            .join(' · ') || 'Swarm node'}
                     </SheetDescription>
                 </SheetHeader>
 
                 {node && (
-                    <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-6 py-5">
-                        <section className="space-y-2">
-                            <h3 className="text-xs font-medium text-foreground">Availability</h3>
-                            <div className="flex gap-1.5">
-                                {AVAILABILITY.map((value) => (
-                                    <Button
-                                        key={value}
-                                        type="button"
-                                        size="sm"
-                                        variant={node.availability === value ? 'default' : 'outline'}
-                                        disabled={busy || node.availability === value}
-                                        onClick={() =>
-                                            value === 'drain'
-                                                ? onAsk('drain', node)
-                                                : onUpdate(node, { availability: value })
-                                        }
-                                    >
-                                        {value}
-                                    </Button>
-                                ))}
-                            </div>
-                        </section>
+                    <>
+                        <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-6 py-6">
+                            <FormGrid>
+                                <Field label="Availability" hint="Draining moves the node's running tasks elsewhere.">
+                                    <SearchSelect
+                                        aria-label="Availability"
+                                        value={node.availability}
+                                        options={AVAILABILITY_OPTIONS}
+                                        disabled={busy}
+                                        onValueChange={setAvailability}
+                                    />
+                                </Field>
 
-                        <section className="space-y-2">
-                            <h3 className="text-xs font-medium text-foreground">Role</h3>
-                            {node.role === 'worker' ? (
-                                <Button
-                                    type="button"
-                                    size="sm"
-                                    variant="outline"
-                                    disabled={busy}
-                                    onClick={() => onUpdate(node, { role: 'manager' })}
+                                <Field
+                                    label="Role"
+                                    hint={
+                                        cannotDemote
+                                            ? "This is the cluster's last manager. Promote another node first."
+                                            : undefined
+                                    }
                                 >
-                                    Promote to manager
-                                </Button>
-                            ) : (
-                                <div className="space-y-1.5">
-                                    <Button
-                                        type="button"
-                                        size="sm"
-                                        variant="outline"
-                                        disabled={busy || lastManager}
-                                        onClick={() => onAsk('demote', node)}
-                                    >
-                                        Demote to worker
-                                    </Button>
-                                    {lastManager && (
-                                        <p className="text-xs text-muted-foreground">
-                                            This is the cluster&apos;s last manager. Promote another node first.
-                                        </p>
-                                    )}
-                                </div>
-                            )}
-                        </section>
+                                    <SearchSelect
+                                        aria-label="Role"
+                                        value={node.role}
+                                        options={ROLE_OPTIONS}
+                                        disabled={busy || cannotDemote}
+                                        onValueChange={setRole}
+                                    />
+                                </Field>
+                            </FormGrid>
 
-                        <section className="space-y-2">
-                            <h3 className="text-xs font-medium text-foreground">Labels</h3>
-                            {rows.length === 0 && <p className="text-xs text-muted-foreground">No labels.</p>}
-                            <ul className="space-y-1.5">
-                                {rows.map((row, index) => (
-                                    <li key={row.key} className="space-y-1">
-                                        <div className="flex items-center gap-1.5">
-                                            <code className="min-w-0 flex-1 truncate rounded-md border border-border bg-background px-2 py-1.5 font-mono text-[11px]">
-                                                {row.key}
-                                            </code>
-                                            <Input
-                                                value={row.value}
-                                                aria-label={`Value of ${row.key}`}
-                                                className="h-8 flex-1 font-mono text-xs"
-                                                onChange={(event) =>
-                                                    setRows((current) =>
-                                                        current.map((entry, at) =>
-                                                            at === index
-                                                                ? { ...entry, value: event.target.value }
-                                                                : entry,
-                                                        ),
-                                                    )
-                                                }
-                                            />
-                                            <Button
-                                                type="button"
-                                                size="icon-xs"
-                                                variant="ghost"
-                                                aria-label={`Remove label ${row.key}`}
-                                                onClick={() =>
-                                                    setRows((current) => current.filter((_, at) => at !== index))
-                                                }
-                                            >
-                                                <X className="size-3" />
-                                            </Button>
+                            <Field
+                                label="Labels"
+                                hint="Placement constraints match on these, like node.labels.edge==true."
+                            >
+                                <div className="flex flex-col gap-2">
+                                    {rows.map((row, index) => (
+                                        <div key={index} className="flex flex-col gap-1">
+                                            <div className="flex items-center gap-1.5">
+                                                <Input
+                                                    aria-label={`Label key ${index + 1}`}
+                                                    value={row.key}
+                                                    placeholder="openoxide.edge"
+                                                    className="font-mono"
+                                                    onChange={(event) => setRow(index, { key: event.target.value })}
+                                                />
+                                                <Input
+                                                    aria-label={`Label value ${index + 1}`}
+                                                    value={row.value}
+                                                    placeholder="true"
+                                                    className="font-mono"
+                                                    onChange={(event) => setRow(index, { value: event.target.value })}
+                                                />
+                                                <RemoveButton
+                                                    label="Remove label"
+                                                    onClick={() =>
+                                                        setRows((all) => all.filter((_, at) => at !== index))
+                                                    }
+                                                />
+                                            </div>
+                                            {errors[index] && (
+                                                <span className="text-[11px] leading-snug text-destructive">
+                                                    {errors[index]}
+                                                </span>
+                                            )}
                                         </div>
-                                        {rowErrors[index] && (
-                                            <p className="text-xs text-destructive">{rowErrors[index]}</p>
-                                        )}
-                                    </li>
-                                ))}
-                            </ul>
-                            <div className="flex items-center gap-1.5">
-                                <Input
-                                    value={draft.key}
-                                    placeholder="openoxide.edge"
-                                    aria-label="New label key"
-                                    className="h-8 flex-1 font-mono text-xs"
-                                    onChange={(event) => setDraft({ ...draft, key: event.target.value })}
-                                />
-                                <Input
-                                    value={draft.value}
-                                    placeholder="true"
-                                    aria-label="New label value"
-                                    className="h-8 flex-1 font-mono text-xs"
-                                    onChange={(event) => setDraft({ ...draft, value: event.target.value })}
-                                    onKeyDown={(event) => event.key === 'Enter' && !draftError && addDraft()}
-                                />
-                                <Button
-                                    type="button"
-                                    size="icon-xs"
-                                    variant="outline"
-                                    aria-label="Add label"
-                                    disabled={!draft.key.trim() || Boolean(draftError)}
-                                    onClick={addDraft}
-                                >
-                                    <Plus className="size-3" />
-                                </Button>
-                            </div>
-                            {draftError && <p className="text-xs text-destructive">{draftError}</p>}
-                            <div className="flex justify-end pt-1">
-                                <Button
-                                    type="button"
-                                    size="sm"
-                                    disabled={busy || !change || invalid}
-                                    onClick={() => change && onUpdate(node, change)}
-                                >
-                                    {busy && <Loader2 className="size-3.5 animate-spin" />}
-                                    Save labels
-                                </Button>
-                            </div>
-                        </section>
-                    </div>
+                                    ))}
+                                    <AddRow
+                                        label="Add label"
+                                        onAdd={() => setRows((all) => [...all, { key: '', value: '' }])}
+                                    />
+                                </div>
+                            </Field>
+                        </div>
+
+                        <SheetFooter>
+                            <Button
+                                type="button"
+                                className="h-10 px-5"
+                                disabled={busy || !change || errors.some(Boolean)}
+                                onClick={() => change && onUpdate(node, change)}
+                            >
+                                {busy && <Loader2 className="size-3.5 animate-spin" />}
+                                Save Changes
+                            </Button>
+                        </SheetFooter>
+                    </>
                 )}
             </SheetContent>
         </Sheet>

@@ -18,6 +18,7 @@ import {
     GitBranch,
     Globe,
     InfoIcon,
+    Layers,
     KeyRound,
     Loader2Icon,
     Lock,
@@ -94,6 +95,7 @@ const GROUPS: NavGroup[] = [
         title: 'Infrastructure',
         items: [
             { label: 'Remote Servers', href: '/servers', icon: Server },
+            { label: 'Swarm', href: '/swarm', icon: Layers },
             { label: 'Traefik File System', href: '/infra', icon: Activity },
             { label: 'Registry', href: '/registries', icon: Package },
             { label: 'Certificates', href: '/certificates', icon: FileKey },
@@ -295,7 +297,7 @@ function SidebarPanel({
                     aria-label="OpenOxide home"
                     className={`group flex min-w-0 items-center rounded-lg p-1 outline-none focus-visible:ring-2 focus-visible:ring-ring/40 ${collapsed ? 'justify-center' : 'flex-1 gap-2.5'}`}
                 >
-                    <Logo className="size-5 shrink-0 text-foreground transition-opacity duration-200 group-hover:opacity-80" />
+                    <Logo className="size-6 shrink-0 text-foreground transition-opacity duration-200 group-hover:opacity-80" />
                     {!collapsed && (
                         <span className="brand-shimmer truncate text-[15px] leading-none font-semibold tracking-[-0.03em] text-sidebar-foreground">
                             Open<span className="text-muted-foreground">Oxide</span>

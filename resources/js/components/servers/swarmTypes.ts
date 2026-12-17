@@ -27,6 +27,8 @@ export interface SwarmNode {
 export interface SwarmOverview {
     status: SwarmStatus;
     nodes: SwarmNode[];
+    /** Why the node list is empty although the Swarm is active. */
+    nodes_error?: string | null;
     control_server_id?: number | null;
 }
 

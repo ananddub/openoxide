@@ -66,3 +66,8 @@ pub struct StoreProxyMode {
     #[validate(required)]
     pub mode: String,
 }
+
+#[laravel::query]
+pub struct SwarmPageQuery {
+    pub server: Option<u64>,
+}

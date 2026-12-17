@@ -33,6 +33,7 @@ pub mod schedules;
 pub mod servers;
 pub mod settings;
 pub mod ssh_keys;
+pub mod swarm_overview;
 pub mod system_update_checks;
 pub mod system_updates;
 pub mod tags;

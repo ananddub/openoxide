@@ -441,3 +441,37 @@ async fn an_unreachable_server_keeps_its_cached_swarm_state(_app: Application) -
 
     Ok(())
 }
+
+#[laravel::test]
+async fn swarm_page_requires_login_and_lists_only_owners_servers(app: Application) -> laravel::Result<()> {
+    let (owner, stranger) = owner_and_stranger().await?;
+    offline_server(&owner).await?;
+    let mut manager = create!(Server {
+        user_id: owner.id,
+        name: "manager-node",
+        host: "10.0.0.11",
+    })
+    .await?;
+    update!(manager {
+        swarm_state: Some("active"),
+        swarm_role: Some("manager"),
+    })
+    .await?;
+    create!(Server {
+        user_id: stranger.id,
+        name: "stranger-node",
+        host: "10.0.0.12",
+    })
+    .await?;
+
+    app.get("/swarm").await.assert_redirect();
+
+    let page = app.get("/swarm").acting_as(&owner).await;
+    page.assert_ok();
+    page.assert_inertia()
+        .component("Swarm")
+        .has_count("servers", 2)
+        .equals("selectedServerId", manager.id);
+
+    Ok(())
+}

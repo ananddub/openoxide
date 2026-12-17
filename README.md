@@ -7,7 +7,7 @@ Deploy apps, Compose/Swarm stacks and databases to your own servers, and run DNS
 
 ![Rust](https://img.shields.io/badge/Rust-1.99-orange?logo=rust)
 ![React](https://img.shields.io/badge/Inertia-React%20%2B%20TypeScript-61dafb?logo=react)
-![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-blue)
+![License](https://img.shields.io/badge/license-Apache--2.0-blue)
 
 </div>
 
@@ -222,4 +222,4 @@ Issues and pull requests are welcome. Before opening a PR run `cargo fmt`, `carg
 
 ## License
 
-Released under the [PolyForm Noncommercial License 1.0.0](LICENSE.md). You are free to use, modify and self-host OpenOxide for noncommercial purposes. Selling it, reselling it, or offering it as a paid or hosted SaaS is not allowed without a separate commercial license from the author. To request one, open an issue at <https://github.com/ananddub/openoxide>.
+Released under the [Apache License 2.0](LICENSE.md). You are free to use, modify, distribute and self-host OpenOxide, including for commercial purposes, under the terms of that license.
