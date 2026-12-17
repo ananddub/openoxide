@@ -185,6 +185,17 @@ fn the_panel_stack_keeps_sqlite_on_a_manager_volume_and_stops_the_old_task_first
         "sqlite:///app/storage/database.sqlite"
     );
     assert_eq!(panel["environment"]["OPENOXIDE_SWARM"], "true");
+    assert_eq!(
+        panel["environment"]["OPENOXIDE_CURRENT_HOST"],
+        "${OPENOXIDE_CURRENT_HOST:-}"
+    );
+    assert_eq!(
+        panel["environment"]["OPENOXIDE_CURRENT_HOST_KEY"],
+        "${OPENOXIDE_CURRENT_HOST_KEY:-}"
+    );
+    assert!(panel["volumes"].as_array().unwrap().contains(&json!(
+        "${OPENOXIDE_LOCAL_SSH_DIR:-./local-ssh}:/run/openoxide/local-ssh:ro"
+    )));
     // Host ports cannot be bound by the old and the new task at once.
     assert!(
         panel["ports"]

@@ -5,14 +5,22 @@
 # Usage: scripts/release.sh <version-tag> [--no-docker] [--no-gh]     e.g. scripts/release.sh v0.1.0
 #   --no-docker   skip the docker build + Docker Hub push
 #   --no-gh       skip the GitHub Release upload (the tarball is still built in dist/)
+#   --with-toolbox  rebuild + push the toolbox image even if docker/toolbox is unchanged (or OPENOXIDE_FORCE_TOOLBOX=1)
 # Dashboard updates need a signed manifest: set OPENOXIDE_RELEASE_SIGNING_KEY to the Ed25519 private key.
 # OPENOXIDE_RELEASE_NOTES (file) becomes the changelog; OPENOXIDE_RELEASE_MIN_VERSION bounds upgrades.
 # Needs: node/npm, rust, `gh auth login` (GitHub), `docker login` (Docker Hub).
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-# Cap parallelism so a release build does not freeze the desktop (override: OPENOXIDE_BUILD_JOBS=8).
-export CARGO_BUILD_JOBS="${OPENOXIDE_BUILD_JOBS:-4}"
+# Parallelism defaults to the core count minus two (min 4) so the desktop stays usable; override: OPENOXIDE_BUILD_JOBS=8.
+# Throttling with nice is opt-in: OPENOXIDE_NICE=10.
+cores="$(nproc 2>/dev/null || echo 4)"
+default_jobs=$(( cores > 6 ? cores - 2 : 4 ))
+export CARGO_BUILD_JOBS="${OPENOXIDE_BUILD_JOBS:-$default_jobs}"
+# BuildKit cache mounts in the Dockerfile keep cargo registry/target warm across releases.
+export DOCKER_BUILDKIT=1
+niceness="${OPENOXIDE_NICE:-0}"
+throttle() { if [ "$niceness" -gt 0 ]; then nice -n "$niceness" "$@"; else "$@"; fi; }
 signing_key="${OPENOXIDE_RELEASE_SIGNING_KEY:-}"
 repo="ananddub/openoxide"
 image="dubeyanand/openoxide"
@@ -21,11 +29,13 @@ toolbox_image="dubeyanand/openoxide-toolbox"
 version=""
 docker_push=1
 gh_upload=1
+force_toolbox="${OPENOXIDE_FORCE_TOOLBOX:-0}"
 while [ $# -gt 0 ]; do
     case "$1" in
         --no-docker) docker_push=0 ;;
         --no-gh) gh_upload=0 ;;
-        -h|--help) sed -n '2,10p' "$0"; exit 0 ;;
+        --with-toolbox) force_toolbox=1 ;;
+        -h|--help) sed -n '2,11p' "$0"; exit 0 ;;
         -*) echo "unknown option: $1" >&2; exit 2 ;;
         *) [ -z "$version" ] || { echo "only one version tag allowed" >&2; exit 2; }; version="$1" ;;
     esac
@@ -69,14 +79,20 @@ if [ "$docker_push" -eq 1 ]; then
 fi
 
 echo "==> frontend"
-nice -n 10 npm ci
-nice -n 10 npm run build
+lock_hash="$(sha256sum package-lock.json | awk '{print $1}')"
+if [ -d node_modules ] && [ "$(cat node_modules/.package-lock.sha256 2>/dev/null)" = "$lock_hash" ]; then
+    echo "node_modules is current, skipping npm ci"
+else
+    throttle npm ci
+    printf '%s\n' "$lock_hash" > node_modules/.package-lock.sha256
+fi
+throttle npm run build
 
 echo "==> openoxide-host agent + wasm monitor"
 scripts/build-host.sh "$arch"
 
 echo "==> panel binary"
-OPENOXIDE_VERSION="$version" nice -n 10 cargo build --release --locked
+OPENOXIDE_VERSION="$version" throttle cargo build --release --locked
 bin="target/release/openoxide-laravel"
 [ -x "$bin" ] || { echo "missing $bin" >&2; exit 1; }
 
@@ -113,7 +129,7 @@ fi
 
 if [ "$docker_push" -eq 1 ]; then
     echo "==> docker ${image}:${version}"
-    nice -n 10 docker build --build-arg "CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS}" --build-arg "OPENOXIDE_VERSION=${version}" -t "${image}:${version}" -t "${image}:latest" .
+    throttle docker build --build-arg "CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS}" --build-arg "OPENOXIDE_VERSION=${version}" -t "${image}:${version}" -t "${image}:latest" .
     docker push "${image}:${version}"
     if [ -n "$manifest" ]; then
         "$bin" release:manifest "${args[@]}" --image "$(docker image inspect --format '{{index .RepoDigests 0}}' "${image}:${version}")"
@@ -133,10 +149,20 @@ fi
 
 if [ "$docker_push" -eq 1 ]; then
     docker push "${image}:latest"
-    echo "==> docker ${toolbox_image}:${version}"
-    nice -n 10 docker build -t "${toolbox_image}:${version}" -t "${toolbox_image}:latest" docker/toolbox
+    # Hash of the toolbox build context; recorded only after a successful push.
+    toolbox_hash="$(cd docker/toolbox && find . -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | awk '{print $1}')"
+    hash_file="dist/.toolbox.sha256"
+    if [ "$force_toolbox" -ne 1 ] && [ "$(cat "$hash_file" 2>/dev/null)" = "$toolbox_hash" ] \
+        && docker image inspect "${toolbox_image}:latest" >/dev/null 2>&1; then
+        echo "==> toolbox unchanged since last push, retagging ${toolbox_image}:${version}"
+        docker tag "${toolbox_image}:latest" "${toolbox_image}:${version}"
+    else
+        echo "==> docker ${toolbox_image}:${version}"
+        throttle docker build -t "${toolbox_image}:${version}" -t "${toolbox_image}:latest" docker/toolbox
+    fi
     docker push "${toolbox_image}:${version}"
     docker push "${toolbox_image}:latest"
+    printf '%s\n' "$toolbox_hash" > "$hash_file"
 fi
 
 echo "Released ${version}."

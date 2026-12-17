@@ -4,7 +4,7 @@
 FROM node:24-trixie-slim AS web
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci
+RUN --mount=type=cache,target=/root/.npm npm ci --prefer-offline
 COPY tsconfig*.json vite.config.ts ./
 COPY resources ./resources
 COPY public ./public
@@ -23,8 +23,10 @@ RUN apt-get update \
 WORKDIR /app
 COPY . .
 COPY --from=web /app/public ./public
+# .cargo/config.toml sets build-dir under $CARGO_HOME/build, so that path needs its own cache mount.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
+    --mount=type=cache,target=/usr/local/cargo/build \
     --mount=type=cache,target=/app/target \
     CC_x86_64_unknown_linux_musl=musl-gcc cargo build --release --locked --target x86_64-unknown-linux-musl \
     && cp target/x86_64-unknown-linux-musl/release/openoxide-laravel /openoxide-laravel \

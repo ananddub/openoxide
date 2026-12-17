@@ -337,12 +337,24 @@ join_docker_group() {
     else as_root addgroup "$user" docker; fi
 }
 
+# The address a Swarm task reaches this machine on: the docker_gwbridge gateway, else docker0's.
+swarm_host_gateway() {
+    local net ip
+    for net in docker_gwbridge bridge; do
+        ip="$("${docker_cmd[@]}" network inspect "$net" --format '{{range .IPAM.Config}}{{.Gateway}} {{end}}' 2>/dev/null | awk '{print $1}')" || true
+        [ -z "$ip" ] || { printf '%s\n' "$ip"; return 0; }
+    done
+    printf '172.17.0.1\n'
+}
+
 # Lets the panel manage this machine as the local "Host" over SSH: from its container via host.docker.internal, or
 # directly over loopback in binary mode. Idempotent: reuses the key, never duplicates the authorized_keys entry,
 # only fills in missing settings. Skip with OPENOXIDE_LOCAL_HOST=0.
 provision_local_host() {
     local keydir="$1" address=host.docker.internal key_path=/run/openoxide/local-ssh/id_ed25519
     [ "$mode" != binary ] || { address=127.0.0.1; key_path="$keydir/id_ed25519"; }
+    # Swarm's stack deploy ignores extra_hosts, so containers reach sshd through the docker_gwbridge gateway instead.
+    [ "$mode" != swarm ] || address="$(swarm_host_gateway)"
     [ "${OPENOXIDE_LOCAL_HOST:-1}" != 0 ] || return 0
     [ "$(uname -s)" = Linux ] || { echo "Skipping local Host SSH setup (Linux only); add this machine under Servers."; return 0; }
     if in_container && [ "${OPENOXIDE_LOCAL_HOST:-}" != 1 ]; then
@@ -393,12 +405,15 @@ provision_local_host() {
     # Containers reach sshd through the docker bridge; ufw drops that unless allowed (loopback always passes).
     local ssh_port
     ssh_port="$(printf '%s\n' "$sshd_conf" | awk '$1 == "port" { print $2; exit }')"; ssh_port="${ssh_port:-22}"
-    if [ "$mode" = docker ] && command -v ufw >/dev/null 2>&1 && as_root ufw status | grep '^Status: active' >/dev/null; then
+    if [ "$mode" != binary ] && command -v ufw >/dev/null 2>&1 && as_root ufw status | grep '^Status: active' >/dev/null; then
         as_root ufw allow from 172.16.0.0/12 to any port "$ssh_port" proto tcp comment openoxide-local || true
     fi
 
     # Values the operator set win; blank ones (copied from .env.example) are filled in.
     set_env() { [ -n "$(env_get "$envfile" "$1")" ] || env_set "$envfile" "$1" "$2"; }
+    # A host.docker.internal left by an earlier Compose-style setup does not resolve inside Swarm.
+    [ "$mode" != swarm ] || [ "$(env_get "$envfile" OPENOXIDE_CURRENT_HOST)" != host.docker.internal ] \
+        || env_set "$envfile" OPENOXIDE_CURRENT_HOST "$address"
     set_env OPENOXIDE_CURRENT_HOST "$address"
     set_env OPENOXIDE_CURRENT_HOST_PORT "$ssh_port"
     set_env OPENOXIDE_CURRENT_HOST_USER "$user"
@@ -668,6 +683,8 @@ ENV
         apply_address .env "$port"
     fi
     is_public_ipv4 "$host" && [ -z "$(env_get .env OPENOXIDE_PUBLIC_IP)" ] && env_set .env OPENOXIDE_PUBLIC_IP "$host"
+
+    provision_local_host "$dir/local-ssh" || echo "warning: local Host SSH setup did not complete; add this machine manually under Servers." >&2
 
     if [ -n "$compose_panel" ]; then
         echo "==> Copying the Compose install's SQLite storage into the Swarm volume"
