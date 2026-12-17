@@ -96,7 +96,7 @@ impl PanelStack<'_> {
         set("APP_DEBUG", "false");
         set("OPENOXIDE_SWARM", "true");
         set("APP_KEY_FILE", "/run/secrets/openoxide_app_key");
-        set("APP_URL", "${APP_URL:-http://localhost:${PORT:-8000}}");
+        set("APP_URL", "${APP_URL:-http://localhost:8000}");
         set("SESSION_DRIVER", "database");
         set("CACHE_STORE", "database");
         set("QUEUE_CONNECTION", "database");

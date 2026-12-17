@@ -702,13 +702,28 @@ ENV
     mv swarm-stack.yml.new swarm-stack.yml
 
     echo "==> Deploying the openoxide-panel stack"
-    set -a
-    # shellcheck disable=SC1091
-    . ./.env
-    set +a
-    "${d[@]}" stack deploy -c swarm-stack.yml --with-registry-auth openoxide-panel
+    # `sudo docker` resets the environment, so hand the .env values over as env arguments instead of sourcing them.
+    local env_args=() line key value
+    while IFS= read -r line || [ -n "$line" ]; do
+        case "$line" in [A-Za-z_]*=*) ;; *) continue ;; esac
+        key="${line%%=*}"; value="${line#*=}"
+        case "$key" in *[!A-Za-z0-9_]*) continue ;; esac
+        case "$value" in
+            \"*\") value="${value#\"}"; value="${value%\"}" ;;
+            \'*\') value="${value#\'}"; value="${value%\'}" ;;
+        esac
+        env_args+=("$key=$value")
+    done < .env
+    local deploy=("${d[@]}")
+    if [ "${d[0]}" = sudo ]; then deploy=(sudo env "${env_args[@]}" "${d[@]:1}"); else deploy=(env "${env_args[@]}" "${d[@]}"); fi
+    "${deploy[@]}" stack deploy -c swarm-stack.yml --with-registry-auth openoxide-panel
     wait_http "$(url_of 127.0.0.1 "$port")/up" \
         || { "${d[@]}" service logs --tail 40 openoxide-panel_panel >&2 || true; die "the panel did not become healthy (see the logs above)"; }
+
+    # The stack runs on this manager, so its task container is local; `host:local` moves the saved Host to the configured address.
+    local panel_task
+    panel_task="$("${d[@]}" ps -q --filter name=openoxide-panel_panel | head -n1)"
+    [ -z "$panel_task" ] || setup_local_agent "${d[@]}" exec "$panel_task" openoxide-entrypoint
 
     cat <<MSG
 

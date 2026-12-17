@@ -223,3 +223,27 @@ fn no_secret_value_is_written_into_a_stack() {
     assert!(env.get("REVERB_APP_SECRET").is_none());
     assert!(env.get("DB_PASSWORD").is_none());
 }
+
+#[test]
+fn the_panel_stack_interpolates_the_address_settings_from_the_env_file() {
+    let stack = panel();
+    let environment = &stack["services"]["panel"]["environment"];
+
+    for (key, expected) in [
+        ("APP_URL", "${APP_URL:-http://localhost:8000}"),
+        ("REVERB_HOST", "${REVERB_HOST:-localhost}"),
+        ("OPENOXIDE_PUBLIC_IP", "${OPENOXIDE_PUBLIC_IP:-}"),
+        ("OPENOXIDE_CURRENT_HOST_PORT", "${OPENOXIDE_CURRENT_HOST_PORT:-22}"),
+        ("OPENOXIDE_CURRENT_HOST_USER", "${OPENOXIDE_CURRENT_HOST_USER:-root}"),
+    ] {
+        assert_eq!(environment[key], expected, "{key}");
+    }
+}
+
+#[test]
+fn the_installer_passes_env_values_through_sudo_to_stack_deploy() {
+    let script = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/install.sh")).unwrap();
+
+    assert!(script.contains("deploy=(sudo env \"${env_args[@]}\""));
+    assert!(!script.contains(". ./.env\n    set +a"));
+}
