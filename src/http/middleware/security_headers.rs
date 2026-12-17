@@ -45,10 +45,10 @@ pub fn content_security_policy() -> HeaderValue {
          script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'{vite}; \
          style-src 'self' 'unsafe-inline'{vite}; \
          font-src 'self' data:; \
-         img-src 'self' data: blob: https://thesvg.org https://cdn.jsdelivr.net https://avatars.githubusercontent.com; \
+         img-src 'self' data: blob: https:; \
          connect-src 'self' ws: wss:{vite}; \
          worker-src 'self' blob:; \
-         object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+         object-src 'none'; base-uri 'self'; form-action 'self' https:; frame-ancestors 'none'"
     );
     HeaderValue::from_str(&policy).expect("the policy is ASCII")
 }

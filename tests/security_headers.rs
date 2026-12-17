@@ -22,7 +22,10 @@ async fn html_pages_are_private_and_carry_a_content_security_policy(app: Applica
         .assert_ok()
         .assert_header("cache-control", "no-store, private")
         .assert_header_contains("content-security-policy", "frame-ancestors 'none'")
-        .assert_header_contains("content-security-policy", "https://thesvg.org")
+        .assert_header_contains("content-security-policy", "img-src 'self' data: blob: https:;")
+        .assert_header_contains("content-security-policy", "form-action 'self' https:;")
+        .assert_header_contains("content-security-policy", "object-src 'none'")
+        .assert_header_contains("content-security-policy", "base-uri 'self'")
         .assert_header_contains("content-security-policy", "connect-src 'self' ws: wss:")
         .assert_header("x-content-type-options", "nosniff");
     Ok(())
