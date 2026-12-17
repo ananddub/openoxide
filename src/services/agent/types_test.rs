@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn proxy_config_and_routes_render_and_parse() {
-    let yml = render_traefik_config(Some("ops@example.com"), true, true);
+    let yml = render_traefik_config(Some("ops@example.com"), true, true, false);
     assert!(yml.contains("address: \":443\""));
     assert!(yml.contains("to: websecure"));
     assert!(yml.contains("email: \"ops@example.com\""));

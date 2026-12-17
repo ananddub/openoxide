@@ -1,6 +1,6 @@
 use laravel::auth::Auth;
 use laravel::http::StatusCode;
-use laravel::inertia::{self, Inertia, Page, props};
+use laravel::inertia::{self, Inertia, props};
 use laravel::prelude::*;
 use laravel::rate_limit::{self, Limit};
 use laravel::validation::ValidRequest;
@@ -12,11 +12,12 @@ use crate::http::handlers::projects;
 use crate::models::User;
 
 #[laravel::auth::page(login)]
-pub async fn show_login() -> laravel::Result<Page> {
-    Ok(inertia::render(
-        "auth/Login",
-        props! { "canRegister" => registration_open().await? },
-    ))
+pub async fn show_login() -> laravel::Result<Response> {
+    if registration_open().await? {
+        return Ok(redirect!(show_register).into_response());
+    }
+
+    Ok(inertia::render("auth/Login", props! {}).into_response())
 }
 
 pub async fn login(auth: Auth<User>, form: ValidRequest<LoginForm>) -> laravel::Result<Redirect> {

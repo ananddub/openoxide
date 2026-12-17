@@ -1,5 +1,6 @@
 import { router } from '@inertiajs/react';
 import { useEffect, useRef, useState } from 'react';
+import { useServiceSecrets } from '../../lib/serviceSecrets';
 import { toast } from '../../lib/toast';
 import { type EnvRow, EnvRowsCard, parseEnv, serializeEnv } from '../projects/EnvRowsCard';
 import {
@@ -28,21 +29,23 @@ function envFileName(service: ServiceDetail) {
 }
 
 function EnvironmentSheetBody({ service, open }: { service: ServiceDetail; open: boolean }) {
-    const original = String(service.env_vars || '');
-    const [rows, setRows] = useState<EnvRow[]>(() => parseEnv(original));
+    const { secrets, failed } = useServiceSecrets(service.id, open);
+    const loaded = secrets !== null;
+    const [savedEnv, setSavedEnv] = useState<string | null>(null);
+    const original = savedEnv ?? secrets?.env_vars ?? '';
+    const [rows, setRows] = useState<EnvRow[]>([]);
     const [saving, setSaving] = useState(false);
     const [saved, setSaved] = useState(false);
-    // Stays mounted so it can slide out; re-sync the rows from the saved env on each open.
-    const [wasOpen, setWasOpen] = useState(open);
-    if (open !== wasOpen) {
-        setWasOpen(open);
-        if (open) {
-            setRows(parseEnv(original));
-            setSaved(false);
-        }
+    // Stays mounted so it can slide out; re-sync the rows from the saved env each time it loads.
+    const [syncedFrom, setSyncedFrom] = useState<typeof secrets>(null);
+    if (secrets !== syncedFrom) {
+        setSyncedFrom(secrets);
+        setSavedEnv(null);
+        setRows(parseEnv(original));
+        setSaved(false);
     }
 
-    const isModified = serializeEnv(rows) !== serializeEnv(parseEnv(original));
+    const isModified = loaded && serializeEnv(rows) !== serializeEnv(parseEnv(original));
 
     const handleSave = () => {
         setSaving(true);
@@ -52,6 +55,7 @@ function EnvironmentSheetBody({ service, open }: { service: ServiceDetail; open:
             {
                 preserveScroll: true,
                 onSuccess: () => {
+                    setSavedEnv(serializeEnv(rows));
                     setSaved(true);
                     setTimeout(() => setSaved(false), 2000);
                 },
@@ -89,7 +93,13 @@ function EnvironmentSheetBody({ service, open }: { service: ServiceDetail; open:
             </VariablesSheetHeader>
 
             <div className={VARIABLES_BODY_CLS}>
-                <EnvRowsCard rows={rows} onRowsChange={setRows} fileName={fileName} flush />
+                {loaded ? (
+                    <EnvRowsCard rows={rows} onRowsChange={setRows} fileName={fileName} flush />
+                ) : (
+                    <p className="p-4 text-xs text-muted-foreground">
+                        {failed ? 'Could not load the environment variables.' : 'Loading…'}
+                    </p>
+                )}
             </div>
 
             <SheetFooter className={VARIABLES_FOOTER_CLS}>

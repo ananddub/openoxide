@@ -7,6 +7,7 @@ use super::archive::{self, ArchiveKind};
 use super::engine::{Engine, Sqld};
 use super::options::RuntimeOptions;
 use super::secrets::parse_env_pairs;
+use super::swarm::{Mount as SwarmMount, SwarmSettings, stack_name};
 use crate::models::{Service, ServiceKind};
 use crate::services::agent::types::TRAEFIK_NETWORK;
 
@@ -94,6 +95,41 @@ pub enum DeployPlan {
     },
 }
 
+/// How a service runs on a Swarm instead of as one container: rendered into a stack file and
+/// deployed from the cluster's manager.
+#[derive(Debug)]
+pub struct SwarmPlan {
+    pub stack: String,
+    pub stack_file: String,
+    /// The Swarm service inside the stack: `{stack}_app`.
+    pub service: String,
+    pub settings: SwarmSettings,
+    pub replicas: u64,
+    pub is_database: bool,
+    pub mounts: Vec<SwarmMount>,
+    /// Where an image built on the manager is pushed so other nodes can pull it.
+    pub push_to: Option<String>,
+    /// Docker configs for file mounts: name and content, created before the stack deploys.
+    pub configs: Vec<(String, String)>,
+}
+
+impl SwarmPlan {
+    pub fn new(service_id: u64, settings: SwarmSettings, replicas: u64, is_database: bool) -> Self {
+        let stack = stack_name(service_id as i64);
+        Self {
+            stack_file: crate::services::swarm_stacks::stack_file(&stack),
+            service: format!("{stack}_app"),
+            stack,
+            settings,
+            replicas,
+            is_database,
+            mounts: Vec::new(),
+            push_to: None,
+            configs: Vec::new(),
+        }
+    }
+}
+
 /// The archive a Drop deployment unpacks.
 #[derive(Debug, PartialEq, Eq)]
 pub struct DropSource {
@@ -110,6 +146,21 @@ pub struct Released {
     pub commit_sha: Option<String>,
     /// The language or framework found in the source, when this deployment read any.
     pub runtime: Option<String>,
+    /// What a Swarm rollout ended as; `None` for standalone deployments.
+    pub swarm: Option<SwarmRecord>,
+}
+
+/// The facts of a finished Swarm rollout the panel keeps for display and rollback.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SwarmRecord {
+    /// `Version.Index` of the Swarm service before the rollout updated it.
+    pub service_version: u64,
+    /// The last `UpdateStatus.State`, `completed` when the rollout finished cleanly.
+    pub update_state: String,
+    /// `sha256:...` of the image the tasks run.
+    pub image_digest: Option<String>,
+    /// Node hostname that data-bearing services are kept on.
+    pub pinned_node: Option<String>,
 }
 
 impl Released {
@@ -123,6 +174,30 @@ impl Released {
 }
 
 impl DeployPlan {
+    pub fn container(&self) -> Option<&ContainerPlan> {
+        match self {
+            Self::App { container, .. }
+            | Self::Image { container }
+            | Self::Database { container, .. }
+            | Self::Release { container } => Some(container),
+            Self::Compose(_) => None,
+        }
+    }
+
+    pub fn swarm(&self) -> Option<&SwarmPlan> {
+        self.container().and_then(|container| container.swarm.as_ref())
+    }
+
+    pub fn swarm_mut(&mut self) -> Option<&mut SwarmPlan> {
+        match self {
+            Self::App { container, .. }
+            | Self::Image { container }
+            | Self::Database { container, .. }
+            | Self::Release { container } => container.swarm.as_mut(),
+            Self::Compose(_) => None,
+        }
+    }
+
     /// This plan, changed to run what `release` ran.
     pub fn rolled_back(self, release: &Released) -> Result<Self, String> {
         let missing = || "The deployment kept nothing this service can roll back to.".to_string();
@@ -199,6 +274,8 @@ pub struct ContainerPlan {
     pub memory: Option<Memory>,
     pub cpus: Option<Cpu>,
     pub options: RuntimeOptions,
+    /// Set for services whose `deploy_mode` is `swarm`; standalone plans never carry one.
+    pub swarm: Option<SwarmPlan>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -465,7 +542,7 @@ pub fn plan_deploy(service: &Service, env_text: &str, deployment_id: u64) -> Res
                     service_id: id,
                     env: parse_env_pairs(env_text),
                     publish: Publish {
-                        host_ip: None,
+                        host_ip: Some("127.0.0.1"),
                         host: port,
                         container: port,
                     },
@@ -476,6 +553,7 @@ pub fn plan_deploy(service: &Service, env_text: &str, deployment_id: u64) -> Res
                     memory: memory_limit(service.memory_limit.as_deref())?,
                     cpus: cpu_limit(service.cpu_limit.as_deref())?,
                     options: RuntimeOptions::default(),
+                    swarm: None,
                 },
             }
         }
@@ -572,7 +650,7 @@ pub fn plan_deploy(service: &Service, env_text: &str, deployment_id: u64) -> Res
                     service_id: id,
                     env,
                     publish: Publish {
-                        host_ip: None,
+                        host_ip: Some("127.0.0.1"),
                         host: port,
                         container: container_port,
                     },
@@ -583,6 +661,7 @@ pub fn plan_deploy(service: &Service, env_text: &str, deployment_id: u64) -> Res
                     memory: memory_limit(service.memory_limit.as_deref())?,
                     cpus: cpu_limit(service.cpu_limit.as_deref())?,
                     options: RuntimeOptions::default(),
+                    swarm: None,
                 },
                 dir,
                 repo_url,
@@ -671,6 +750,7 @@ pub fn plan_deploy(service: &Service, env_text: &str, deployment_id: u64) -> Res
                     cpus: cpu_limit(service.cpu_limit.as_deref())?,
                     image,
                     options,
+                    swarm: None,
                 },
                 data_dir,
             }

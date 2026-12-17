@@ -67,6 +67,21 @@ async fn domain(service: &Service, service_name: Option<&str>) -> laravel::Resul
 
 /// Stands in for the agent until `done`, returning every command it was sent.
 async fn agent<T>(work: impl Future<Output = T>) -> laravel::Result<(T, Vec<String>)> {
+    agent_answering(work, |payload| {
+        if payload.contains(r#""ps""#) && payload.contains("json") {
+            r#"{"Name":"1-web-1","Service":"web"}"#
+        } else {
+            "running|0|"
+        }
+    })
+    .await
+}
+
+/// Like [`agent`], with `respond` choosing each command's output.
+async fn agent_answering<T>(
+    work: impl Future<Output = T>,
+    respond: fn(&str) -> &'static str,
+) -> laravel::Result<(T, Vec<String>)> {
     let answer = async {
         loop {
             let pending = AgentCommand::query()
@@ -74,11 +89,7 @@ async fn agent<T>(work: impl Future<Output = T>) -> laravel::Result<(T, Vec<Stri
                 .get()
                 .await?;
             for mut command in pending {
-                let output = if command.payload.contains(r#""ps""#) && command.payload.contains("json") {
-                    r#"{"Name":"1-web-1","Service":"web"}"#
-                } else {
-                    "running|0|"
-                };
+                let output = respond(&command.payload);
                 update!(command {
                     status: AgentCommandStatus::Succeeded,
                     exit_code: Some(0),
@@ -132,6 +143,20 @@ async fn domains_render_as_https_routers_for_their_container(_app: Application) 
     ] {
         assert!(config.contains(expected), "{expected} missing from {config}");
     }
+    Ok(())
+}
+
+#[laravel::test]
+async fn https_redirect_router_leaves_acme_http_challenge_alone(_app: Application) -> laravel::Result<()> {
+    let (_, service) = live_service(ServiceKind::App).await?;
+    let domain = domain(&service, None).await?;
+    let config = routing::render(service.id, &[(&domain, "web".to_string())], &Default::default()).unwrap();
+
+    assert!(config.contains("redirectScheme"), "{config}");
+    assert!(
+        config.contains("!PathPrefix(`/.well-known/acme-challenge/`)"),
+        "{config}"
+    );
     Ok(())
 }
 
@@ -497,5 +522,123 @@ async fn a_github_enterprise_app_clones_with_an_installation_token(_app: Applica
     assert_eq!(app_auth(&provider, "https://github.com/a/b").await, Ok(None));
     http.assert_sent_count(2);
 
+    Ok(())
+}
+
+async fn synced(service: &Service) -> laravel::Result<(Vec<String>, Vec<String>)> {
+    synced_answering(service, |payload| {
+        if payload.contains(r#""ps""#) && payload.contains("json") {
+            r#"{"Name":"1-web-1","Service":"web"}"#
+        } else {
+            "running|0|"
+        }
+    })
+    .await
+}
+
+async fn synced_answering(
+    service: &Service,
+    respond: fn(&str) -> &'static str,
+) -> laravel::Result<(Vec<String>, Vec<String>)> {
+    let server = Server::find_or_fail(service.server_id.unwrap()).await?;
+    let executor = app::services::server_executor::ServerExecutor::new(&server).unwrap();
+    let (notes, commands) = agent_answering(routing::sync(service, &executor), respond).await?;
+    Ok((notes.unwrap(), commands))
+}
+
+#[laravel::test]
+async fn a_standalone_service_joins_the_legacy_proxy_network(_app: Application) -> laravel::Result<()> {
+    let (_, service) = live_service(ServiceKind::App).await?;
+    domain(&service, None).await?;
+
+    let (_, commands) = synced(&service).await?;
+
+    find(&commands, &[r#""connect""#, r#""openoxide""#, "openoxide-svc-"]);
+    assert!(
+        !commands.iter().any(|command| command.contains("openoxide-swarm")),
+        "{commands:#?}"
+    );
+    find(&commands, &["tee", "openoxide-svc-", "http://openoxide-svc-"]);
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_swarm_service_is_reached_by_its_alias_without_connecting_a_container(
+    _app: Application,
+) -> laravel::Result<()> {
+    let (_, mut service) = live_service(ServiceKind::App).await?;
+    update!(service {
+        deploy_mode: app::models::DeployMode::Swarm
+    })
+    .await?;
+    domain(&service, None).await?;
+
+    let (_, commands) = synced(&service).await?;
+
+    let alias = format!("http://openoxide-svc-{}:8080", service.id);
+    find(&commands, &["tee", "traefik/dynamic/openoxide-svc-", &alias]);
+    // The task has no container name to connect; only a container Traefik is attached to the overlay.
+    find(
+        &commands,
+        &[r#""connect""#, r#""openoxide-swarm""#, r#""openoxide-traefik""#],
+    );
+    assert!(
+        !commands
+            .iter()
+            .any(|command| command.contains(r#""connect""#)
+                && command.contains(&format!("openoxide-svc-{}", service.id))),
+        "{commands:#?}"
+    );
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_swarm_service_proxy_needs_no_attachment_and_hosts_standalone_containers_on_the_overlay(
+    _app: Application,
+) -> laravel::Result<()> {
+    let (_, service) = live_service(ServiceKind::App).await?;
+    let mut server = Server::find_or_fail(service.server_id.unwrap()).await?;
+    update!(server {
+        proxy_mode: "swarm_service",
+        swarm_role: Some("manager"),
+    })
+    .await?;
+    domain(&service, None).await?;
+
+    // The proxy is a Swarm service here, so its state is read from `service inspect` and `service ps`.
+    let (_, commands) = synced_answering(&service, |payload| {
+        if payload.contains(r#""service""#) && payload.contains(r#""inspect""#) {
+            r#"[{"ID":"x","Spec":{"Name":"openoxide-traefik_traefik","TaskTemplate":{"ContainerSpec":{"Image":"traefik:v3"}}}}]"#
+        } else if payload.contains(r#""service""#) && payload.contains(r#""ps""#) {
+            r#"{"ID":"t","CurrentState":"Running 5 seconds ago","DesiredState":"Running"}"#
+        } else {
+            "running|0|"
+        }
+    })
+    .await?;
+
+    // A Swarm service cannot join the bridge, so the standalone container goes on the overlay.
+    find(&commands, &[r#""connect""#, r#""openoxide-swarm""#, "openoxide-svc-"]);
+    assert!(
+        !commands
+            .iter()
+            .any(|command| command.contains(r#""openoxide-traefik""#) && command.contains(r#""connect""#))
+    );
+    Ok(())
+}
+
+#[laravel::test]
+async fn proxy_notes_warn_about_https_and_acme_settings(_app: Application) -> laravel::Result<()> {
+    let (_, service) = live_service(ServiceKind::App).await?;
+    let domain = domain(&service, None).await?;
+    let mut server = Server::find_or_fail(service.server_id.unwrap()).await?;
+    update!(server {
+        proxy_https_enabled: false,
+    })
+    .await?;
+
+    let notes = routing::proxy_notes(&server, &[domain]);
+    assert!(notes.iter().any(|note| note.contains("HTTPS is disabled")));
+    assert!(notes.iter().any(|note| note.contains("ACME email")));
     Ok(())
 }

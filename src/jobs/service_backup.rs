@@ -18,7 +18,7 @@ use tokio_util::sync::CancellationToken;
 use crate::actions::backups::{logical_dump, target, volume_source};
 use crate::actions::deployments::operation_lock;
 use crate::models::{
-    Deployment, DeploymentStatus, InAppNotification, NotificationLevel, Project, ScheduleStatus, Service,
+    Deployment, DeploymentStatus, InAppNotification, NotificationLevel, Project, ScheduleStatus, Server, Service,
     ServiceBackup, ServiceBackupRun, ServiceKind,
 };
 use crate::services::deploy::DatabaseDump;
@@ -133,6 +133,7 @@ impl RunServiceBackup {
         };
         // Boxed: with every kind of transfer inline, the job overflows a worker thread's stack.
         let transferred = Box::pin(async {
+            let server = swarm_backup_server(&service, server, logical).await?;
             let server = ServerExecutor::new(&server)?;
             let mut executor = server.command_executor().await?;
             // A compose database has no directory shared with the host, so its dump has to be piped.
@@ -615,6 +616,43 @@ pub async fn transfer(
         }
     }
     result
+}
+
+/// Where a Swarm service's backup runs: the node holding its data. Databases are single-replica and
+/// pinned, so refusing anything else keeps a dump or a stopped-directory copy consistent.
+async fn swarm_backup_server(service: &Service, server: Server, logical: bool) -> Result<Server, String> {
+    if !service.on_swarm() {
+        return Ok(server);
+    }
+    let settings = service.swarm()?;
+    if crate::services::deploy::swarm::distribute::spreads_across_nodes(
+        &settings,
+        u64::try_from(service.replicas).unwrap_or(1),
+    ) {
+        return Err("A Swarm service can only be backed up with a single replica; scale it to 1 first.".into());
+    }
+    let control = server.control_server().await?;
+    let docker = crate::services::swarm::docker(&control)?;
+    let status = crate::services::swarm::status(&docker).await?;
+    let here = crate::services::swarm::node_hostname(&docker, status.node_id.as_deref()).await;
+    let Some(pinned) = settings.pinned_node.filter(|pinned| Some(pinned) != here.as_ref()) else {
+        return Ok(control);
+    };
+    let owner = Project::query()
+        .find_or_fail(service.project_id)
+        .await
+        .map_err(|e| e.to_string())?
+        .user_id;
+    let node = crate::services::swarm::node_server(&docker, owner, &pinned)
+        .await?
+        .ok_or_else(|| format!("The data lives on node {pinned}. Add it as a server to back this service up."))?;
+    if !logical {
+        // Stopping the service means scaling it, which only a manager can do.
+        return Err(format!(
+            "The data directory is on worker node {pinned}; use a logical database dump, or pin the service to a manager."
+        ));
+    }
+    Ok(node)
 }
 
 /// The Swarm service a container is a task of, from `docker ps`'s `key=value,…` label list.

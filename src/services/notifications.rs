@@ -386,6 +386,50 @@ pub async fn send_alert(kind: &str, cfg: &NotificationChannelConfig, subject: &s
     .await
 }
 
+const ALERT_EXCERPT_CHARS: usize = 400;
+
+/// External alerts carry the tail of a failed build's output, where the error is, and a link to the
+/// full logs rather than kilobytes of raw Docker or pip output.
+pub fn deployment_alert_body(summary: &str, deployment_id: u64) -> String {
+    let lines: Vec<&str> = summary
+        .lines()
+        .map(str::trim_end)
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    let mut excerpt = String::new();
+    for line in lines.iter().rev() {
+        let needed = line.chars().count() + usize::from(!excerpt.is_empty());
+        if excerpt.chars().count() + needed > ALERT_EXCERPT_CHARS {
+            if excerpt.is_empty() {
+                let tail: Vec<char> = line.chars().rev().take(ALERT_EXCERPT_CHARS).collect();
+                excerpt = tail.into_iter().rev().collect();
+            }
+            break;
+        }
+        excerpt = if excerpt.is_empty() {
+            line.to_string()
+        } else {
+            format!("{line}\n{excerpt}")
+        };
+    }
+    let truncated = excerpt.chars().count() < summary.trim().chars().count();
+    let link = format!(
+        "{}/deployments/{deployment_id}",
+        laravel::config().app.url.trim_end_matches('/')
+    );
+
+    let mut body = String::new();
+    if truncated {
+        body.push_str("…\n");
+    }
+    body.push_str(&excerpt);
+    if !body.is_empty() {
+        body.push_str("\n\n");
+    }
+    body.push_str(&format!("Full logs: {link}"));
+    body
+}
+
 /// Sends `event` to each of the user's channels that has it enabled, or to the default
 /// channel when none has, so no alert goes unheard.
 pub async fn dispatch_alert(user_id: u64, event: NotificationEvent, subject: &str, body: &str) {

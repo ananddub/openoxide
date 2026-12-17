@@ -5,7 +5,7 @@ pub mod detect;
 mod dump;
 mod engine;
 mod execute;
-mod options;
+pub mod options;
 mod plan;
 mod registry;
 mod remove;
@@ -14,6 +14,7 @@ mod secrets;
 mod source;
 mod stack;
 mod stream;
+pub mod swarm;
 
 pub use dump::DatabaseDump;
 pub use engine::sqld_error;
@@ -22,17 +23,21 @@ pub use options::{
     parse_labels, parse_networks,
 };
 pub use plan::{
-    ComposePlan, ComposeSource, ContainerPlan, DeployPlan, DropSource, Publish, Released, compose_error,
-    compose_includes, compose_plan, compose_service_names, container_name, data_dir, memory_limit, plan_deploy,
+    ComposePlan, ComposeSource, ContainerPlan, DeployPlan, DropSource, Publish, Released, SwarmPlan, SwarmRecord,
+    compose_error, compose_includes, compose_plan, compose_service_names, container_name, data_dir, memory_limit,
+    plan_deploy,
 };
 pub use registry::RegistryLogin;
 pub use remove::remove_from_host;
 pub use rollout::{Readiness, readiness};
 pub use secrets::merge_env;
 pub use source::{RepositoryAuth, app_auth, clone_auth, repository_aliases, repository_auth};
-pub use stack::{is_stale_network_error, restart_stack, stack_containers, stack_env, stack_logs, stack_services};
+pub use stack::{
+    is_stale_network_error, replica_lines, restart_stack, service_logs, stack_containers, stack_env, stack_logs,
+    stack_services,
+};
 
-pub(crate) use execute::{docker_login, execute, registry_sign_in, released};
-pub(crate) use rollout::{Swap, abandon_rollout};
+pub(crate) use execute::{docker_login, execute, execute_swarm, registry_sign_in, released};
+pub(crate) use rollout::{Swap, abandon_rollout, abandon_swarm};
 pub(crate) use secrets::{generate_password, needs_password, secret_values};
 pub(crate) use source::resolve_auth;

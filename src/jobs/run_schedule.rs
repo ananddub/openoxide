@@ -11,9 +11,10 @@ use tokio_util::sync::CancellationToken;
 use crate::actions::schedules::target_server;
 use crate::events::AuditRecorded;
 use crate::models::{
-    InAppNotification, NotificationLevel, Schedule, ScheduleRunRecord, ScheduleScope, ScheduleStatus, Service,
-    ServiceKind, User,
+    InAppNotification, NotificationLevel, Project, Schedule, ScheduleRunRecord, ScheduleScope, ScheduleStatus, Server,
+    Service, ServiceKind, User,
 };
+use crate::services::deploy::swarm::rollout::Task;
 use crate::services::notifications::{self, NotificationEvent};
 use crate::services::server_executor::ServerExecutor;
 
@@ -41,6 +42,37 @@ impl Finished {
             status: ScheduleStatus::Failed,
             exit_code: None,
             output: output.into(),
+        }
+    }
+
+    /// Combines per-node results: failed if any failed, the first non-zero exit code wins.
+    pub fn merge(results: Vec<(String, Finished)>) -> Self {
+        let failed = results
+            .iter()
+            .any(|(_, finished)| finished.status != ScheduleStatus::Succeeded);
+        let exit_code = results
+            .iter()
+            .filter_map(|(_, finished)| finished.exit_code)
+            .find(|code| *code != 0)
+            .or_else(|| {
+                results
+                    .iter()
+                    .all(|(_, finished)| finished.exit_code.is_some())
+                    .then_some(0)
+            });
+        let output = results
+            .iter()
+            .map(|(node, finished)| format!("[{node}] {}", finished.output))
+            .collect::<Vec<_>>()
+            .join("\n");
+        Self {
+            status: if failed {
+                ScheduleStatus::Failed
+            } else {
+                ScheduleStatus::Succeeded
+            },
+            exit_code,
+            output,
         }
     }
 
@@ -178,16 +210,31 @@ async fn run(schedule: &Schedule, run_id: &str) -> laravel::Result<Option<Finish
 
     if let (Some(target), Some(service_id)) = (&schedule.service_name, schedule.service_id) {
         let service = Service::query().find_or_fail(service_id).await?;
+        // A Swarm task runs on one node, which may not be the server the schedule names.
+        let swarm = service.on_swarm() && service.kind != ServiceKind::Compose;
+        let targets = if swarm {
+            match swarm_task_executors(&service, &server, schedule.all_replicas).await {
+                Ok(targets) => targets,
+                Err(error) => return failed(error),
+            }
+        } else {
+            vec![(server.name.clone(), executor)]
+        };
+        let all = swarm && schedule.all_replicas;
         let finished = tokio::select! {
-            finished = run_in_container(&executor, &service, target, schedule, run_id) => finished,
+            finished = run_on_targets(&targets, &service, target, schedule, run_id, all) => finished,
             () = cancelled(run_id) => {
-                kill_in_container(&executor, run_id).await;
+                for (_, executor) in &targets {
+                    kill_in_container(executor, run_id).await;
+                }
                 return Ok(None);
             }
         };
         if finished.exit_code.is_none() {
             // A timeout leaves the process running inside the container.
-            kill_in_container(&executor, run_id).await;
+            for (_, executor) in &targets {
+                kill_in_container(executor, run_id).await;
+            }
         }
         return Ok(Some(finished));
     }
@@ -210,6 +257,81 @@ async fn run(schedule: &Schedule, run_id: &str) -> laravel::Result<Option<Finish
         kill_on_host(&executor, &pid_file).await;
     }
     Ok(Some(finished))
+}
+
+/// Hostnames of the nodes with a running task: the first one, or every distinct node when the
+/// command must reach all replicas.
+pub fn running_task_nodes(tasks: &[Task], all_replicas: bool) -> Vec<String> {
+    let mut nodes: Vec<String> = Vec::new();
+    for task in tasks
+        .iter()
+        .filter(|task| task.desired_state.eq_ignore_ascii_case("running") && task.current_state.starts_with("Running"))
+    {
+        if !nodes.contains(&task.node) {
+            nodes.push(task.node.clone());
+        }
+        if !all_replicas {
+            break;
+        }
+    }
+    nodes
+}
+
+/// One executor per node running the service's task(s), labelled by node hostname.
+async fn swarm_task_executors(
+    service: &Service,
+    server: &Server,
+    all_replicas: bool,
+) -> Result<Vec<(String, CommandExecutor)>, String> {
+    let control = server.control_server().await?;
+    let docker = crate::services::swarm::docker(&control)?;
+    let name = format!("{}_app", crate::services::deploy::swarm::stack_name(service.id as i64));
+    let tasks = crate::services::deploy::swarm::rollout::tasks(&docker, &name).await?;
+    let nodes = running_task_nodes(&tasks, all_replicas);
+    if nodes.is_empty() {
+        return Err(format!("No running task of {} was found in the Swarm.", service.name));
+    }
+    let status = crate::services::swarm::status(&docker).await?;
+    let here = crate::services::swarm::node_hostname(&docker, status.node_id.as_deref()).await;
+    let owner = Project::query()
+        .find_or_fail(service.project_id)
+        .await
+        .map_err(|error| error.to_string())?
+        .user_id;
+    let mut executors = Vec::with_capacity(nodes.len());
+    for node in nodes {
+        let target = if here.as_deref() == Some(node.as_str()) {
+            control.clone()
+        } else {
+            crate::services::swarm::node_server(&docker, owner, &node)
+                .await?
+                .ok_or_else(|| format!("Add node {node} as a server to run schedules in its containers."))?
+        };
+        let executor = ServerExecutor::new(&target)?.ssh_command_executor().await?;
+        executors.push((node, executor));
+    }
+    Ok(executors)
+}
+
+/// Runs on every target in turn; with several, each result is labelled by its node and the run
+/// fails when any node failed.
+async fn run_on_targets(
+    targets: &[(String, CommandExecutor)],
+    service: &Service,
+    target: &str,
+    schedule: &Schedule,
+    run_id: &str,
+    all_replicas: bool,
+) -> Finished {
+    let mut results = Vec::with_capacity(targets.len());
+    for (node, executor) in targets {
+        let finished = run_in_containers(executor, service, target, schedule, run_id, all_replicas).await;
+        results.push((node.clone(), finished));
+    }
+    if results.len() == 1 {
+        return results.remove(0).1;
+    }
+    Finished::merge(results)
 }
 
 /// Signals the command's whole process group on the server.
@@ -242,6 +364,19 @@ pub async fn run_in_container(
     schedule: &Schedule,
     run_id: &str,
 ) -> Finished {
+    run_in_containers(executor, service, target, schedule, run_id, false).await
+}
+
+/// Like [`run_in_container`]; with `all` the command runs in every matching container of the
+/// node (each Swarm replica placed there) instead of the first.
+pub async fn run_in_containers(
+    executor: &CommandExecutor,
+    service: &Service,
+    target: &str,
+    schedule: &Schedule,
+    run_id: &str,
+    all: bool,
+) -> Finished {
     let docker = OsCli::new(executor).docker();
     let label = |key: &str, value: String| ContainerFilter::Label(key.into(), value);
     let containers = docker.containers();
@@ -268,17 +403,26 @@ pub async fn run_in_container(
         Ok(found) => found,
         Err(error) => return Finished::failed(format!("Could not list containers: {error}")),
     };
-    let Some(container) = found.first() else {
+    let chosen = if all { &found[..] } else { found.get(..1).unwrap_or(&[]) };
+    if chosen.is_empty() {
         return Finished::failed(format!("No running container was found for {target}."));
-    };
+    }
 
-    Finished::from_exec(
-        containers
-            .exec(&container.id)
-            .shell_kind(schedule.shell_type.into())
-            .run_tracked(run_marker(run_id), &schedule.command)
-            .await,
-    )
+    let mut results = Vec::with_capacity(chosen.len());
+    for container in chosen {
+        let finished = Finished::from_exec(
+            containers
+                .exec(&container.id)
+                .shell_kind(schedule.shell_type.into())
+                .run_tracked(run_marker(run_id), &schedule.command)
+                .await,
+        );
+        results.push((container.id.chars().take(12).collect::<String>(), finished));
+    }
+    if results.len() == 1 {
+        return results.remove(0).1;
+    }
+    Finished::merge(results)
 }
 
 /// Records the outcome unless the run was cancelled or a newer one has taken over the schedule.

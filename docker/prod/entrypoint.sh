@@ -11,6 +11,19 @@ export MIMALLOC_ARENA_EAGER_COMMIT="${MIMALLOC_ARENA_EAGER_COMMIT:-0}"
 mkdir -p storage/app storage/logs
 touch storage/database.sqlite
 
+# Docker secrets arrive as files (`NAME_FILE`); read them into the variables the panel expects.
+for name in APP_KEY REVERB_APP_SECRET; do
+    eval "file=\${${name}_FILE:-}"
+    if [ -n "$file" ] && [ -r "$file" ]; then
+        eval "${name}=\$(cat \"\$file\")"
+        export "$name"
+    fi
+done
+if [ -n "${DB_PASSWORD_FILE:-}" ] && [ -r "$DB_PASSWORD_FILE" ]; then
+    DATABASE_URL="postgres://${DB_USERNAME:-openoxide}:$(cat "$DB_PASSWORD_FILE")@${DB_HOST:-postgres}:5432/${DB_DATABASE:-openoxide}"
+    export DATABASE_URL
+fi
+
 # A generated key is persisted on the volume so sessions survive restarts.
 if [ -z "${APP_KEY:-}" ]; then
     key_file=storage/app-key

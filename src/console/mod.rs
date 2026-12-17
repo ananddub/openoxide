@@ -1,6 +1,8 @@
 mod agent;
 mod serve_all;
+mod swarm;
 mod update;
+mod user;
 
 use std::collections::BTreeSet;
 
@@ -9,9 +11,9 @@ use laravel::schedule::{self, Schedule};
 use crate::actions;
 use crate::jobs::{
     CheckAgentHeartbeat, OptimizeDatabase, PruneAgentCommands, PruneAuditLogs, PruneDeployments, PruneQueueTables,
-    PruneScheduleRuns, PruneServerMetrics, PruneServiceAnalytics, ReconcileAgentVersions, SyncAccessLogs,
+    PruneScheduleRuns, PruneServerMetrics, PruneServiceAnalytics, ReconcileAgentVersions, SyncAccessLogs, SyncSwarm,
 };
-use crate::models::{PanelBackup, Schedule as UserSchedule, Service, ServiceBackup, ServiceDomain};
+use crate::models::{PanelBackup, Schedule as UserSchedule, Server, Service, ServiceBackup, ServiceDomain};
 
 #[schedule::tasks]
 fn schedule(schedule: &mut Schedule) {
@@ -43,6 +45,12 @@ fn schedule(schedule: &mut Schedule) {
         .call(queue_access_log_syncs)
         .every_minute()
         .name("access-logs")
+        .without_overlapping()
+        .on_one_runner();
+    schedule
+        .call(queue_swarm_syncs)
+        .every_minute()
+        .name("swarm-sync")
         .without_overlapping()
         .on_one_runner();
     schedule
@@ -137,6 +145,16 @@ pub async fn queue_access_log_syncs() -> laravel::Result<()> {
         .collect();
     for server_id in servers {
         SyncAccessLogs { server_id }.dispatch().await?;
+    }
+
+    Ok(())
+}
+
+/// One state refresh per server that has opted into Swarm.
+pub async fn queue_swarm_syncs() -> laravel::Result<()> {
+    let servers = Server::query().filter(Server::swarm_state.is_not_null()).get().await?;
+    for server in servers {
+        SyncSwarm { server_id: server.id }.dispatch().await?;
     }
 
     Ok(())

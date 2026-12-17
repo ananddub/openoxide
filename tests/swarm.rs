@@ -1,0 +1,443 @@
+use app::console::queue_swarm_syncs;
+use app::jobs::SyncSwarm;
+use app::models::{Server, ServerTransport, User};
+use app::services::swarm::{
+    SwarmStatus, advertise_addr, is_last_manager, join_command, join_target, panel_status_from, valid_label,
+    verify_overlay,
+};
+use laravel::model::{create, update};
+use laravel::testing::prelude::*;
+use serde_json::json;
+
+async fn owner_and_stranger() -> laravel::Result<(User, User)> {
+    let owner = create!(User {
+        name: "Owner",
+        email: "swarm-owner@example.com",
+        password: "password123",
+    })
+    .await?;
+    let stranger = create!(User {
+        name: "Stranger",
+        email: "swarm-stranger@example.com",
+        password: "password123",
+    })
+    .await?;
+
+    Ok((owner, stranger))
+}
+
+/// Pinned to the agent and not connected, so every cluster call stops at the transport.
+async fn offline_server(owner: &User) -> laravel::Result<Server> {
+    let mut server = create!(Server {
+        user_id: owner.id,
+        name: "swarm-node",
+        host: "10.0.0.30",
+    })
+    .await?;
+    update!(server {
+        transport: ServerTransport::Agent,
+    })
+    .await?;
+
+    Ok(server)
+}
+
+#[laravel::test]
+async fn swarm_routes_need_a_session(app: Application) {
+    app.get("/servers/1/swarm").await.assert_redirect_to("/login");
+    app.get("/servers/1/swarm/join-tokens")
+        .await
+        .assert_redirect_to("/login");
+    app.post("/servers/1/swarm").json(json!({})).await.assert_unauthorized();
+    app.delete("/servers/1/swarm")
+        .json(json!({}))
+        .await
+        .assert_unauthorized();
+    app.patch("/servers/1/swarm/nodes/abc")
+        .json(json!({ "role": "worker" }))
+        .await
+        .assert_unauthorized();
+    app.delete("/servers/1/swarm/nodes/abc")
+        .json(json!({}))
+        .await
+        .assert_unauthorized();
+    app.post("/servers/1/swarm/joins")
+        .json(json!({ "manager_server_id": 2 }))
+        .await
+        .assert_unauthorized();
+    app.post("/servers/1/proxy/modes")
+        .json(json!({ "mode": "swarm_service" }))
+        .await
+        .assert_unauthorized();
+}
+
+#[laravel::test]
+async fn swarm_routes_are_only_for_the_server_owner(app: Application) -> laravel::Result<()> {
+    let (owner, stranger) = owner_and_stranger().await?;
+    let server = offline_server(&owner).await?;
+    let base = format!("/servers/{}/swarm", server.id);
+
+    app.get(&base).acting_as(&stranger).await.assert_forbidden();
+    app.post(&base)
+        .acting_as(&stranger)
+        .json(json!({}))
+        .await
+        .assert_forbidden();
+    app.delete(&base)
+        .acting_as(&stranger)
+        .json(json!({}))
+        .await
+        .assert_forbidden();
+    app.get(format!("{base}/join-tokens"))
+        .acting_as(&stranger)
+        .await
+        .assert_forbidden();
+    app.patch(format!("{base}/nodes/abc"))
+        .acting_as(&stranger)
+        .json(json!({ "role": "worker" }))
+        .await
+        .assert_forbidden();
+    app.delete(format!("{base}/nodes/abc"))
+        .acting_as(&stranger)
+        .json(json!({}))
+        .await
+        .assert_forbidden();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_unreachable_host_is_a_conflict_not_a_crash(app: Application) -> laravel::Result<()> {
+    let (owner, _) = owner_and_stranger().await?;
+    let server = offline_server(&owner).await?;
+    let base = format!("/servers/{}/swarm", server.id);
+
+    app.get(&base).acting_as(&owner).await.assert_conflict();
+    app.post(&base)
+        .acting_as(&owner)
+        .json(json!({}))
+        .await
+        .assert_conflict();
+    app.get(format!("{base}/join-tokens"))
+        .acting_as(&owner)
+        .await
+        .assert_conflict();
+    app.delete(&base)
+        .acting_as(&owner)
+        .json(json!({}))
+        .await
+        .assert_conflict();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn node_changes_are_validated_before_docker_is_reached(app: Application) -> laravel::Result<()> {
+    let (owner, _) = owner_and_stranger().await?;
+    let server = offline_server(&owner).await?;
+    let nodes = format!("/servers/{}/swarm/nodes", server.id);
+
+    for (id, body) in [
+        ("abc", json!({ "role": "owner" })),
+        ("abc", json!({ "availability": "gone" })),
+        ("abc", json!({})),
+        ("--force", json!({ "role": "worker" })),
+    ] {
+        app.patch(format!("{nodes}/{id}"))
+            .acting_as(&owner)
+            .json(body)
+            .await
+            .assert_unprocessable();
+    }
+    app.delete(format!("{nodes}/--force"))
+        .acting_as(&owner)
+        .json(json!({}))
+        .await
+        .assert_unprocessable();
+
+    // A valid change gets as far as the transport.
+    app.patch(format!("{nodes}/abc123"))
+        .acting_as(&owner)
+        .json(json!({ "role": "manager", "availability": "drain" }))
+        .await
+        .assert_conflict();
+
+    Ok(())
+}
+
+#[test]
+fn the_advertise_address_is_the_hosts_own_ip() {
+    assert_eq!(advertise_addr("203.0.113.9", None).as_deref(), Some("203.0.113.9"));
+    assert_eq!(
+        advertise_addr("node.example.com", Some("203.0.113.10")).as_deref(),
+        Some("203.0.113.10")
+    );
+    assert_eq!(advertise_addr("node.example.com", None), None);
+    assert_eq!(advertise_addr("127.0.0.1", None), None);
+    assert_eq!(advertise_addr("0.0.0.0", Some("not-an-ip")), None);
+}
+
+#[test]
+fn join_commands_target_the_manager_port() {
+    assert_eq!(join_target("10.0.0.5"), "10.0.0.5:2377");
+    assert_eq!(join_target("fd00::5"), "[fd00::5]:2377");
+    assert_eq!(
+        join_command("SWMTKN-1-abc", "10.0.0.5:2377"),
+        "docker swarm join --token SWMTKN-1-abc 10.0.0.5:2377"
+    );
+}
+
+#[laravel::test]
+async fn joining_and_switching_the_proxy_are_only_for_the_server_owner(app: Application) -> laravel::Result<()> {
+    let (owner, stranger) = owner_and_stranger().await?;
+    let server = offline_server(&owner).await?;
+
+    app.post(format!("/servers/{}/swarm/joins", server.id))
+        .acting_as(&stranger)
+        .json(json!({ "manager_server_id": 1 }))
+        .await
+        .assert_forbidden();
+    app.post(format!("/servers/{}/proxy/modes", server.id))
+        .acting_as(&stranger)
+        .json(json!({ "mode": "swarm_service" }))
+        .await
+        .assert_forbidden();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_join_is_checked_before_any_docker_command(app: Application) -> laravel::Result<()> {
+    let (owner, stranger) = owner_and_stranger().await?;
+    let server = offline_server(&owner).await?;
+    let manager = offline_server(&owner).await?;
+    let foreign = offline_server(&stranger).await?;
+    let url = format!("/servers/{}/swarm/joins", server.id);
+
+    for body in [
+        json!({ "manager_server_id": server.id }),
+        json!({ "manager_server_id": 999_999 }),
+        json!({ "manager_server_id": foreign.id }),
+        json!({ "manager_server_id": manager.id, "role": "owner" }),
+    ] {
+        app.post(&url).acting_as(&owner).json(body).await.assert_unprocessable();
+    }
+
+    // A valid request gets as far as the transport.
+    app.post(&url)
+        .acting_as(&owner)
+        .json(json!({ "manager_server_id": manager.id, "role": "manager" }))
+        .await
+        .assert_conflict();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn node_labels_are_validated(app: Application) -> laravel::Result<()> {
+    let (owner, _) = owner_and_stranger().await?;
+    let server = offline_server(&owner).await?;
+    let node = format!("/servers/{}/swarm/nodes/abc123", server.id);
+
+    for body in [
+        json!({ "add_labels": { "com.docker.swarm.x": "1" } }),
+        json!({ "add_labels": { "-flag": "1" } }),
+        json!({ "add_labels": { "zone": "a b; reboot" } }),
+        json!({ "remove_labels": ["--force"] }),
+    ] {
+        app.patch(&node)
+            .acting_as(&owner)
+            .json(body)
+            .await
+            .assert_unprocessable();
+    }
+    app.patch(&node)
+        .acting_as(&owner)
+        .json(json!({ "add_labels": { "openoxide.edge": "true" }, "remove_labels": ["old"] }))
+        .await
+        .assert_conflict();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_proxy_mode_switch_checks_the_server_first(app: Application) -> laravel::Result<()> {
+    let (owner, _) = owner_and_stranger().await?;
+    let server = offline_server(&owner).await?;
+    let url = format!("/servers/{}/proxy/modes", server.id);
+
+    app.post(&url)
+        .acting_as(&owner)
+        .json(json!({ "mode": "kubernetes" }))
+        .await
+        .assert_unprocessable();
+    app.post(&url)
+        .acting_as(&owner)
+        .json(json!({}))
+        .await
+        .assert_unprocessable();
+    // Already a container, so there is nothing to switch.
+    app.post(&url)
+        .acting_as(&owner)
+        .json(json!({ "mode": "container" }))
+        .await
+        .assert_conflict();
+    // Swarm service mode needs the server to be a manager.
+    app.post(&url)
+        .acting_as(&owner)
+        .json(json!({ "mode": "swarm_service" }))
+        .await
+        .assert_conflict();
+
+    let mut manager = Server::find_or_fail(server.id).await?;
+    update!(manager {
+        swarm_role: Some("manager"),
+        proxy_mode: "swarm_service",
+    })
+    .await?;
+    // Now it is already a Swarm service.
+    app.post(&url)
+        .acting_as(&owner)
+        .json(json!({ "mode": "swarm_service" }))
+        .await
+        .assert_conflict();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn cluster_commands_go_to_the_manager_never_to_a_worker(_app: Application) -> laravel::Result<()> {
+    let (owner, stranger) = owner_and_stranger().await?;
+    let mut manager = offline_server(&owner).await?;
+    update!(manager {
+        swarm_role: Some("manager"),
+        swarm_manager_server_id: Some(manager.id),
+    })
+    .await?;
+    let mut worker = offline_server(&owner).await?;
+    update!(worker {
+        swarm_role: Some("worker"),
+        swarm_manager_server_id: Some(manager.id),
+    })
+    .await?;
+    let standalone = offline_server(&owner).await?;
+    let mut orphan = offline_server(&owner).await?;
+    update!(orphan {
+        swarm_role: Some("worker"),
+    })
+    .await?;
+    let mut borrowed = offline_server(&owner).await?;
+    let foreign = offline_server(&stranger).await?;
+    update!(borrowed {
+        swarm_role: Some("worker"),
+        swarm_manager_server_id: Some(foreign.id),
+    })
+    .await?;
+
+    assert_eq!(manager.control_server().await.unwrap().id, manager.id);
+    assert_eq!(worker.control_server().await.unwrap().id, manager.id);
+    assert_eq!(standalone.control_server().await.unwrap().id, standalone.id);
+    assert!(orphan.control_server().await.unwrap_err().contains("worker"));
+    // Another user's manager is never used, even if the id was stored.
+    assert!(borrowed.control_server().await.is_err());
+
+    Ok(())
+}
+
+#[test]
+fn an_overlay_network_must_be_a_swarm_scoped_overlay() {
+    assert!(verify_overlay("openoxide-swarm", "overlay", "swarm").is_ok());
+    let bridge = verify_overlay("openoxide-swarm", "bridge", "local").unwrap_err();
+    assert!(bridge.contains("openoxide-swarm") && bridge.contains("not a Swarm overlay"));
+    assert!(verify_overlay("openoxide-swarm", "overlay", "local").is_err());
+}
+
+#[test]
+fn node_labels_exclude_reserved_prefixes_and_flag_lookalikes() {
+    assert!(valid_label("openoxide.edge", "true"));
+    assert!(valid_label("zone", "eu-west_1"));
+    assert!(valid_label("old", ""));
+    assert!(!valid_label("com.docker.swarm.x", "1"));
+    assert!(!valid_label("io.docker.x", "1"));
+    assert!(!valid_label("-flag", "1"));
+    assert!(!valid_label("", "1"));
+    assert!(!valid_label("zone", "a b"));
+    assert!(!valid_label("zone", "$(id)"));
+    assert!(!valid_label("a;b", "1"));
+}
+
+#[test]
+fn only_a_manager_alone_in_its_cluster_is_the_last_manager() {
+    let status = |manager, managers| SwarmStatus {
+        manager,
+        managers,
+        ..SwarmStatus::default()
+    };
+    assert!(is_last_manager(&status(true, 1)));
+    assert!(!is_last_manager(&status(true, 3)));
+    assert!(!is_last_manager(&status(false, 1)));
+}
+
+#[test]
+fn the_panel_service_status_is_read_from_the_inspect_json() {
+    let inspect = json!({
+        "Spec": {
+            "Mode": { "Replicated": { "Replicas": 1 } },
+            "TaskTemplate": { "ContainerSpec": { "Image": "dubeyanand/openoxide:v1@sha256:0123456789abcdef0123" } },
+        },
+        "UpdateStatus": { "State": "updating", "Message": "update in progress" },
+    });
+    let status = panel_status_from(&inspect, 1, true, "openoxide-panel_panel");
+
+    assert_eq!(status.image.as_deref(), Some("dubeyanand/openoxide:v1"));
+    assert_eq!(status.image_digest.as_deref(), Some("sha256:0123456789abcdef0123"));
+    assert_eq!((status.replicas_desired, status.replicas_running), (1, 1));
+    assert_eq!(status.update_state.as_deref(), Some("updating"));
+    assert_eq!(status.database, "postgres");
+
+    let bare = panel_status_from(&json!({}), 0, false, "x");
+    assert_eq!(
+        (bare.replicas_desired, bare.update_state, bare.database.as_str()),
+        (0, None, "sqlite")
+    );
+}
+
+#[laravel::test]
+async fn only_servers_that_opted_into_swarm_are_synced(_app: Application) -> laravel::Result<()> {
+    let (owner, _) = owner_and_stranger().await?;
+    let standalone = offline_server(&owner).await?;
+    let mut clustered = offline_server(&owner).await?;
+    update!(clustered {
+        swarm_state: Some("active"),
+    })
+    .await?;
+    let queue = laravel::queue::fake();
+
+    queue_swarm_syncs().await?;
+
+    queue.assert_pushed::<SyncSwarm>();
+    queue.assert_pushed_times::<SyncSwarm>(1);
+    assert_ne!(standalone.id, clustered.id);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_unreachable_server_keeps_its_cached_swarm_state(_app: Application) -> laravel::Result<()> {
+    let (owner, _) = owner_and_stranger().await?;
+    let mut server = offline_server(&owner).await?;
+    update!(server {
+        swarm_state: Some("active"),
+        swarm_role: Some("worker"),
+    })
+    .await?;
+
+    SyncSwarm { server_id: server.id }.handle().await?;
+    SyncSwarm { server_id: 999_999 }.handle().await?;
+
+    let after = Server::find_or_fail(server.id).await?;
+    assert_eq!(after.swarm_state.as_deref(), Some("active"));
+    assert_eq!(after.swarm_role.as_deref(), Some("worker"));
+
+    Ok(())
+}

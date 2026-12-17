@@ -7,6 +7,7 @@ import {
     HardDrive,
     type LucideIcon,
     Network,
+    Layers,
     Rocket,
     ScrollText,
     Settings2,
@@ -17,11 +18,13 @@ import { AdvancedTab } from '../components/services/AdvancedTab';
 import { AnalyticsTab } from '../components/services/AnalyticsTab';
 import { ArchitectureTab } from '../components/services/ArchitectureTab';
 import { BackupsTab } from '../components/services/BackupsTab';
+import { ConfirmDialog } from '../components/ListKit';
 import { DeploymentsTab } from '../components/services/DeploymentsTab';
 import { DomainsTab } from '../components/services/DomainsTab';
 import { GeneralTab } from '../components/services/GeneralTab';
 import { LogsTab } from '../components/services/LogsTab';
 import { SchedulesTab } from '../components/services/SchedulesTab';
+import { SwarmTasksTab } from '../components/services/SwarmTasksTab';
 import {
     type DeploymentItem,
     type DestinationItem,
@@ -76,6 +79,7 @@ const TAB_ICONS: Record<ServiceTabId, LucideIcon> = {
     Architecture: Network,
     Domains: Globe,
     Deployments: Rocket,
+    'Swarm Tasks': Layers,
     Schedules: Clock,
     Backups: Archive,
     'Volume Backups': HardDrive,
@@ -113,6 +117,7 @@ export default function ServiceShow({
     dependencies: recordedDependencies,
 }: ServiceShowProps) {
     const [deployRequestPending, setDeployRequestPending] = useState(false);
+    const [confirmDeploy, setConfirmDeploy] = useState(false);
     const activeDeployment = deployments.find((item) => TONE_STYLE[deploymentTone(item.status)].pulse);
     const isDeploying = deployRequestPending || !!activeDeployment;
     useDeploymentFallbackPolling(!!activeDeployment, ['deployments', 'service']);
@@ -177,6 +182,7 @@ export default function ServiceShow({
     const fillsHeight = [
         'Domains',
         'Deployments',
+        'Swarm Tasks',
         'Schedules',
         'Backups',
         'Volume Backups',
@@ -286,7 +292,7 @@ export default function ServiceShow({
                                     deployments={deployments}
                                     activeDeployment={activeDeployment}
                                     isDeploying={isDeploying}
-                                    onDeploy={deploy}
+                                    onDeploy={() => setConfirmDeploy(true)}
                                 />
                             )}
                             {(effectiveTab === 'Volume Backups' || effectiveTab === 'Backups') && (
@@ -298,6 +304,7 @@ export default function ServiceShow({
                                     destinations={destinations}
                                 />
                             )}
+                            {effectiveTab === 'Swarm Tasks' && <SwarmTasksTab service={service} servers={servers} />}
                             {effectiveTab === 'Logs' && <LogsTab service={service} />}
                             {effectiveTab === 'Analytics' && <AnalyticsTab service={service} />}
                             {effectiveTab === 'Schedules' && <SchedulesTab service={service} schedules={schedules} />}
@@ -316,6 +323,17 @@ export default function ServiceShow({
                     </div>
                 </div>
             </ContainerStatesContext>
+            <ConfirmDialog
+                open={confirmDeploy}
+                onClose={() => setConfirmDeploy(false)}
+                onConfirm={() => {
+                    setConfirmDeploy(false);
+                    deploy();
+                }}
+                title={`Deploy ${loadedService.name}?`}
+                description="Starts a new deployment and may restart the running containers."
+                confirmLabel="Deploy"
+            />
         </>
     );
 }

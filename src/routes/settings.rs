@@ -1,8 +1,8 @@
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    account_sessions, api_tokens, notification_reads, notifications, panel_backup_runs, panel_backups, settings,
-    system_update_checks, system_updates,
+    account_sessions, api_tokens, notification_reads, notifications, panel_backup_runs, panel_backups, panel_swarm,
+    settings, system_update_checks, system_updates,
 };
 use crate::routes::backup_limit;
 
@@ -24,6 +24,7 @@ pub fn routes(route: &mut Router) {
     route.get("/settings/api-tokens", api_tokens::index);
     route.post("/settings/api-tokens", api_tokens::store);
     route.delete("/settings/api-tokens/{id}", api_tokens::destroy);
+    route.get("/settings/panel-swarm", panel_swarm::show);
     route.get("/system/updates", system_updates::index);
     route.post("/system/updates", system_updates::store);
     route.post("/system/update-checks", system_update_checks::store);

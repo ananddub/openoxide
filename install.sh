@@ -1,19 +1,30 @@
 #!/usr/bin/env bash
 # OpenOxide installer.
-#   curl -sSL https://raw.githubusercontent.com/ananddub/openoxide/master/install.sh | bash                # Docker (default)
-#   curl -sSL https://raw.githubusercontent.com/ananddub/openoxide/master/install.sh | bash -s -- --binary # binary + systemd
+#   curl -sSL https://raw.githubusercontent.com/ananddub/openoxide/master/install.sh | bash                 # Docker Swarm (default)
+#   curl -sSL https://raw.githubusercontent.com/ananddub/openoxide/master/install.sh | bash -s -- --docker  # plain Docker Compose
+#   curl -sSL https://raw.githubusercontent.com/ananddub/openoxide/master/install.sh | bash -s -- --binary  # binary + systemd
 #
 # Modes:
-#   (default)  Docker. Installs Docker if missing (get.docker.com), makes sure the daemon is running, creates
-#              ~/openoxide, pulls the prebuilt dubeyanand/openoxide image (never builds from source)
-#              and starts it with `docker compose up -d --no-build --wait`. Also sets up the local "Host": installs
-#              sshd, creates an ed25519 key in <dir>/local-ssh, trusts it for root (or for the sudo user when sshd
-#              refuses root) and wires OPENOXIDE_CURRENT_HOST* into .env (skip with OPENOXIDE_LOCAL_HOST=0;
-#              pick the account with OPENOXIDE_CURRENT_HOST_USER).
-#   --binary   Download the release tarball, verify its sha256, install to /opt/openoxide and run it as the
+#   (default)  Docker Swarm, same as --swarm. Installs Docker if missing (get.docker.com), initializes Swarm when this
+#              host is not in one, creates the `openoxide-swarm` and `openoxide-internal` overlay networks and the
+#              Docker secrets, and deploys the `openoxide-panel` stack: Postgres 16 plus the panel (zero-downtime
+#              updates). Also sets up the local "Host": installs sshd, creates an ed25519 key in <dir>/local-ssh,
+#              trusts it for root (or for the sudo user when sshd refuses root) and wires OPENOXIDE_CURRENT_HOST*
+#              into .env (skip with OPENOXIDE_LOCAL_HOST=0; pick the account with OPENOXIDE_CURRENT_HOST_USER).
+#              OPENOXIDE_DOMAIN=panel.example.com routes the panel through Traefik.
+#              Existing installs are never switched silently: without an explicit mode flag, a machine that already
+#              runs the Compose install or the systemd binary install is upgraded in place in that same mode.
+#   --swarm    Explicit form of the default.
+#   --sqlite   Swarm only: keep SQLite on the panel volume instead of Postgres (updates then stop the old task first).
+#   --migrate-from-compose
+#              Swarm only: move an existing Compose install to Swarm by copying its SQLite data into the Swarm
+#              volume (needs --sqlite). Without it, an explicit --swarm next to a Compose install refuses to run.
+#   --docker   Opt in to plain Docker Compose. Pulls the prebuilt dubeyanand/openoxide image (never builds from
+#              source) into ~/openoxide and starts it with `docker compose up -d --no-build --wait`.
+#   --binary   Opt in to the release tarball: verifies its sha256, installs to /opt/openoxide and runs it as the
 #              `openoxide` systemd service (needs systemd, curl, tar; root or sudo). Sets up the local "Host" the
-#              same way as Docker mode, with the key in <dir>/storage/app/local-ssh and the panel on 127.0.0.1.
-#   --docker   Same as the default. OPENOXIDE_INSTALL_MODE=docker|binary also selects the mode.
+#              same way, with the key in <dir>/storage/app/local-ssh and the panel on 127.0.0.1.
+#   OPENOXIDE_INSTALL_MODE=swarm|docker|binary also selects the mode.
 # Options via environment: PORT (8000), TUNNEL_PORT (7443, docker), OPENOXIDE_HOST (address the panel is reached on),
 #   OPENOXIDE_VERSION (latest), OPENOXIDE_DIR (/opt/openoxide for binary; ~/openoxide, or the running install, for
 #   docker outside a checkout), OPENOXIDE_IMAGE. Set ones are saved in .env, so later re-runs keep them.
@@ -27,13 +38,18 @@ trap 'rc=$?; echo "error: install.sh failed (exit $rc) at line $LINENO: $BASH_CO
 repo="ananddub/openoxide"
 raw="https://raw.githubusercontent.com/${repo}/master"
 mode="${OPENOXIDE_INSTALL_MODE:-}"
+swarm_sqlite=0
+migrate_compose=0
 
 for arg in "$@"; do
     case "$arg" in
         --docker) mode=docker ;;
         --binary) mode=binary ;;
-        -h|--help) sed -n '2,20p' "${BASH_SOURCE[0]:-$0}" 2>/dev/null || true; exit 0 ;;
-        *) echo "unknown argument: $arg (use --binary or --docker)" >&2; exit 2 ;;
+        --swarm) mode=swarm ;;
+        --sqlite) swarm_sqlite=1 ;;
+        --migrate-from-compose) migrate_compose=1 ;;
+        -h|--help) sed -n '2,31p' "${BASH_SOURCE[0]:-$0}" 2>/dev/null || true; exit 0 ;;
+        *) echo "unknown argument: $arg (use --swarm, --docker or --binary)" >&2; exit 2 ;;
     esac
 done
 
@@ -48,8 +64,29 @@ if [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
     [ -f "$d/compose.yml" ] && [ -f "$d/Dockerfile" ] && src_dir="$d"
 fi
 
-mode="${mode:-docker}"
-case "$mode" in docker|binary) ;; *) die "unknown mode '$mode' (docker or binary)";; esac
+# Swarm is the default, but an existing Compose or systemd install keeps its mode unless a mode was asked for.
+detect_existing_install() {
+    local d=()
+    if command -v docker >/dev/null 2>&1; then
+        if docker info >/dev/null 2>&1; then d=(docker)
+        elif command -v sudo >/dev/null 2>&1 && sudo -n docker info >/dev/null 2>&1; then d=(sudo docker); fi
+    fi
+    if [ "${#d[@]}" -gt 0 ] && [ -n "$("${d[@]}" ps -aq --filter label=com.docker.compose.project=openoxide --filter label=com.docker.compose.service=panel 2>/dev/null | head -n1)" ]; then
+        echo docker; return
+    fi
+    if command -v systemctl >/dev/null 2>&1 && systemctl list-unit-files openoxide.service 2>/dev/null | grep -q '^openoxide\.service'; then
+        echo binary
+    fi
+}
+if [ -z "$mode" ]; then
+    mode="$(detect_existing_install)"
+    if [ -n "$mode" ]; then
+        echo "==> Found an existing $mode install; upgrading it in place (pass --swarm to switch; see --migrate-from-compose)."
+    else
+        mode=swarm
+    fi
+fi
+case "$mode" in docker|binary|swarm) ;; *) die "unknown mode '$mode' (swarm, docker or binary)";; esac
 
 # Address the panel is reached on (APP_URL, sslip.io domains, remote hosts dialing back).
 # Prefer the public IP (cloud VMs behind 1:1 NAT only expose a private IP locally), then LAN IP, then localhost.
@@ -554,6 +591,126 @@ $(access_notes "$port" "$tunnel")
 MSG
 }
 
+# Creates the Docker secret `$1` from stdin unless it exists; an existing secret is never replaced.
+ensure_secret() {
+    local name="$1"
+    "${docker_cmd[@]}" secret inspect "$name" >/dev/null 2>&1 \
+        || "${docker_cmd[@]}" secret create "$name" - >/dev/null
+}
+
+# Creates the overlay network `$1` (extra docker flags after it), or checks that an existing one is a Swarm overlay.
+ensure_overlay() {
+    local name="$1" found
+    shift
+    if found="$("${docker_cmd[@]}" network inspect --format '{{.Driver}}/{{.Scope}}' "$name" 2>/dev/null)"; then
+        [ "$found" = overlay/swarm ] || die "network $name already exists as $found, not a Swarm overlay; remove or rename it"
+    else
+        "${docker_cmd[@]}" network create --driver overlay "$@" "$name" >/dev/null
+    fi
+}
+
+install_swarm() {
+    docker_cmd=(docker)
+    ensure_docker
+    local d=("${docker_cmd[@]}")
+    need curl "install curl"
+
+    local compose_panel
+    compose_panel="$("${d[@]}" ps -aq --filter label=com.docker.compose.project=openoxide --filter label=com.docker.compose.service=panel | head -n1)"
+    if [ -n "$compose_panel" ] && [ "$migrate_compose" != 1 ]; then
+        die "a Compose-based OpenOxide is installed on this machine; re-run with --migrate-from-compose --sqlite to move it to Swarm, or remove it first"
+    fi
+    if [ -n "$compose_panel" ] && [ "$swarm_sqlite" != 1 ]; then
+        die "--migrate-from-compose copies SQLite data, so it needs --sqlite; moving to Postgres is not automated"
+    fi
+
+    local dir="${OPENOXIDE_DIR:-$HOME/openoxide}"
+    mkdir -p "$dir/local-ssh" 2>/dev/null && [ -w "$dir" ] || die "cannot write to $dir"
+    cd "$dir"
+    dir="$PWD"
+    [ ! -f .env ] || [ -w .env ] || die "cannot write to $dir/.env; re-run as its owner or with sudo"
+
+    local port="${PORT:-$(env_get .env PORT)}" tunnel="${TUNNEL_PORT:-$(env_get .env TUNNEL_PORT)}"
+    port="${port:-8000}"; tunnel="${tunnel:-7443}"
+    valid_port PORT "$port"
+    valid_port TUNNEL_PORT "$tunnel"
+    [ "$port" != "$tunnel" ] || die "PORT and TUNNEL_PORT are both $port"
+
+    if [ "$("${d[@]}" info --format '{{.Swarm.LocalNodeState}}')" != active ]; then
+        echo "==> Initializing Docker Swarm"
+        local advertise=()
+        is_ip "$host" && advertise=(--advertise-addr "$host")
+        "${d[@]}" swarm init ${advertise[@]+"${advertise[@]}"} >/dev/null
+    fi
+    [ "$("${d[@]}" info --format '{{.Swarm.ControlAvailable}}')" = true ] \
+        || die "this node is a Swarm worker; run the installer on a manager"
+
+    echo "==> Creating the overlay networks (the legacy openoxide bridge is left alone)"
+    ensure_overlay openoxide-swarm --attachable
+    ensure_overlay openoxide-internal --opt encrypted
+
+    local image="${OPENOXIDE_IMAGE:-dubeyanand/openoxide:${OPENOXIDE_VERSION:-latest}}"
+    "${d[@]}" pull "$image" >/dev/null || "${d[@]}" image inspect "$image" >/dev/null 2>&1 \
+        || die "could not pull $image"
+
+    echo "==> Creating the Docker secrets"
+    ensure_secret openoxide_reverb_secret < <(random 16)
+    [ "$swarm_sqlite" = 1 ] || ensure_secret openoxide_pg_password < <(random 24)
+    if ! "${d[@]}" secret inspect openoxide_app_key >/dev/null 2>&1; then
+        "${d[@]}" run --rm "$image" key:generate --show | tr -d '\n' | "${d[@]}" secret create openoxide_app_key - >/dev/null
+    fi
+
+    if [ ! -f .env ]; then
+        (umask 077; cat > .env <<ENV
+PORT=${port}
+TUNNEL_PORT=${tunnel}
+APP_URL=$(url_of "$host" "$port")
+REVERB_HOST=${host}
+REVERB_APP_KEY=$(random 8)
+ENV
+        )
+    else
+        apply_address .env "$port"
+    fi
+    is_public_ipv4 "$host" && [ -z "$(env_get .env OPENOXIDE_PUBLIC_IP)" ] && env_set .env OPENOXIDE_PUBLIC_IP "$host"
+
+    if [ -n "$compose_panel" ]; then
+        echo "==> Copying the Compose install's SQLite storage into the Swarm volume"
+        local source_volume
+        source_volume="$("${d[@]}" inspect --format '{{range .Mounts}}{{if eq .Destination "/app/storage"}}{{.Name}}{{end}}{{end}}' "$compose_panel")"
+        [ -n "$source_volume" ] || die "the Compose panel has no storage volume"
+        "${d[@]}" stop "$compose_panel" >/dev/null
+        "${d[@]}" volume create openoxide-storage >/dev/null
+        "${d[@]}" run --rm -v "$source_volume":/from:ro -v openoxide-storage:/to "$image" sh -c 'cp -a /from/. /to/'
+    fi
+
+    local flags=(--image "$image")
+    [ -z "${OPENOXIDE_DOMAIN:-}" ] || flags+=(--domain "$OPENOXIDE_DOMAIN" --https)
+    [ "$swarm_sqlite" != 1 ] || flags+=(--sqlite)
+    "${d[@]}" run --rm "$image" swarm:stack "${flags[@]}" > swarm-stack.yml.new
+    mv swarm-stack.yml.new swarm-stack.yml
+
+    echo "==> Deploying the openoxide-panel stack"
+    set -a
+    # shellcheck disable=SC1091
+    . ./.env
+    set +a
+    "${d[@]}" stack deploy -c swarm-stack.yml --with-registry-auth openoxide-panel
+    wait_http "$(url_of 127.0.0.1 "$port")/up" \
+        || { "${d[@]}" service logs --tail 40 openoxide-panel_panel >&2 || true; die "the panel did not become healthy (see the logs above)"; }
+
+    cat <<MSG
+
+OpenOxide is running on Swarm: $(env_get .env APP_URL)
+Open it and register the first account, then add this machine under Servers.
+
+  status:  docker stack ps openoxide-panel
+  logs:    docker service logs -f openoxide-panel_panel
+  remove:  docker stack rm openoxide-panel        (volumes and secrets are kept)
+  update:  Settings > Updates, or re-run this installer
+MSG
+}
+
 install_binary() {
     [ "$(uname -s)" = Linux ] || die "binary mode supports Linux only; use --docker"
     command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ] || die "binary mode needs systemd; use --docker"
@@ -711,5 +868,6 @@ MSG
 
 case "$mode" in
     docker) install_docker ;;
+    swarm) install_swarm ;;
     binary) install_binary ;;
 esac

@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 const BIN_DIRS: [&str; 5] = ["/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"];
 // `docker system ...` stays out of the CLI list; anything the Engine API offers is reachable
 // through the `unix_http` capability on the Docker socket instead.
-const DOCKER_SUBCOMMANDS: [&str; 35] = [
+const DOCKER_SUBCOMMANDS: [&str; 39] = [
     "ps",
     "run",
     "stop",
@@ -47,6 +47,10 @@ const DOCKER_SUBCOMMANDS: [&str; 35] = [
     "login",
     "stack",
     "service",
+    "swarm",
+    "node",
+    "secret",
+    "config",
 ];
 const GIT_SUBCOMMANDS: [&str; 7] = ["clone", "fetch", "checkout", "pull", "rev-parse", "init", "submodule"];
 /// Variables `env` may not set, because they change which code runs or where Docker and git connect.
@@ -299,6 +303,9 @@ fn validate_target(policy: &Policy, req: &ExecRequest) -> Result<Target, ExecErr
             )));
         }
         "docker" if sub == "stack" => swarm::stack_args(policy, &req.args[1..])?,
+        "docker" if sub == "swarm" => swarm::swarm_args(&req.args[1..])?,
+        "docker" if sub == "node" => swarm::node_args(&req.args[1..])?,
+        "docker" if sub == "secret" || sub == "config" => swarm::payload_args(policy, sub, &req.args[1..])?,
         "docker" if sub == "service" => swarm::service_args(&req.args[1..])?,
         "git" if !GIT_SUBCOMMANDS.contains(&sub) => {
             return Err(ExecError::Denied(format!("git subcommand `{sub}` is not allow-listed")));

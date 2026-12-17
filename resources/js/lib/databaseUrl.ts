@@ -24,7 +24,8 @@ export function generateDatabasePassword(length = 28): string {
     return out.join('');
 }
 
-export function databaseConnection(service: ServiceDetail, servers: ServerItem[]) {
+/** `password` is fetched on demand; without it the URLs omit the credential. */
+export function databaseConnection(service: ServiceDetail, servers: ServerItem[], password = '') {
     const kind = (service.db_kind || 'postgres').toLowerCase();
     const isRedis = kind === 'redis';
     const isLibsql = kind === 'libsql';
@@ -33,7 +34,6 @@ export function databaseConnection(service: ServiceDetail, servers: ServerItem[]
     // Redis has no usernames here: the password alone authenticates the `default` user.
     const user = isRedis ? '' : service.db_user || (isLibsql ? 'admin' : 'postgres');
     const name = service.db_name || (isRedis || isLibsql ? '' : 'app');
-    const password = service.db_password || '';
     // A LibSQL server only has credentials once a password is set.
     const secret = password ? `:${encodeURIComponent(password)}` : '';
     const auth = isLibsql

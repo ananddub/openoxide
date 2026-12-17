@@ -5,6 +5,7 @@ export type ServiceTabId =
     | 'Architecture'
     | 'Domains'
     | 'Deployments'
+    | 'Swarm Tasks'
     | 'Volume Backups'
     | 'Backups'
     | 'Logs'
@@ -45,10 +46,18 @@ export const DATABASE_TABS: readonly ServiceTabId[] = [
     'Advanced',
 ];
 
+/** libSQL always runs as a standalone container, as in Dokploy, even if its row says swarm. */
+export function isLibsql(service: Pick<ServiceDetail, 'kind' | 'db_kind' | 'image'>): boolean {
+    if (service.kind !== 'database') return false;
+    return (service.db_kind || service.image || '').toLowerCase().includes('libsql');
+}
+
 export function tabsForService(service: ServiceDetail): readonly ServiceTabId[] {
     if (service.kind === 'compose') return COMPOSE_TABS;
-    if (service.kind === 'database') return DATABASE_TABS;
-    return APP_TABS;
+    const tabs = service.kind === 'database' ? DATABASE_TABS : APP_TABS;
+    if (service.deploy_mode !== 'swarm' || isLibsql(service)) return tabs;
+    const at = tabs.indexOf('Deployments') + 1;
+    return [...tabs.slice(0, at), 'Swarm Tasks', ...tabs.slice(at)];
 }
 
 export interface ProjectItem {
@@ -76,6 +85,9 @@ export interface ServerItem {
     os_info?: string | null;
     /** Public IPv4 domains must point at; for the local host it is the panel's. */
     public_ip?: string | null;
+    /** `manager` or `worker` once the server is in a Swarm. */
+    swarm_role?: string | null;
+    swarm_manager_server_id?: number | null;
 }
 
 export interface GitProviderItem {
@@ -138,10 +150,15 @@ export interface ServiceDetail {
     cpu_reservation: string | null;
     memory_reservation: string | null;
     replicas: number;
+    /** `swarm` runs the service on the cluster; anything else, or absent, is one container. */
+    deploy_mode?: 'standalone' | 'swarm';
+    /** `SwarmSettings` as JSON text. */
+    swarm_settings?: string | null;
+    swarm_last_update_state?: string | null;
+    swarm_image_digest?: string | null;
     db_kind: string | null;
     db_name: string | null;
     db_user: string | null;
-    db_password: string | null;
     has_db_password: boolean;
     external_port: number | null;
     external_grpc_port: number | null;
@@ -159,7 +176,7 @@ export interface ServiceDetail {
     auto_deploy: boolean;
     port: number;
     domain: string | null;
-    env_vars: string | null;
+    has_env_vars: boolean;
     source_type: string | null;
     build_type: string | null;
     build_path: string | null;
@@ -304,6 +321,7 @@ export interface ScheduleItem {
     command: string;
     service_name: string | null;
     shell_type: 'sh' | 'bash';
+    all_replicas?: boolean;
     enabled: boolean;
     last_status: string | null;
     last_output: string | null;

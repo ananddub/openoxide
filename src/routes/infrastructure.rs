@@ -1,10 +1,12 @@
 use laravel::prelude::*;
 use laravel::routing::resource;
 
-use crate::http::handlers::servers::{agent, agent_commands, agent_upgrades, setup};
+use crate::http::handlers::servers::{
+    agent, agent_commands, agent_upgrades, setup, swarm, swarm_join_tokens, swarm_joins, swarm_nodes,
+};
 use crate::http::handlers::{
-    certificate_installations, certificate_regenerations, certificates, infra, schedule_cancellations, schedule_runs,
-    schedules, servers, ssh_keys, tags,
+    certificate_installations, certificate_regenerations, certificates, infra, proxy_modes, schedule_cancellations,
+    schedule_runs, schedules, servers, ssh_keys, tags,
 };
 use crate::http::middleware::terminal_proxy;
 use crate::routes::{connection_test_limit, setup_limit};
@@ -41,6 +43,16 @@ pub fn routes(route: &mut Router) {
     route.post("/servers/{server}/terminal", servers::terminal_open);
     route.get("/ws/terminal", terminal_proxy);
 
+    route.get("/servers/{server}/swarm", swarm::show);
+    route.post("/servers/{server}/swarm", swarm::store);
+    route.delete("/servers/{server}/swarm", swarm::destroy);
+    route.get("/servers/{server}/swarm/join-tokens", swarm_join_tokens::show);
+    route.post("/servers/{server}/swarm/joins", swarm_joins::store);
+    route.patch("/servers/{server}/swarm/nodes/{node}", swarm_nodes::update);
+    route.delete("/servers/{server}/swarm/nodes/{node}", swarm_nodes::destroy);
+
+    route.post("/servers/{server}/proxy/modes", proxy_modes::store);
+
     route.get("/servers/{server}/containers", servers::containers::index);
     route.get("/servers/{server}/agent", agent::show);
     route.post("/servers/{server}/agent/upgrades", agent_upgrades::store);
@@ -61,6 +73,7 @@ pub fn routes(route: &mut Router) {
     route.post("/infra/servers/{server}/files", infra::new_files::store);
     route.get("/infra/servers/{server}/files/content", infra::file_content);
     route.put("/infra/servers/{server}/files/content", infra::update_file_content);
+    route.delete("/infra/servers/{server}/files/content", infra::delete_file_content);
     route.post("/infra/servers/{server}/files/directories", infra::directories::store);
     route.post("/infra/servers/{server}/apply", infra::apply);
     route.patch("/infra/servers/{server}/config", infra::update_config);

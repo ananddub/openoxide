@@ -33,12 +33,8 @@ async fn registration_is_only_open_until_the_first_user_exists(app: Application)
 }
 
 #[laravel::test]
-async fn login_page_only_offers_registration_without_users(app: Application) -> laravel::Result<()> {
-    app.get("/login")
-        .await
-        .assert_ok()
-        .assert_inertia()
-        .equals("canRegister", true);
+async fn login_page_redirects_to_setup_until_a_user_exists(app: Application) -> laravel::Result<()> {
+    app.get("/login").await.assert_redirect_to("/register");
 
     create!(User {
         name: "Owner",
@@ -47,10 +43,7 @@ async fn login_page_only_offers_registration_without_users(app: Application) -> 
     })
     .await?;
 
-    app.get("/login")
-        .await
-        .assert_ok()
-        .assert_inertia()
-        .equals("canRegister", false);
+    app.get("/login").await.assert_ok();
+    app.get("/register").await.assert_redirect_to("/login");
     Ok(())
 }

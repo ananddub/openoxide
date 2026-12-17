@@ -39,9 +39,10 @@ pub async fn index(Authenticated(user): Authenticated<User>, Query(query): Query
                 s.proxy_acme_email.as_deref(),
                 s.proxy_https_enabled,
                 s.proxy_http_redirect,
+                s.traefik_swarm_provider(),
             )
         })
-        .unwrap_or_else(|| render_traefik_config(None, true, false));
+        .unwrap_or_else(|| render_traefik_config(None, true, false, false));
 
     Ok(inertia::render(
         "Infra",
@@ -123,6 +124,27 @@ pub async fn update_file_content(
     write_file(&user, server, &input, false).await?;
 
     Ok((StatusCode::OK, Json(json!({ "ok": true, "path": input.path }))))
+}
+
+pub async fn delete_file_content(
+    Authenticated(user): Authenticated<User>,
+    server: Server,
+    Query(query): Query<TraefikFileContentQuery>,
+) -> laravel::Result<(StatusCode, Json<Value>)> {
+    user.authorize(ServerPolicy::update, &server).await?;
+
+    let path = proxy::delete_file(&server, &query.path).await.map_err(failed)?;
+    AuditRecorded::emit(
+        &user,
+        "infra.traefik_file_deleted",
+        "infrastructure",
+        "server",
+        Some(&server.name),
+        None,
+    )
+    .await;
+
+    Ok((StatusCode::OK, Json(json!({ "ok": true, "path": path }))))
 }
 
 async fn write_file(

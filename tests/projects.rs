@@ -122,7 +122,14 @@ async fn owner_can_save_and_clear_variables_in_an_environment_without_services(
     response
         .assert_inertia()
         .component("ProjectShow")
-        .equals("environments.0.env_vars", variables);
+        .equals("environments.0.has_env_vars", true)
+        .missing("environments.0.env_vars");
+    assert!(!response.text().contains("TOKEN=a=b"));
+
+    app.get(&variables_url).acting_as(&other_user).await.assert_status(403);
+    let revealed = app.get(&variables_url).acting_as(&owner).await;
+    revealed.assert_ok().assert_header("cache-control", "no-store, private");
+    assert_eq!(revealed.json()["env_vars"], variables);
 
     app.patch(&variables_url)
         .acting_as(&owner)

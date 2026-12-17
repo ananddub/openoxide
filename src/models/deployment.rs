@@ -43,6 +43,10 @@ pub struct Deployment {
     #[default]
     pub rollbackable: bool,
     pub rollback_of_id: Option<u64>,
+    /// `Version.Index` of the Swarm service before this deployment updated it.
+    pub swarm_service_version: Option<i64>,
+    /// The final `UpdateStatus.State` of a Swarm deployment.
+    pub swarm_update_state: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 

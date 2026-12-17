@@ -27,6 +27,7 @@ import { TONE_STYLE } from '../lib/deployment-format';
 import { cn } from '../lib/utils';
 import { OsLogo } from '../components/OsLogo';
 import { AgentPanel } from '../components/servers/AgentPanel';
+import { SwarmPanel } from '../components/servers/SwarmPanel';
 import { dockerLabel, ServerCard } from '../components/servers/ServerCard';
 import { ServerDetailSheet } from '../components/servers/ServerDetailSheet';
 import { ServerTerminalModal } from '../components/lazy';
@@ -95,6 +96,8 @@ interface Server {
     agent_version?: string | null;
     agent_status?: AgentStatus;
     transport?: 'auto' | 'agent' | 'ssh';
+    swarm_role?: 'manager' | 'worker' | null;
+    swarm_state?: string | null;
     cpu_percent: number | null;
     memory_percent: number | null;
     mem_used?: number | null;
@@ -135,6 +138,7 @@ export default function Servers({ servers: listed, sshKeys }: { servers: Server[
     const [deleteTarget, setDeleteTarget] = useState<Server | null>(null);
     const [terminalServer, setTerminalServer] = useState<Server | null>(null);
     const [agentServer, setAgentServer] = useState<Server | null>(null);
+    const [swarmServer, setSwarmServer] = useState<Server | null>(null);
     const [setupServer, setSetupServer] = useState<Server | null>(null);
     const shownSetup = useRetained(setupServer);
     const [setupLogs, setSetupLogs] = useState<string>('');
@@ -587,6 +591,12 @@ export default function Servers({ servers: listed, sshKeys }: { servers: Server[
                                             <Bot className="size-3.5" /> Agent
                                         </DropdownMenuItem>
                                         <DropdownMenuItem
+                                            onClick={() => setSwarmServer(server)}
+                                            className="gap-2 text-xs"
+                                        >
+                                            <Network className="size-3.5" /> Swarm
+                                        </DropdownMenuItem>
+                                        <DropdownMenuItem
                                             onClick={() => setTerminalServer(server)}
                                             className="gap-2 text-xs"
                                         >
@@ -833,6 +843,30 @@ export default function Servers({ servers: listed, sshKeys }: { servers: Server[
                         <TestConnectionIcon testing={false} />
                         Test connection
                     </button>
+                    <button
+                        type="button"
+                        onClick={() => {
+                            const srv = shownMenu.server;
+                            setContextMenu(null);
+                            setAgentServer(srv);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-medium hover:bg-muted"
+                    >
+                        <Bot className="size-3.5" />
+                        Agent
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => {
+                            const srv = shownMenu.server;
+                            setContextMenu(null);
+                            setSwarmServer(srv);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-medium hover:bg-muted"
+                    >
+                        <Network className="size-3.5" />
+                        Swarm
+                    </button>
                     {!shownMenu.server.is_local && (
                         <>
                             <div className="my-1 h-px bg-border" />
@@ -930,6 +964,13 @@ export default function Servers({ servers: listed, sshKeys }: { servers: Server[
 
             <ServerTerminalModal server={terminalServer} onClose={() => setTerminalServer(null)} />
             <AgentPanel server={agentServer} onClose={() => setAgentServer(null)} />
+            <SwarmPanel
+                server={swarmServer}
+                managers={servers.filter(
+                    (candidate) => candidate.swarm_role === 'manager' && candidate.id !== swarmServer?.id,
+                )}
+                onClose={() => setSwarmServer(null)}
+            />
         </>
     );
 }

@@ -6,8 +6,8 @@ use laravel::{Application, inertia, model};
 use crate::actions::system_update;
 use crate::http::dto::errors::ApiError;
 use crate::http::middleware::{
-    EncryptHistoryOnHttps, HandleInertiaRequests, cache_build_assets, compress_build_assets, reverb_proxy, update_hold,
-    vite_proxy,
+    EncryptHistoryOnHttps, HandleInertiaRequests, StrictTransportSecurity, cache_build_assets, compress_build_assets,
+    reverb_proxy, security_headers, update_hold, vite_proxy,
 };
 use crate::models::User;
 use crate::routes;
@@ -80,12 +80,14 @@ pub fn configure() -> ApplicationBuilder {
             }
             middleware.append(laravel::http::layer(compress_build_assets()));
             middleware.append(laravel::http::layer(axum::middleware::from_fn(cache_build_assets)));
+            middleware.append(laravel::http::layer(axum::middleware::from_fn(security_headers)));
             middleware.append(laravel::http::layer(axum::middleware::from_fn(update_hold)));
             middleware.append(laravel::http::layer(axum::middleware::from_fn(reverb_proxy)));
             middleware.append(laravel::http::layer(axum::middleware::from_fn(vite_proxy)));
             middleware.web(|web| {
                 web.append(inertia::middleware(HandleInertiaRequests));
                 web.append(EncryptHistoryOnHttps);
+                web.append(StrictTransportSecurity);
             });
         })
 }

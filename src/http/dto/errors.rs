@@ -23,6 +23,18 @@ impl ApiError {
         laravel::Error::new(status, Self { code, message, errors })
     }
 
+    /// A 422 whose `errors` are keyed by field path, for forms that show each on its own input.
+    pub fn fields(message: impl Into<String>, errors: Value) -> laravel::Error {
+        laravel::Error::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Self {
+                code: "invalid_input",
+                message: message.into(),
+                errors: Some(errors),
+            },
+        )
+    }
+
     pub fn not_found() -> laravel::Error {
         Self::response(StatusCode::NOT_FOUND, "not_found", "Not Found")
     }

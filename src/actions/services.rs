@@ -38,7 +38,12 @@ pub async fn delete(service: Service, remove_volumes: bool) -> laravel::Result<R
             let mut warnings = Vec::new();
             if let Some(server) = server.as_ref().filter(|_| deployed) {
                 let removed = async {
-                    let executor = ServerExecutor::new(server)?;
+                    // A Swarm stack is removed from a manager, not from the worker the service names.
+                    let control = match service.on_swarm() {
+                        true => server.control_server().await?,
+                        false => server.clone(),
+                    };
+                    let executor = ServerExecutor::new(&control)?;
                     remove_from_host(&service, &executor, remove_volumes).await
                 }
                 .await;

@@ -4,6 +4,10 @@ pub mod agent_upgrades;
 pub mod containers;
 pub mod schedules;
 pub mod setup;
+pub mod swarm;
+pub mod swarm_join_tokens;
+pub mod swarm_joins;
+pub mod swarm_nodes;
 
 use std::collections::HashMap;
 

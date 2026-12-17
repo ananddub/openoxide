@@ -11,6 +11,7 @@ import {
     RefreshCw,
     Rocket,
     Terminal,
+    Trash2,
 } from 'lucide-react';
 import { useState } from 'react';
 import { Button } from '../ui/button';
@@ -21,6 +22,8 @@ import {
     DropdownMenuSeparator,
     DropdownMenuTrigger,
 } from '../ui/dropdown';
+import { ConfirmDialog } from '../ListKit';
+import { DeleteServiceDialog } from '../projects/ServiceCard';
 import { CancelDeploymentButton } from './CancelDeploymentButton';
 import { buildsFromCode } from './ServiceConfigSheets';
 import type { ServiceDetail } from './types';
@@ -49,6 +52,8 @@ export function HeaderActions({
     onOpenCredentials,
 }: HeaderActionsProps) {
     const [busy, setBusy] = useState<string | null>(null);
+    const [confirmDeploy, setConfirmDeploy] = useState(false);
+    const [confirmDelete, setConfirmDelete] = useState(false);
     const st = (service.status || '').toUpperCase();
     const isBusyStatus = [
         'DEPLOYING',
@@ -97,7 +102,7 @@ export function HeaderActions({
                     title="Deploy"
                     aria-label="Deploy"
                     disabled={disabled}
-                    onClick={onDeploy}
+                    onClick={() => setConfirmDeploy(true)}
                     aria-busy={isDeploying}
                     className="size-8 text-muted-foreground hover:text-foreground"
                 >
@@ -154,7 +159,7 @@ export function HeaderActions({
                             Stop
                         </DropdownMenuItem>
                     ) : (
-                        <DropdownMenuItem className={item} disabled={disabled} onClick={onDeploy}>
+                        <DropdownMenuItem className={item} disabled={disabled} onClick={() => setConfirmDeploy(true)}>
                             <Play className="size-3.5" />
                             Start
                         </DropdownMenuItem>
@@ -174,8 +179,40 @@ export function HeaderActions({
                         <KeyRound className="size-3.5" />
                         Environment variables
                     </DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem
+                        className={`${item} text-red-600 dark:text-red-400`}
+                        onClick={() => setConfirmDelete(true)}
+                    >
+                        <Trash2 className="size-3.5" />
+                        Delete
+                    </DropdownMenuItem>
                 </DropdownMenuContent>
             </DropdownMenu>
+            <DeleteServiceDialog
+                isOpen={confirmDelete}
+                onClose={() => setConfirmDelete(false)}
+                serviceName={service.name}
+                serviceType={
+                    service.kind === 'database'
+                        ? service.db_kind || 'Database'
+                        : service.kind === 'compose'
+                          ? 'Compose'
+                          : 'App'
+                }
+                onConfirm={() => router.delete(`/services/${service.id}`)}
+            />
+            <ConfirmDialog
+                open={confirmDeploy}
+                onClose={() => setConfirmDeploy(false)}
+                onConfirm={() => {
+                    setConfirmDeploy(false);
+                    onDeploy();
+                }}
+                title={`Deploy ${service.name}?`}
+                description="Starts a new deployment and may restart the running containers."
+                confirmLabel="Deploy"
+            />
         </div>
     );
 }

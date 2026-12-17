@@ -100,3 +100,9 @@ impl UserFactory {
         self.state(|user, _| user.email_verified_at(None::<Timestamp>))
     }
 }
+
+impl From<&User> for laravel::mail::Address {
+    fn from(user: &User) -> Self {
+        laravel::mail::Address::new(&user.email).with_name(&user.name)
+    }
+}

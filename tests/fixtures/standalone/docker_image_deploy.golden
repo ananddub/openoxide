@@ -1,0 +1,12 @@
+{"kind":"exec","program":"docker","args":["network","inspect","openoxide"],"stdin":null}
+{"kind":"exec","program":"docker","args":["image","pull","nginx:1.27"],"stdin":null}
+{"kind":"exec","program":"docker","args":["container","ls","--all","--filter","name=^/openoxide-svc-1-previous$","--format","{{.Names}}"],"stdin":null}
+{"kind":"exec","program":"docker","args":["container","ls","--all","--filter","name=^/openoxide-svc-1$","--format","{{.Names}}"],"stdin":null}
+{"kind":"exec","program":"docker","args":["container","run","--name","openoxide-svc-1","--detach","--restart","unless-stopped","--label","openoxide.service_id=1","--publish","127.0.0.1:8080:8080/tcp","--network","openoxide","nginx:1.27"],"stdin":null}
+{"kind":"exec","program":"docker","args":["container","inspect","--format","{{.State.Status}}|{{.RestartCount}}|{{if .State.Health}}{{.State.Health.Status}}{{end}}","openoxide-svc-1"],"stdin":null}
+{"kind":"exec","program":"docker","args":["container","inspect","--format","{{.State.Status}}|{{.RestartCount}}|{{if .State.Health}}{{.State.Health.Status}}{{end}}","openoxide-svc-1"],"stdin":null}
+{"kind":"exec","program":"docker","args":["container","inspect","--format","{{.State.Status}}|{{.RestartCount}}|{{if .State.Health}}{{.State.Health.Status}}{{end}}","openoxide-svc-1"],"stdin":null}
+{"kind":"exec","program":"docker","args":["container","logs","--tail","30","openoxide-svc-1"],"stdin":null}
+{"kind":"exec","program":"test","args":["-e","/var/lib/openoxide/traefik/dynamic/openoxide-svc-1.yml"],"stdin":null}
+{"kind":"exec","program":"docker","args":["container","run","--rm","--entrypoint","rm","--volume","/var/lib/openoxide/traefik:/var/lib/openoxide/traefik","traefik:v3","-f","/var/lib/openoxide/traefik/dynamic/openoxide-svc-1.yml"],"stdin":null}
+{"kind":"exec","program":"docker","args":["container","inspect","--format","{{.Image}}","openoxide-svc-1"],"stdin":null}

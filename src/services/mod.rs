@@ -22,6 +22,8 @@ pub mod s3;
 pub mod server_executor;
 pub mod ssh;
 pub mod ssh_agent;
+pub mod swarm;
+pub mod swarm_stacks;
 pub mod templates;
 pub mod terminal;
 pub mod topology;

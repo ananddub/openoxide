@@ -9,10 +9,11 @@ use crate::actions::server_leases;
 use crate::config::timeouts::Timeouts;
 use crate::events::AuditRecorded;
 use crate::models::{ProxyStatus, Server, ServerSetup, ServerSetupStatus, ServerStatus, SshKey, User};
-use crate::services::{agent, proxy, public_ip, ssh};
+use crate::services::{agent, proxy, public_ip, ssh, swarm};
 
 const AGENT_CONNECT_WAIT: Duration = Duration::from_secs(25);
 /// Counted into `Timeouts::setup_job`.
+const SWARM_WAIT: Duration = Duration::from_secs(60);
 const TRAEFIK_WAIT: Duration = Duration::from_secs(150);
 /// How long past the job's timeout an unfinished setup is taken to be lost with its job.
 const STALE_SETUP_GRACE: u64 = 420;
@@ -146,6 +147,7 @@ impl SetupServer {
 
         // The agent may have connected since `server` was loaded, which changes the transport.
         let mut server = Server::query().find_or_fail(server.id).await?;
+        ensure_swarm(&server, setup, &mut output).await?;
         let proxy_note = if ensure_traefik(&mut server, setup, &mut output).await? {
             "Traefik running"
         } else {
@@ -174,6 +176,27 @@ pub fn agent_note(installed: Option<&str>, connected: bool) -> String {
         Some(version) if connected => format!("agent {version} connected"),
         Some(version) => format!("agent {version} installed, not connected yet"),
     }
+}
+
+/// Starts a one-node Swarm and the shared overlay network. Failure is only a warning: a standalone
+/// Docker host deploys everything except Swarm stacks.
+pub async fn ensure_swarm(server: &Server, setup: &mut ServerSetup, output: &mut String) -> laravel::Result<()> {
+    output.push_str("==> Checking Docker Swarm...\n");
+    let outcome = tokio::time::timeout(SWARM_WAIT, swarm::ensure_cluster(server))
+        .await
+        .unwrap_or_else(|_| Err("Timed out.".to_string()));
+    match outcome {
+        Ok(note) => output.push_str(&format!("==> {note}.\n")),
+        Err(error) => output.push_str(&format!(
+            "==> Warning: Swarm setup failed: {error}\n==> The server stays a standalone Docker host; open its Swarm panel to retry.\n"
+        )),
+    }
+    update!(setup {
+        output: Some(output.as_str()),
+    })
+    .await?;
+
+    Ok(())
 }
 
 /// A proxy failure (such as ports 80/443 being taken) is only a warning: the server stays usable.

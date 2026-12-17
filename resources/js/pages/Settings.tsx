@@ -30,6 +30,7 @@ import {
 } from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { AccountForms, type AccountUser } from '../components/account/AccountForms';
+import { PanelSwarmCard } from '../components/settings/PanelSwarmCard';
 import { DataTable, TableFooter, Td, Th, Tr, usePagination } from '../components/ui/table';
 import {
     ListRegion,
@@ -445,9 +446,6 @@ function AuditEventSheet({
                             </span>
                         )}
                     </div>
-                    <Button type="button" variant="outline" onClick={onClose}>
-                        Close
-                    </Button>
                 </SheetFooter>
             </SheetContent>
         );
@@ -502,11 +500,13 @@ export default function Settings({
     auditLogs,
     auditServices,
     initialTab = 'account',
+    panelOnSwarm = false,
 }: {
     user: AccountUser;
     auditLogs: AuditLogItem[];
     auditServices: AuditService[];
     initialTab?: TabId;
+    panelOnSwarm?: boolean;
 }) {
     const [tab, setTab] = useState<TabId>(initialTab);
     useEffect(() => {
@@ -578,6 +578,8 @@ export default function Settings({
 
                     <div className="pb-6">
                         <AccountForms user={user} passwordChangedAt={passwordChangedAt} />
+
+                        <PanelSwarmCard enabled={panelOnSwarm} />
 
                         <div className="mt-6 grid gap-3 sm:grid-cols-2">
                             {PANEL_LINKS.map(({ href, title, description, icon: Icon }) => (

@@ -73,3 +73,18 @@ impl<'a> NodeRemoveBuilder<'a> {
     }
 }
 crate::impl_builder_opts!(NodeRemoveBuilder);
+
+impl NodeRemoveBuilder<'_> {
+    /// The command as it would be run, for logs and tests.
+    pub fn print(&self) -> String {
+        let mut args = self.args.clone();
+        args.push(&self.node_id);
+        args.preview()
+    }
+}
+
+impl crate::exec::script::IntoCommand for NodeRemoveBuilder<'_> {
+    fn build_str(&self) -> String {
+        self.print()
+    }
+}

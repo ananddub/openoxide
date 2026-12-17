@@ -47,10 +47,10 @@ pub use project::{Project, ProjectPolicy};
 pub use registry::{Registry, RegistryPolicy};
 pub use schedule::{Schedule, SchedulePolicy, ScheduleScope, ScheduleShell, ScheduleStatus};
 pub use schedule_run::ScheduleRunRecord;
-pub use server::{AgentStatus, ProxyStatus, Server, ServerPolicy, ServerStatus, ServerTransport};
+pub use server::{AgentStatus, ProxyMode, ProxyStatus, Server, ServerPolicy, ServerStatus, ServerTransport};
 pub use server_metric::ServerMetric;
 pub use server_setup::{ServerSetup, ServerSetupStatus};
-pub use service::{Service, ServiceKind, ServicePolicy, ServiceStatus};
+pub use service::{DeployMode, Service, ServiceKind, ServicePolicy, ServiceStatus};
 pub use service_analytics::{AccessLogCursor, ServiceTrafficBreakdown, ServiceTrafficBucket};
 pub use service_resources::{
     ServiceBackup, ServiceBackupPolicy, ServiceBackupRun, ServiceDomain, ServiceDomainPolicy, ServiceMount,

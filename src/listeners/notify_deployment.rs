@@ -31,5 +31,10 @@ pub async fn send_deployment_notifications(event: Event<DeploymentFinished>) {
     } else {
         NotificationEvent::AppBuildError
     };
-    notifications::dispatch_alert(event.user_id, kind, &subject, &event.summary).await;
+    let body = if event.status == "succeeded" {
+        event.summary.clone()
+    } else {
+        notifications::deployment_alert_body(&event.summary, event.deployment_id)
+    };
+    notifications::dispatch_alert(event.user_id, kind, &subject, &body).await;
 }

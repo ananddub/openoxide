@@ -48,5 +48,7 @@ pub mod servers;
 pub mod services;
 pub mod settings;
 pub mod ssh_keys;
+pub mod swarm;
+pub mod swarm_settings;
 pub mod tags;
 pub mod vault;

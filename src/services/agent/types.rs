@@ -4,6 +4,11 @@ use serde::{Deserialize, Serialize};
 
 pub const TRAEFIK_CONTAINER: &str = "openoxide-traefik";
 pub const TRAEFIK_NETWORK: &str = "openoxide";
+/// Attachable overlay shared by Swarm workloads that Traefik routes to. The legacy `openoxide`
+/// bridge above is a different network and is never touched by Swarm setup.
+pub const SWARM_NETWORK: &str = "openoxide-swarm";
+/// Encrypted overlay that only the panel and its database share; not attachable.
+pub const SWARM_INTERNAL_NETWORK: &str = "openoxide-internal";
 pub const TRAEFIK_IMAGE: &str = "traefik:v3";
 pub const TRAEFIK_HOST_DIR: &str = "/var/lib/openoxide/traefik";
 /// Where `TRAEFIK_HOST_DIR` is mounted inside the Traefik container.
@@ -100,16 +105,28 @@ pub struct ProxyStatusReport {
 }
 
 /// Renders the static Traefik v3 configuration (`traefik.yml`) from typed settings.
-pub fn render_traefik_config(acme_email: Option<&str>, https_enabled: bool, http_redirect: bool) -> String {
-    static_config(ACCESS_LOG, acme_email, https_enabled, http_redirect)
+/// `swarm` adds the Swarm provider; without it the output is what every existing install already has.
+pub fn render_traefik_config(
+    acme_email: Option<&str>,
+    https_enabled: bool,
+    http_redirect: bool,
+    swarm: bool,
+) -> String {
+    static_config(ACCESS_LOG, acme_email, https_enabled, http_redirect, swarm)
 }
 
 /// What this panel generated before analytics: requests went to stdout in the common format.
 pub fn render_legacy_traefik_config(acme_email: Option<&str>, https_enabled: bool, http_redirect: bool) -> String {
-    static_config("accessLog: {}\n", acme_email, https_enabled, http_redirect)
+    static_config("accessLog: {}\n", acme_email, https_enabled, http_redirect, false)
 }
 
-fn static_config(access_log: &str, acme_email: Option<&str>, https_enabled: bool, http_redirect: bool) -> String {
+fn static_config(
+    access_log: &str,
+    acme_email: Option<&str>,
+    https_enabled: bool,
+    http_redirect: bool,
+    swarm: bool,
+) -> String {
     let email = acme_email.map(str::trim).filter(|s| !s.is_empty());
     let mut out = format!(
         "api:\n  dashboard: false\n\nlog:\n  level: INFO\n\n{access_log}\nentryPoints:\n  web:\n    address: \":80\"\n"
@@ -129,9 +146,19 @@ fn static_config(access_log: &str, acme_email: Option<&str>, https_enabled: bool
         "\nproviders:\n  docker:\n    endpoint: \"unix:///var/run/docker.sock\"\n    exposedByDefault: false\n    network: \"openoxide\"\n  file:\n    directory: \"/etc/traefik/dynamic\"\n    watch: true\n",
     );
 
-    if https_enabled && let Some(email) = email {
+    if swarm {
         out.push_str(&format!(
-            "\ncertificatesResolvers:\n  letsencrypt:\n    acme:\n      email: \"{email}\"\n      storage: \"/etc/traefik/acme.json\"\n      httpChallenge:\n        entryPoint: web\n"
+            "  swarm:\n    endpoint: \"unix:///var/run/docker.sock\"\n    exposedByDefault: false\n    network: \"{SWARM_NETWORK}\"\n    watch: true\n"
+        ));
+    }
+
+    if https_enabled {
+        // Let's Encrypt works without an email, so the resolver must exist or HTTPS domains fall back to the default cert.
+        let email_line = email
+            .map(|email| format!("      email: \"{email}\"\n"))
+            .unwrap_or_default();
+        out.push_str(&format!(
+            "\ncertificatesResolvers:\n  letsencrypt:\n    acme:\n{email_line}      storage: \"/etc/traefik/acme.json\"\n      httpChallenge:\n        entryPoint: web\n"
         ));
     }
 

@@ -6,6 +6,7 @@ import { buttonVariants } from '../ui/button';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../ui/sheet';
 import { useDeploymentLogs } from '../../hooks/useDeploymentFallbackPolling';
 import { LogViewer } from './LogViewer';
+import { ConvergenceTimeline } from './swarm/ConvergenceTimeline';
 import { CancelDeploymentButton } from './CancelDeploymentButton';
 import type { DeploymentItem } from './types';
 import { ServiceIcon, type ServiceIconSource } from '../shared/ServiceIcon';
@@ -82,6 +83,7 @@ function DeploymentLogs({ deployment, service }: { deployment: DeploymentItem; s
                 </SheetDescription>
             </SheetHeader>
 
+            <ConvergenceTimeline logs={logs} />
             <LogViewer
                 key={deployment.id}
                 logs={logs}

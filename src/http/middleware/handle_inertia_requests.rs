@@ -72,3 +72,18 @@ impl laravel::http::Middleware for EncryptHistoryOnHttps {
         Ok(next.run(request).await)
     }
 }
+
+/// Browsers only honour HSTS over HTTPS. The scheme honours X-Forwarded-Proto only from trusted proxies.
+pub struct StrictTransportSecurity;
+
+impl laravel::http::Middleware for StrictTransportSecurity {
+    async fn handle(&self, request: Request, next: laravel::http::Next) -> laravel::Result<laravel::http::Response> {
+        let https = request.full_url().starts_with("https://");
+        let response = next.run(request).await;
+        Ok(if https {
+            response.with_header("strict-transport-security", "max-age=31536000; includeSubDomains")
+        } else {
+            response
+        })
+    }
+}

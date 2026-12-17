@@ -2,7 +2,7 @@ use laravel::validation::{Field, RuleError, Sometimes, ValidationRule};
 use serde::Serialize;
 
 use crate::http::dto::schedules::{CronExpression, TimeZoneName};
-use crate::models::{Schedule, ScheduleShell, Service, ServiceKind, ServiceStatus};
+use crate::models::{DeployMode, Schedule, ScheduleShell, Service, ServiceKind, ServiceStatus};
 use crate::services::routing::valid_host;
 use crate::services::topology::EdgeKind;
 
@@ -93,6 +93,8 @@ pub struct DeleteServiceQuery {
 pub struct ContainerLogsQuery {
     /// One container of a compose project, or one compose service of a Swarm stack.
     pub container: Option<String>,
+    /// A Swarm replica, by slot number or task id; every replica's lines when empty.
+    pub replica: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -105,30 +107,40 @@ pub struct RotateWebhookResponse {
     pub token: String,
 }
 
+/// Secrets never travel with the page: `ServiceSecrets` serves them on demand.
 #[derive(Serialize)]
 pub struct ServiceView {
     #[serde(flatten)]
     pub service: Service,
-    pub env_vars: Option<String>,
-    pub db_password: Option<String>,
+    pub has_env_vars: bool,
     pub has_db_password: bool,
     pub has_webhook_token: bool,
 }
 
 impl From<Service> for ServiceView {
     fn from(service: Service) -> Self {
-        let env_vars = service.env_vars_encrypted.as_ref().map(|e| e.to_string());
-        let db_password = service.db_password_encrypted.as_ref().map(|e| e.to_string());
-        let has_db_password = db_password.as_ref().is_some_and(|p| !p.is_empty());
+        let has_env_vars = service
+            .env_vars_encrypted
+            .as_ref()
+            .is_some_and(|e| !e.to_string().is_empty());
+        let has_db_password = service
+            .db_password_encrypted
+            .as_ref()
+            .is_some_and(|p| !p.to_string().is_empty());
         let has_webhook_token = service.webhook_token_encrypted.is_some();
         Self {
             service,
-            env_vars,
-            db_password,
+            has_env_vars,
             has_db_password,
             has_webhook_token,
         }
     }
+}
+
+#[derive(Serialize)]
+pub struct ServiceSecrets {
+    pub env_vars: String,
+    pub db_password: String,
 }
 
 /// A field the request leaves out keeps its value; one sent empty clears it.
@@ -183,6 +195,10 @@ pub struct UpdateService {
     pub cpu_reservation: Sometimes<Option<String>>,
     pub memory_reservation: Sometimes<Option<String>>,
     pub replicas: Sometimes<i32>,
+    /// `standalone` or `swarm`; switching to Swarm is checked against the server's cluster.
+    pub deploy_mode: Sometimes<DeployMode>,
+    /// Registry that built images are pushed to when the service runs on more than one node.
+    pub swarm_registry_id: Sometimes<Option<u64>>,
     pub external_port: Sometimes<Option<i32>>,
     #[fill(skip)]
     pub clear_external_port: Option<bool>,
@@ -488,6 +504,9 @@ pub struct SaveServiceSchedule {
     /// Left out, an edited schedule keeps its shell and a new one uses `sh`.
     #[serde(default)]
     pub shell_type: Option<ScheduleShell>,
+    /// Swarm services: run in every running replica. Left out, an edited schedule keeps its choice.
+    #[serde(default)]
+    pub all_replicas: Option<bool>,
     #[serde(default = "default_true")]
     pub enabled: bool,
 }

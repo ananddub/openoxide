@@ -14,13 +14,14 @@ use crate::models::{
     Deployment, DeploymentStatus, Environment, Project, Registry, Server, Service, ServiceKind, ServiceMount,
     ServicePort, ServiceStatus,
 };
+use crate::services::deploy::swarm::distribute::attach_registry;
 pub use crate::services::deploy::{
     ComposePlan, ComposeSource, ContainerPlan, DeployPlan, Publish, Readiness, RegistryLogin, Released, compose_plan,
     compose_service_names, container_name, merge_env, plan_deploy, readiness,
 };
 use crate::services::deploy::{
-    RepositoryAuth, Swap, abandon_rollout, apply_options, execute, generate_password, needs_password, registry_sign_in,
-    released, resolve_auth, secret_values,
+    RepositoryAuth, Swap, abandon_rollout, abandon_swarm, apply_options, execute, execute_swarm, generate_password,
+    needs_password, registry_sign_in, released, resolve_auth, secret_values,
 };
 use crate::services::server_executor::{Route, ServerExecutor};
 use crate::services::{routing, vault};
@@ -73,7 +74,14 @@ async fn deploy(
     let Some(server_id) = service.server_id else {
         return Ok(Some(refused(NO_SERVER.to_string())));
     };
-    let server = Server::query().find_or_fail(server_id).await?;
+    let mut server = Server::query().find_or_fail(server_id).await?;
+    // Cluster commands run on a manager, never on the worker the service happens to name.
+    if service.on_swarm() {
+        server = match server.control_server().await {
+            Ok(control) => control,
+            Err(error) => return Ok(Some(refused(error))),
+        };
+    }
     let ports = ServicePort::query()
         .filter(ServicePort::service_id.eq(service.id))
         .order_by(ServicePort::id.asc())
@@ -92,6 +100,7 @@ async fn deploy(
                 compose_snapshot: source.compose_snapshot,
                 commit_sha: source.commit_sha,
                 runtime: None,
+                swarm: None,
             }),
             _ => {
                 return Ok(Some(refused(
@@ -114,6 +123,9 @@ async fn deploy(
             container.image = registry.qualify(&container.image);
         }
         apply_options(&mut plan, service, &ports, &mounts)?;
+        if let Some(registry) = &registry {
+            attach_registry(&mut plan, registry);
+        }
         if let Some(release) = &rollback {
             plan = plan.rolled_back(release)?;
         }
@@ -145,7 +157,13 @@ async fn deploy(
             if let Some(registry) = &registry {
                 registry_sign_in(registry, &executor, &mut log).await?;
             }
-            execute(&plan, &executor, auth.as_ref(), &swap, &server_executor, &mut log).await?;
+            let swarm_release = match plan.swarm() {
+                Some(_) => Some(execute_swarm(&plan, &executor, auth.as_ref(), &swap, &server_executor, &mut log).await?),
+                None => {
+                    execute(&plan, &executor, auth.as_ref(), &swap, &server_executor, &mut log).await?;
+                    None
+                }
+            };
             // The service is up either way, so a routing problem is reported without failing it.
             match routing::sync(service, &server_executor).await {
                 Ok(notes) => {
@@ -155,7 +173,10 @@ async fn deploy(
                 }
                 Err(error) => log.step(format!("Domain routing was not updated: {error}")).await,
             }
-            let mut kept = released(&plan, &executor, &server_executor).await;
+            let mut kept = match swarm_release {
+                Some(kept) => kept,
+                None => released(&plan, &executor, &server_executor).await,
+            };
             // The checkout is not touched by an image rollback, so its commit is carried over.
             if let (DeployPlan::Release { .. }, Some(source)) = (&plan, &rollback) {
                 kept.commit_sha = source.commit_sha.clone();
@@ -169,7 +190,20 @@ async fn deploy(
     let result = match result {
         Ok(result) => Some(result),
         Err(stopped) => {
-            if let DeployPlan::App { container, .. }
+            if let Some(swarm) = plan.swarm() {
+                match abandon_swarm(&OsCli::new(&executor).docker(), swarm, &swap).await {
+                    Ok(Some(done)) => log.step(done).await,
+                    Ok(None) => {}
+                    Err(error) => {
+                        tracing::warn!(deployment_id, %error, "could not undo the Swarm rollout");
+                        log.step(format!(
+                            "Could not undo the Swarm rollout, check {}: {error}",
+                            swarm.service
+                        ))
+                        .await;
+                    }
+                }
+            } else if let DeployPlan::App { container, .. }
             | DeployPlan::Image { container }
             | DeployPlan::Release { container }
             | DeployPlan::Database { container, .. } = &plan
@@ -293,6 +327,7 @@ impl DeployService {
                 let mut service = Service::query().find_or_fail(service.id).await?;
                 update!(service { runtime: Some(runtime) }).await?;
             }
+            keep_swarm_record(&service, deployment_id, &released).await?;
             keep_release(deployment_id, service.kind, released).await?;
         }
         announce(&service, deployment_id, final_status, summary).await;
@@ -345,6 +380,31 @@ async fn announce(service: &Service, deployment_id: u64, status: &str, summary: 
         .dispatch()
         .await;
     }
+}
+
+/// What a Swarm rollout ended as, on the deployment and on the service it belongs to.
+async fn keep_swarm_record(service: &Service, deployment_id: u64, released: &Released) -> laravel::Result<()> {
+    let Some(record) = &released.swarm else {
+        return Ok(());
+    };
+    update!(Deployment::query().filter(Deployment::id.eq(deployment_id)) {
+        swarm_service_version: Some(record.service_version as i64),
+        swarm_update_state: Some(record.update_state.clone()),
+    })
+    .await?;
+    let mut service = Service::query().find_or_fail(service.id).await?;
+    let mut settings = service.swarm().unwrap_or_default();
+    if record.pinned_node.is_some() && settings.pinned_node.is_none() {
+        settings.pinned_node = record.pinned_node.clone();
+        service.swarm_settings = Some(settings.to_json());
+    }
+    update!(service {
+        swarm_last_update_state: Some(record.update_state.clone()),
+        swarm_image_digest: record.image_digest.clone(),
+        swarm_settings: service.swarm_settings.clone(),
+    })
+    .await?;
+    Ok(())
 }
 
 async fn keep_release(deployment_id: u64, kind: ServiceKind, released: Released) -> laravel::Result<()> {

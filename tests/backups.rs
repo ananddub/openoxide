@@ -150,6 +150,40 @@ async fn a_server_without_an_ssh_key_records_a_failed_run(_app: Application) -> 
     Ok(())
 }
 
+#[laravel::test]
+async fn a_multi_replica_swarm_service_is_refused_a_backup(_app: Application) -> laravel::Result<()> {
+    let (_, mut backup) = fixture().await?;
+    let mut service = Service::find_or_fail(backup.service_id).await?;
+    update!(service {
+        deploy_mode: app::models::DeployMode::Swarm,
+        replicas: 3,
+    })
+    .await?;
+    update!(backup {
+        last_status: Some(ScheduleStatus::Queued),
+        run_id: Some("run-1"),
+    })
+    .await?;
+
+    RunServiceBackup {
+        backup_id: backup.id,
+        run_id: "run-1".into(),
+        operation: BackupOperation::Backup,
+    }
+    .handle()
+    .await?;
+
+    let backup = ServiceBackup::find_or_fail(backup.id).await?;
+    assert_eq!(backup.last_status, Some(ScheduleStatus::Failed));
+    assert!(
+        backup
+            .last_output
+            .is_some_and(|output| output.contains("single replica"))
+    );
+
+    Ok(())
+}
+
 /// Records every command and its stdin; `fail` makes commands mentioning it exit 1.
 #[derive(Debug, Default)]
 struct Recorder {

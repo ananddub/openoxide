@@ -5,7 +5,7 @@ pub use list::ServiceListBuilder;
 pub use logs::ServiceLogsBuilder;
 pub use ps::ServicePsBuilder;
 pub use remove::ServiceRemoveBuilder;
-pub use update::{ServiceRollbackBuilder, ServiceScaleBuilder, ServiceUpdateBuilder};
+pub use update::{FailureAction, ServiceRollbackBuilder, ServiceScaleBuilder, ServiceUpdateBuilder, UpdateOrder};
 
 // ── ServicesHandle ──────────────────────────────────────────────────────────
 

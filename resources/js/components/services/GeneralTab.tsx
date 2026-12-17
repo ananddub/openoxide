@@ -1,7 +1,7 @@
 import { ServerOptionIcon } from '../OsLogo';
 import { router } from '@inertiajs/react';
 import { FileCode2, Server } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { deploymentTone, TONE_STYLE } from '../../lib/deployment-format';
 import { ServerTerminalModal } from '../lazy';
 import { terminalTarget } from '../shared/compose';
@@ -12,6 +12,8 @@ import { DatabaseConnectionCard, WebhookCard } from './ConnectionCards';
 import { HeaderActions } from './HeaderActions';
 import { type ConfigSheet, ServiceConfigSheets } from './ServiceConfigSheets';
 import { TerminalCard } from './TerminalCard';
+import { loadSwarmTasks, taskSlot } from './swarm/api';
+import { ScalePopover } from './swarm/ScalePopover';
 import {
     type DeploymentItem,
     type GitProviderItem,
@@ -58,6 +60,25 @@ export function GeneralTab({
     const [sheet, setSheet] = useState<ConfigSheet | null>(null);
 
     const server = useMemo(() => servers.find((s) => s.id === service.server_id) ?? null, [servers, service.server_id]);
+    const onSwarm = service.deploy_mode === 'swarm' && service.kind !== 'compose';
+    const [terminalTasks, setTerminalTasks] = useState<{ id: string; label: string }[]>([]);
+
+    // The replicas a shell can open in are read when the terminal is asked for.
+    useEffect(() => {
+        if (!onSwarm || !(terminalModalOpen || showTerminal)) return;
+        void loadSwarmTasks(service.id).then((result) => {
+            if (!result.ok) return;
+            setTerminalTasks(
+                result.data
+                    .filter((task) => task.desired_state.toLowerCase() === 'running' && task.server_id)
+                    .map((task) => ({ id: task.id, label: `${taskSlot(task)} · ${task.node}` })),
+            );
+        });
+    }, [onSwarm, terminalModalOpen, showTerminal, service.id]);
+    const swarmTarget = () => {
+        const target = terminalTarget(service);
+        return onSwarm ? { ...target, swarmTasks: terminalTasks } : target;
+    };
 
     const openTerminal = () => {
         if (server) {
@@ -131,17 +152,22 @@ export function GeneralTab({
                 deployments={deployments}
                 onOpenArchitecture={onOpenArchitecture}
                 actions={
-                    <HeaderActions
-                        service={service}
-                        isDeploying={isDeploying}
-                        activeDeploymentId={deployments.find((d) => TONE_STYLE[deploymentTone(d.status)].pulse)?.id}
-                        onDeploy={onDeploy}
-                        onOpenTerminal={openTerminal}
-                        onOpenEnv={() => setSheet('env')}
-                        onOpenSource={service.kind !== 'database' ? () => setSheet('source') : undefined}
-                        onOpenBuild={service.kind === 'app' ? () => setSheet('build') : undefined}
-                        onOpenCredentials={service.kind === 'database' ? () => setSheet('source') : undefined}
-                    />
+                    <>
+                        {onSwarm && service.kind !== 'database' && (
+                            <ScalePopover service={service} onScaled={() => router.reload()} />
+                        )}
+                        <HeaderActions
+                            service={service}
+                            isDeploying={isDeploying}
+                            activeDeploymentId={deployments.find((d) => TONE_STYLE[deploymentTone(d.status)].pulse)?.id}
+                            onDeploy={onDeploy}
+                            onOpenTerminal={openTerminal}
+                            onOpenEnv={() => setSheet('env')}
+                            onOpenSource={service.kind !== 'database' ? () => setSheet('source') : undefined}
+                            onOpenBuild={service.kind === 'app' ? () => setSheet('build') : undefined}
+                            onOpenCredentials={service.kind === 'database' ? () => setSheet('source') : undefined}
+                        />
+                    </>
                 }
             />
 
@@ -155,8 +181,10 @@ export function GeneralTab({
             {showTerminal && <TerminalCard service={service} server={server} onClose={() => setShowTerminal(false)} />}
             <ServerTerminalModal
                 server={terminalModalOpen ? server : null}
-                container={terminalTarget(service)}
-                onClose={() => setTerminalModalOpen(false)}
+                container={swarmTarget()}
+                onClose={() => {
+                    setTerminalModalOpen(false);
+                }}
             />
 
             {/* Configuration sheets opened from header icons */}

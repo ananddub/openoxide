@@ -23,3 +23,16 @@ impl<'a> SwarmLeaveBuilder<'a> {
     }
 }
 crate::impl_builder_opts!(SwarmLeaveBuilder);
+
+impl SwarmLeaveBuilder<'_> {
+    /// The command as it would be run, for logs and tests.
+    pub fn print(&self) -> String {
+        self.args.preview()
+    }
+}
+
+impl crate::exec::script::IntoCommand for SwarmLeaveBuilder<'_> {
+    fn build_str(&self) -> String {
+        self.print()
+    }
+}

@@ -1,0 +1,79 @@
+version: '3.8'
+services:
+  app:
+    image: nginx:1.27
+    command:
+    - serve
+    - --port=8080
+    environment:
+      RUST_LOG: info
+    labels:
+      openoxide.service_id: '42'
+    deploy:
+      mode: replicated
+      replicas: 4
+      endpoint_mode: vip
+      labels:
+        team: core
+      placement:
+        constraints:
+        - node.role == worker
+        max_replicas_per_node: 2
+      update_config:
+        parallelism: 2
+        delay: 10s
+        failure_action: pause
+        monitor: 1m30s
+        max_failure_ratio: 0.25
+        order: stop-first
+      rollback_config:
+        parallelism: 0
+        order: stop-first
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+        max_attempts: 3
+        window: 2m
+      resources:
+        limits:
+          cpus: '1.5'
+          memory: 512m
+        reservations:
+          cpus: '0.25'
+          memory: 128m
+    healthcheck:
+      test:
+      - CMD-SHELL
+      - curl -f localhost || exit 1
+      interval: 30s
+      timeout: 5s
+      start_period: 1m
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+    ulimits:
+      nofile:
+        soft: 1024
+        hard: 4096
+    stop_grace_period: 45s
+    networks:
+      backend:
+        aliases:
+        - api
+      openoxide-swarm:
+        aliases:
+        - openoxide-svc-42
+    ports:
+    - target: 8080
+      published: 9090
+      protocol: tcp
+      mode: ingress
+networks:
+  backend:
+    external: true
+    name: backend
+  openoxide-swarm:
+    external: true
+    name: openoxide-swarm

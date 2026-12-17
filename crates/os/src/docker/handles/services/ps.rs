@@ -26,6 +26,16 @@ impl<'a> ServicePsBuilder<'a> {
         self
     }
 
+    /// Full task errors and IDs instead of the table's truncated cells.
+    pub fn no_trunc(mut self) -> Self {
+        self.args.flag("--no-trunc");
+        self
+    }
+    pub fn format(mut self, format: impl AsRef<str>) -> Self {
+        self.args.pair("--format", format);
+        self
+    }
+
     pub async fn run(mut self) -> DockerResult<DockerOutput> {
         self.args.push(&self.name);
         self.cli.execute(&self.args).await

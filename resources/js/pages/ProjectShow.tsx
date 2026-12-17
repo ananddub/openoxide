@@ -1,10 +1,10 @@
 import { toast } from '../lib/toast';
+import { useEnvironmentSecrets, useServiceSecrets } from '../lib/serviceSecrets';
 import { FormErrors } from '../components/shared/FormErrors';
 import { useDeploymentFallbackPolling } from '../hooks/useDeploymentFallbackPolling';
 import { Head, router, useForm } from '@inertiajs/react';
 import {
     Box,
-    CheckSquare,
     ChevronDown,
     CircleSlash,
     Database,
@@ -36,7 +36,7 @@ import { useRetained } from '../hooks/useRetained';
 import { TemplateGallerySheet } from '../components/projects/TemplateGallerySheet';
 import { WizardField } from '../components/shared/StepTimeline';
 import { ServiceLogViewer } from '../components/services/ServiceLogViewer';
-import { ConfirmDialog, ToolbarButton, ToolbarSearch } from '../components/ListKit';
+import { ConfirmDialog, ToolbarSearch } from '../components/ListKit';
 import {
     type BulkAction,
     BulkActionsBar,
@@ -69,7 +69,7 @@ interface EnvironmentItem {
     project_id: number;
     name: string;
     description: string | null;
-    env_vars: string | null;
+    has_env_vars: boolean;
 }
 
 interface ServiceItem {
@@ -104,7 +104,7 @@ interface ServiceItem {
     compose_yaml: string | null;
     domain: string | null;
     port: number | null;
-    env_vars: string | null;
+    has_env_vars: boolean;
     last_deployed_at: string | null;
     created_at?: string;
     updated_at?: string;
@@ -418,7 +418,7 @@ export default function ProjectShow({
                 </div>
 
                 {/* One-line toolbar: env switcher · search + filters */}
-                <div className="flex w-full flex-wrap items-center gap-3">
+                <div className="flex w-full flex-wrap items-center gap-2">
                     <div className="flex shrink-0 items-center gap-1.5">
                         <SearchSelect
                             searchable
@@ -467,21 +467,14 @@ export default function ProjectShow({
                         />
                     </div>
 
-                    <div className="flex min-w-0 flex-1 animate-in flex-col items-stretch gap-3 duration-200 fade-in sm:flex-row sm:items-center">
+                    <div className="contents">
                         <ToolbarSearch placeholder="Search services..." value={searchQuery} onChange={setSearchQuery} />
 
-                        <div className="flex shrink-0 flex-wrap items-center gap-2">
+                        <div className="contents">
                             <ServiceTypeFilter value={typeFilters} onChange={setTypeFilters} />
                             <ServerFilter value={serverFilter} onChange={setServerFilter} servers={servers} />
                             <StatusFilter value={statusFilter} onChange={setStatusFilter} />
                             <SortFilter value={sort} onChange={setSort} />
-                            {filteredServices.length > 0 && selectedServices.length === 0 && (
-                                <ToolbarButton
-                                    icon={CheckSquare}
-                                    label="Select"
-                                    onClick={() => setSelectedIds(filteredServices.map((s) => s.id))}
-                                />
-                            )}
                         </div>
                     </div>
                 </div>
@@ -684,7 +677,10 @@ function EditServiceForm({
     const [plan, setPlan] = useState(initialPlan);
     const [customCpu, setCustomCpu] = useState(service.cpu_limit ?? '');
     const [customMem, setCustomMem] = useState(service.memory_limit ?? '');
-    const [envRows, setEnvRows] = useState<EnvRow[]>(() => parseEnv(service.env_vars ?? ''));
+    // Env values are not in the page props; until they load, `env_vars` is left out of the save.
+    const { secrets, failed: secretsFailed } = useServiceSecrets(service.id, true);
+    const savedEnv = secrets?.env_vars ?? '';
+    const [envRows, setEnvRows] = useState<EnvRow[]>([]);
 
     const updateEnvRows = (updater: (prev: EnvRow[]) => EnvRow[]) => {
         setEnvRows((prev) => {
@@ -719,8 +715,15 @@ function EditServiceForm({
         compose_yaml: service.compose_yaml ?? '',
         domain: service.domain ?? '',
         port: service.port ? String(service.port) : '',
-        env_vars: service.env_vars ?? '',
+        env_vars: '',
     });
+
+    useEffect(() => {
+        if (!secrets) return;
+        setEnvRows(parseEnv(secrets.env_vars));
+        form.setData('env_vars', secrets.env_vars);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [secrets]);
 
     const handleSubmit = (e: FormEvent) => {
         e.preventDefault();
@@ -749,7 +752,7 @@ function EditServiceForm({
             auto_deploy: data.auto_deploy,
             port: data.port.trim() ? Number(data.port) : 3000,
             domain: data.domain,
-            env_vars: data.env_vars,
+            ...(secrets ? { env_vars: data.env_vars } : {}),
         }));
         form.patch(`/services/${service.id}`, {
             preserveScroll: true,
@@ -1052,12 +1055,18 @@ function EditServiceForm({
                             : undefined
                     }
                 >
-                    <EnvRowsCard
-                        rows={envRows}
-                        onRowsChange={updateEnvRows}
-                        fileName={`${service.name}.env`}
-                        isModified={serializeEnv(envRows) !== serializeEnv(parseEnv(service.env_vars ?? ''))}
-                    />
+                    {secrets ? (
+                        <EnvRowsCard
+                            rows={envRows}
+                            onRowsChange={updateEnvRows}
+                            fileName={`${service.name}.env`}
+                            isModified={serializeEnv(envRows) !== serializeEnv(parseEnv(savedEnv))}
+                        />
+                    ) : (
+                        <p className="text-xs text-muted-foreground">
+                            {secretsFailed ? 'Could not load the environment variables.' : 'Loading…'}
+                        </p>
+                    )}
                 </WizardField>
                 <FormErrors errors={form.errors} />
             </form>
@@ -1077,14 +1086,9 @@ function EditServiceForm({
                 >
                     Delete
                 </Button>
-                <div className="flex items-center gap-2">
-                    <Button variant="outline" onClick={onClose}>
-                        Cancel
-                    </Button>
-                    <Button type="submit" form="edit-service-form" disabled={form.processing}>
-                        Save Changes
-                    </Button>
-                </div>
+                <Button type="submit" form="edit-service-form" disabled={form.processing}>
+                    Save Changes
+                </Button>
             </SheetFooter>
         </>
     );
@@ -1182,18 +1186,18 @@ function EnvVariablesSheet({
     activeEnv: EnvironmentItem;
     vaultProviders: VaultProviderItem[];
 }) {
-    const [rows, setRows] = useState<EnvRow[]>(() => parseEnv(activeEnv.env_vars ?? ''));
-    const form = useForm({ env_vars: activeEnv.env_vars ?? '' });
-    // Stays mounted so it can slide out; re-sync the rows from the saved env on each open.
-    const [wasOpen, setWasOpen] = useState(open);
-    if (open !== wasOpen) {
-        setWasOpen(open);
-        if (open) {
-            setRows(parseEnv(activeEnv.env_vars ?? ''));
-            form.clearErrors();
-        }
-    }
-    const isModified = serializeEnv(rows) !== serializeEnv(parseEnv(activeEnv.env_vars ?? ''));
+    const { envVars, failed: loadFailed } = useEnvironmentSecrets(activeEnv.id, open);
+    const saved = envVars ?? '';
+    const [rows, setRows] = useState<EnvRow[]>([]);
+    const form = useForm({ env_vars: '' });
+    // Rows are seeded from the on-demand fetch each time the sheet opens; until then saving is disabled.
+    useEffect(() => {
+        if (envVars === null) return;
+        setRows(parseEnv(envVars));
+        form.clearErrors();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [envVars]);
+    const isModified = envVars !== null && serializeEnv(rows) !== serializeEnv(parseEnv(saved));
 
     const handleSave = (e: FormEvent) => {
         e.preventDefault();
@@ -1220,7 +1224,13 @@ function EnvVariablesSheet({
                 </VariablesSheetHeader>
 
                 <form id="env-variables-sheet-form" onSubmit={handleSave} className={VARIABLES_BODY_CLS}>
-                    <EnvRowsCard rows={rows} onRowsChange={setRows} fileName={fileName} flush />
+                    {envVars === null ? (
+                        <p className="px-6 py-4 text-xs text-muted-foreground">
+                            {loadFailed ? 'Could not load the environment variables.' : 'Loading…'}
+                        </p>
+                    ) : (
+                        <EnvRowsCard rows={rows} onRowsChange={setRows} fileName={fileName} flush />
+                    )}
 
                     {vaultProviders.length > 0 && (
                         <p className="shrink-0 px-6 pt-3 text-xs leading-5 text-muted-foreground">
@@ -1242,7 +1252,7 @@ function EnvVariablesSheet({
                     <Button
                         type="submit"
                         form="env-variables-sheet-form"
-                        disabled={form.processing || !isModified}
+                        disabled={form.processing || !isModified || envVars === null}
                         className="h-8 px-4 text-xs"
                     >
                         {form.processing ? 'Saving…' : 'Save'}

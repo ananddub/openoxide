@@ -1,20 +1,28 @@
 import { useHttp } from '@inertiajs/react';
 import { useState } from 'react';
 import { databaseConnection } from '../../lib/databaseUrl';
+import { fetchServiceSecrets } from '../../lib/serviceSecrets';
 import { toast } from '../../lib/toast';
 import { Button } from '../ui/button';
 import { SecretCredential } from './ConfigSheets';
 import type { ServerItem, ServiceDetail } from './types';
 
 export function DatabaseConnectionCard({ service, servers }: { service: ServiceDetail; servers: ServerItem[] }) {
-    const { internalUrl, externalUrl } = databaseConnection(service, servers);
+    const { externalUrl } = databaseConnection(service, servers);
+    const urlWithPassword = (key: 'internalUrl' | 'externalUrl') => async () => {
+        const password = service.has_db_password ? (await fetchServiceSecrets(service.id)).db_password : '';
+        return databaseConnection(service, servers, password)[key] ?? '';
+    };
 
     return (
         <section className="flex flex-col gap-3">
             <h2 className="text-sm font-medium text-foreground">Connection string</h2>
-            <SecretCredential label="Internal (apps on the same Docker network)" value={internalUrl} />
+            <SecretCredential
+                label="Internal (apps on the same Docker network)"
+                load={urlWithPassword('internalUrl')}
+            />
             {externalUrl ? (
-                <SecretCredential label="External" value={externalUrl} />
+                <SecretCredential label="External" load={urlWithPassword('externalUrl')} />
             ) : (
                 <p className="text-xs text-muted-foreground">
                     Set a server and an external port in Credentials to get a public connection string.

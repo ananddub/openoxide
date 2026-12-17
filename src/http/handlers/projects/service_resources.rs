@@ -869,6 +869,7 @@ pub async fn store_schedule(
         command: &form.command,
         service_name: service_name,
         shell_type: form.shell_type.unwrap_or_default(),
+        all_replicas: form.all_replicas.unwrap_or_default(),
         enabled: form.enabled,
     })
     .await?;
@@ -907,6 +908,7 @@ pub async fn update_schedule(
         command: &form.command,
         service_name: service_name,
         shell_type: shell_type,
+        all_replicas: form.all_replicas.unwrap_or(schedule.all_replicas),
         enabled: form.enabled,
     })
     .await?;

@@ -15,6 +15,7 @@ pub mod run_schedule;
 pub mod service_backup;
 pub mod setup_server;
 pub mod sync_routes;
+pub mod sync_swarm;
 
 pub use agent::{
     CheckAgentHeartbeat, PruneAgentCommands, PruneServerMetrics, ReconcileAgentVersions, RecoverAgent, UpdateAgent,
@@ -28,3 +29,4 @@ pub use run_schedule::RunSchedule;
 pub use service_backup::{BackupOperation, RunServiceBackup};
 pub use setup_server::SetupServer;
 pub use sync_routes::SyncRoutes;
+pub use sync_swarm::SyncSwarm;

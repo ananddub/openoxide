@@ -1,6 +1,7 @@
 use app::models::{
     AgentCommand, AgentCommandStatus, AgentStatus, AuditLog, ProxyStatus, Server, ServerTransport, User,
 };
+use app::services::agent::types::render_traefik_config;
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 
@@ -364,4 +365,83 @@ async fn answer_next_command(server_id: u64) {
         }
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
+}
+
+#[laravel::test]
+async fn infra_file_delete_enforces_authorization_and_path_safety(app: Application) -> laravel::Result<()> {
+    let f = fixture("delete", false).await?;
+    let url = |path: &str| format!("/infra/servers/{}/files/content?path={path}", f.server.id);
+
+    app.delete(url("dynamic/app.yml"))
+        .acting_as(&f.other)
+        .await
+        .assert_forbidden();
+
+    for path in [
+        "traefik.yml",
+        "../etc/passwd",
+        "..%2F..%2Fetc%2Fpasswd.yml",
+        "..%5Cpasswd.yml",
+        "%252e%252e/x.yml",
+        "acme.json",
+        "logs/access.log",
+    ] {
+        app.delete(url(path)).acting_as(&f.owner).await.assert_unprocessable();
+    }
+    Ok(())
+}
+
+#[test]
+fn encoded_traversal_is_rejected_like_plain_traversal() {
+    use app::services::proxy::sanitize_traefik_path;
+
+    for path in [
+        "../../x.yml",
+        "..%2F..%2Fx.yml",
+        "..%2f..%2fx.yml",
+        "dynamic/..%2Fx.yml",
+        "..%5Cx.yml",
+        "a%00.yml",
+        "%252e%252e/x.yml",
+    ] {
+        assert!(sanitize_traefik_path(path, false).is_err(), "{path}");
+    }
+    assert_eq!(
+        sanitize_traefik_path("dynamic%2Fapp.yml", true),
+        Ok(("dynamic/app.yml".to_string(), false))
+    );
+}
+
+#[laravel::test]
+async fn default_traefik_config_adds_the_swarm_provider_only_for_swarm_managers(
+    app: Application,
+) -> laravel::Result<()> {
+    let f = fixture("traefik-swarm", false).await?;
+    let (email, https, redirect) = (f.server.proxy_acme_email.clone(), f.server.proxy_https_enabled, false);
+    let plain = render_traefik_config(email.as_deref(), https, redirect, false);
+    let with_swarm = render_traefik_config(email.as_deref(), https, redirect, true);
+    assert_ne!(plain, with_swarm);
+
+    let page = app
+        .get(format!("/infra?server={}", f.server.id))
+        .acting_as(&f.owner)
+        .await;
+    page.assert_ok();
+    page.assert_inertia().equals("defaultConfigYml", plain.clone());
+
+    let mut server = f.server;
+    update!(server {
+        swarm_role: Some("manager")
+    })
+    .await?;
+    assert_eq!(server.proxy_runtime(), app::models::ProxyMode::Container);
+
+    let page = app
+        .get(format!("/infra?server={}", server.id))
+        .acting_as(&f.owner)
+        .await;
+    page.assert_ok();
+    page.assert_inertia().equals("defaultConfigYml", with_swarm);
+
+    Ok(())
 }

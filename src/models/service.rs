@@ -9,6 +9,7 @@ use crate::models::{
     Deployment, Project, Schedule, Server, ServiceBackup, ServiceDomain, ServiceMount, ServicePort, ServiceRedirect,
     User,
 };
+use crate::services::deploy::swarm::SwarmSettings;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
@@ -16,6 +17,15 @@ pub enum ServiceKind {
     App,
     Compose,
     Database,
+}
+
+/// Where a service's workload runs: as containers on one host, or as a Docker Swarm service.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "lowercase")]
+pub enum DeployMode {
+    #[default]
+    Standalone,
+    Swarm,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
@@ -56,6 +66,14 @@ pub struct Service {
     pub db_password_encrypted: Option<Encrypted<String>>,
     pub git_provider_id: Option<u64>,
     pub ssh_key_id: Option<u64>,
+    #[default]
+    pub deploy_mode: DeployMode,
+    /// `SwarmSettings` as JSON; only read when `deploy_mode` is `swarm`.
+    pub swarm_settings: Option<String>,
+    /// Registry that built images are pushed to so every node can pull them.
+    pub swarm_registry_id: Option<u64>,
+    pub swarm_last_update_state: Option<String>,
+    pub swarm_image_digest: Option<String>,
     pub registry_id: Option<u64>,
     pub install_command: Option<String>,
     pub build_command: Option<String>,
@@ -161,6 +179,26 @@ pub struct Service {
     pub backups: HasMany<ServiceBackup>,
     #[has_many]
     pub schedules: HasMany<Schedule>,
+}
+
+impl Service {
+    /// Runs on the host's Swarm rather than as a container of its own.
+    pub fn on_swarm(&self) -> bool {
+        self.deploy_mode == DeployMode::Swarm
+    }
+
+    /// The stored Swarm settings; empty when none were saved.
+    pub fn swarm(&self) -> Result<SwarmSettings, String> {
+        match self
+            .swarm_settings
+            .as_deref()
+            .map(str::trim)
+            .filter(|raw| !raw.is_empty())
+        {
+            Some(raw) => SwarmSettings::from_json(raw),
+            None => Ok(SwarmSettings::default()),
+        }
+    }
 }
 
 pub struct ServicePolicy;

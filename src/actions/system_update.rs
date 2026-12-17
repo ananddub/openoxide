@@ -19,11 +19,13 @@ use crate::models::{AgentStatus, Deployment, DeploymentStatus, Server, SshKey, U
 use crate::services::agent::{self, releases};
 use crate::services::server_executor::ServerExecutor;
 use crate::services::ssh_agent;
+use crate::services::swarm_stacks::PANEL_SERVICE;
 use crate::services::update::binary::{BinaryHost, Systemd};
 use crate::services::update::database::sqlite_path;
 use crate::services::update::docker::DockerHost;
 use crate::services::update::plan::{Plan, Target};
 use crate::services::update::release::{self, Manifest};
+use crate::services::update::swarm::{SwarmDatabase, SwarmHost, SwarmHostSettings};
 use crate::services::update::{AgentOutcome, AgentState, Phase, Run, Store, current_version, runner, store};
 
 const UPDATER: &str = "openoxide-update";
@@ -51,6 +53,11 @@ pub fn mode() -> Option<Mode> {
     }
 }
 
+/// Whether the panel runs as a task of the `openoxide-panel` Swarm stack, which sets this marker.
+pub fn swarm_install() -> bool {
+    std::env::var("OPENOXIDE_SWARM").is_ok_and(|value| matches!(value.trim(), "1" | "true"))
+}
+
 pub fn database_path() -> Result<PathBuf, String> {
     let database = &laravel::config().database;
     match database.connections.get(&database.default).map(|c| &c.source) {
@@ -66,6 +73,10 @@ pub fn unsupported_reason() -> Option<String> {
     }
     if mode().is_none() {
         return Some("Dashboard updates need an install made by install.sh (Docker or binary).".into());
+    }
+    // A Swarm install is backed up through its database service, whatever the database is.
+    if swarm_install() {
+        return None;
     }
     database_path().err()
 }
@@ -220,6 +231,9 @@ async fn launch_container(run_dir: &Path, run: &Run, manifest: &Manifest, token:
         .inspect_raw(&container)
         .await
         .map_err(|e| format!("Could not inspect the panel container over SSH: {e}"))?;
+    if inspect["Config"]["Labels"]["com.docker.swarm.service.name"] == PANEL_SERVICE {
+        return launch_swarm_container(&docker, run_dir, run, &inspect, token).await;
+    }
     let panel = PanelContainer::parse(&inspect)?;
     let env_file = format!("{}/.env", panel.compose_dir);
     let plan = Plan {
@@ -236,6 +250,51 @@ async fn launch_container(run_dir: &Path, run: &Run, manifest: &Manifest, token:
 
     let environment = updater_environment(laravel::config().section::<Update>());
     run_updater_container(&docker, &panel, &run.id, &environment).await
+}
+
+/// A Swarm install has no compose project: the sidecar gets the panel's storage and the Docker
+/// socket, and rolls the stack's panel service.
+async fn launch_swarm_container(
+    docker: &DockerCli,
+    run_dir: &Path,
+    run: &Run,
+    inspect: &serde_json::Value,
+    token: String,
+) -> Result<(), String> {
+    let text = |value: &serde_json::Value| value.as_str().filter(|v| !v.is_empty()).map(str::to_string);
+    let image = text(&inspect["Image"]).ok_or("The panel container has no image.")?;
+    let storage = inspect["Mounts"]
+        .as_array()
+        .and_then(|mounts| mounts.iter().find(|mount| mount["Destination"] == PANEL_STORAGE))
+        .and_then(|mount| text(&mount["Name"]))
+        .ok_or("The panel has no storage volume.")?;
+    // Postgres installs have no database file; the updater dumps it through the database service.
+    let database = database_path().ok();
+    let plan = Plan {
+        token,
+        target: Target::Swarm {
+            database,
+            current_image: image.clone(),
+        },
+    };
+    plan.write(run_dir).map_err(|e| e.to_string())?;
+
+    let environment = updater_environment(laravel::config().section::<Update>());
+    let _ = docker.containers().rm(UPDATER).force().run().await;
+    docker
+        .containers()
+        .create(image.as_str())
+        .name(UPDATER)
+        .detach()
+        .restart(RestartPolicy::OnFailure(5))
+        .mount(Mount::bind(DOCKER_SOCKET, DOCKER_SOCKET))
+        .mount(Mount::volume(storage.as_str(), PANEL_STORAGE))
+        .envs(environment.iter().map(|(name, value)| (*name, value.as_str())))
+        .command(["update:run", run.id.as_str()])
+        .run()
+        .await
+        .map(drop)
+        .map_err(|e| format!("Could not start the updater container: {e}"))
 }
 
 /// What the sidecar needs from the panel's settings. Nothing else is copied: Compose would
@@ -412,6 +471,23 @@ async fn drive_host(store: &Store, run: &mut Run) -> Result<std::io::Result<()>,
                 to_version: run.to_version.clone(),
                 health_timeout: Duration::from_secs(180),
             };
+            runner::run(store, &host, run).await
+        }
+        Target::Swarm {
+            database,
+            current_image,
+        } => {
+            let host = SwarmHost::new(SwarmHostSettings {
+                docker: DockerCli::new_local(),
+                store: store.clone(),
+                run_dir,
+                database: database.map_or(SwarmDatabase::Postgres, SwarmDatabase::Sqlite),
+                image: manifest.image.ok_or("The release has no panel image.")?,
+                current_image,
+                from_version: run.from_version.clone(),
+                to_version: run.to_version.clone(),
+                health_timeout: Duration::from_secs(300),
+            });
             runner::run(store, &host, run).await
         }
     })

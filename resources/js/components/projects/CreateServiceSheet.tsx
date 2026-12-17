@@ -318,7 +318,6 @@ function CreateDatabaseForm({
         sqld_primary_url: '',
         enable_namespaces: false,
         image: '',
-        port: '',
     });
     const { data, setData } = form;
     const hasDbName = data.db_kind !== 'redis' && data.db_kind !== 'libsql';
@@ -371,7 +370,7 @@ function CreateDatabaseForm({
             kind: 'database',
             environment_id: d.environment_id ? Number(d.environment_id) : null,
             server_id: d.server_id ? Number(d.server_id) : null,
-            port: d.port.trim() ? Number(d.port) : defaultPort,
+            port: defaultPort,
             sqld_primary_url: d.sqld_node === 'replica' ? d.sqld_primary_url.trim() : '',
             cpu_limit: preset?.cpu ?? (custom ? customCpu.trim() : ''),
             memory_limit: preset?.mem ?? (custom ? customMem.trim() : ''),
@@ -661,23 +660,13 @@ function CreateDatabaseForm({
 
                                 <section className="flex flex-col gap-3">
                                     <h3 className="text-xs font-semibold text-foreground">Container</h3>
-                                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_8rem]">
-                                        <WizardField label="Docker image">
-                                            <Input
-                                                value={data.image}
-                                                onChange={(e) => setData('image', e.target.value)}
-                                                className={MONO_CLS}
-                                            />
-                                        </WizardField>
-                                        <WizardField label="Port">
-                                            <Input
-                                                type="number"
-                                                placeholder={String(defaultPort)}
-                                                value={data.port}
-                                                onChange={(e) => setData('port', e.target.value)}
-                                            />
-                                        </WizardField>
-                                    </div>
+                                    <WizardField label="Docker image">
+                                        <Input
+                                            value={data.image}
+                                            onChange={(e) => setData('image', e.target.value)}
+                                            className={MONO_CLS}
+                                        />
+                                    </WizardField>
                                 </section>
                             </div>
                         )}

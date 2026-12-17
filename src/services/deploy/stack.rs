@@ -146,3 +146,38 @@ pub async fn stack_containers(
         .map(str::to_string)
         .collect())
 }
+
+/// `docker service logs` of one Swarm service, which the manager gathers from every node. Lines are
+/// prefixed `service.slot.taskid |`, which [`replica_lines`] reads.
+pub async fn service_logs(docker: &DockerCli, service: &str, lines: usize) -> Result<String, ExecError> {
+    let out = docker
+        .services()
+        .logs(service)
+        .timestamps()
+        .tail(lines.to_string())
+        .run()
+        .await?;
+    Ok(out.stdout + &out.stderr)
+}
+
+/// The lines of one replica: `replica` is a slot number (`2`) or a task id (or its prefix).
+pub fn replica_lines(logs: &str, replica: &str) -> String {
+    let replica = replica.trim();
+    if replica.is_empty() {
+        return logs.to_owned();
+    }
+    let mut kept = String::new();
+    for line in logs.lines() {
+        let Some((prefix, _)) = line.split_once(" | ") else {
+            continue;
+        };
+        // `openoxide-svc-3_app.2.abcdef |`
+        let mut parts = prefix.trim().rsplitn(3, '.');
+        let (task, slot) = (parts.next().unwrap_or_default(), parts.next().unwrap_or_default());
+        if slot == replica || (!task.is_empty() && task.starts_with(replica)) {
+            kept.push_str(line);
+            kept.push('\n');
+        }
+    }
+    kept
+}

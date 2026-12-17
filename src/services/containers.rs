@@ -74,6 +74,18 @@ struct OccupiedChannels {
     channels: HashMap<String, serde_json::Value>,
 }
 
+/// The panel service id behind a container, stack or compose project name: `63`, `openoxide-svc-63`,
+/// `openoxide-svc-63_app.1.<task>` (a Swarm task) or `openoxide-svc-63-db-1`.
+pub fn panel_service_id(name: &str) -> Option<u64> {
+    let rest = name.strip_prefix("openoxide-svc-").unwrap_or(name);
+    let digits = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len());
+    let (id, tail) = rest.split_at(digits);
+    if !tail.is_empty() && !tail.starts_with(['_', '-', '.']) {
+        return None;
+    }
+    id.parse().ok()
+}
+
 impl LiveContainer {
     /// Reads one `docker inspect` line, ignoring containers the panel does not manage.
     pub fn parse(line: &str) -> Option<Self> {
@@ -81,22 +93,23 @@ impl LiveContainer {
             line.trim().split('|').collect::<Vec<_>>().try_into().ok()?;
         let name = name.trim_start_matches('/');
         // The working directory label still matches when the compose file sets its own project name.
-        let service_id = name
-            .strip_prefix("openoxide-svc-")
-            .or_else(|| {
-                // A stack built from a repository works in a subdirectory of its own.
-                working_dir.strip_prefix("/opt/openoxide/compose/")?.split('/').next()
-            })?
-            .parse()
-            .ok()?;
+        let service_id = panel_service_id(name).or_else(|| {
+            // A stack built from a repository works in a subdirectory of its own.
+            panel_service_id(working_dir.strip_prefix("/opt/openoxide/compose/")?.split('/').next()?)
+        })?;
 
         Some(Self {
             service_id,
             name: name.to_string(),
             // A stack task's service is named `{stack}_{service}`.
             service: (!service.is_empty()).then(|| {
-                let prefix = format!("{service_id}_");
-                service.strip_prefix(&prefix).unwrap_or(service).to_string()
+                let stack = format!("openoxide-svc-{service_id}_");
+                let compose = format!("{service_id}_");
+                service
+                    .strip_prefix(&stack)
+                    .or_else(|| service.strip_prefix(&compose))
+                    .unwrap_or(service)
+                    .to_string()
             }),
             state: state.to_string(),
             // Docker keeps the last start time of a stopped container.

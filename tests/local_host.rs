@@ -153,6 +153,12 @@ fn reverb_app() -> Application {
 
 #[laravel::test(app = reverb_app)]
 async fn pages_share_the_installs_reverb_key(app: Application) -> laravel::Result<()> {
+    create!(User {
+        name: "Owner",
+        email: "owner@example.com",
+        password: "password123",
+    })
+    .await?;
     app.get("/login")
         .await
         .assert_ok()

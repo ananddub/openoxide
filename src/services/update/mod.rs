@@ -8,6 +8,7 @@ pub mod journal;
 pub mod plan;
 pub mod release;
 pub mod runner;
+pub mod swarm;
 
 pub use journal::{AgentOutcome, AgentState, Phase, Run, Store};
 

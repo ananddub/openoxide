@@ -1,0 +1,68 @@
+export interface SwarmStatus {
+    state: string;
+    active: boolean;
+    manager: boolean;
+    node_id: string | null;
+    node_addr: string | null;
+    nodes: number;
+    managers: number;
+    cluster_id: string | null;
+    error: string | null;
+}
+
+export interface SwarmNode {
+    id: string;
+    hostname: string;
+    role: 'manager' | 'worker';
+    availability: 'active' | 'pause' | 'drain';
+    status: string;
+    addr: string;
+    leader: boolean;
+    reachability: string | null;
+    engine_version: string;
+    labels: Record<string, string>;
+    current: boolean;
+}
+
+export interface SwarmOverview {
+    status: SwarmStatus;
+    nodes: SwarmNode[];
+    control_server_id?: number | null;
+}
+
+/** What `PATCH /servers/{id}/swarm/nodes/{node}` accepts; labels apply together with role and availability. */
+export interface NodeChange {
+    role?: 'manager' | 'worker';
+    availability?: 'active' | 'pause' | 'drain';
+    add_labels?: Record<string, string>;
+    remove_labels?: string[];
+}
+
+export interface SwarmManagerServer {
+    id: number;
+    name: string;
+    host: string;
+}
+
+/** Node labels are matched by placement constraints; the daemon reserves its own prefixes. */
+const RESERVED_LABEL_PREFIXES = ['com.docker.', 'io.docker.', 'org.dockerproject.'];
+
+export function labelError(key: string, value: string): string | null {
+    if (!/^[A-Za-z0-9][A-Za-z0-9_./-]{0,127}$/.test(key)) {
+        return 'Keys start with a letter or digit and use letters, digits, _ . / -';
+    }
+    if (RESERVED_LABEL_PREFIXES.some((prefix) => key.startsWith(prefix))) return 'That prefix is reserved by Docker.';
+    if (!/^[A-Za-z0-9_.:/@+-]{0,128}$/.test(value)) return 'Values use letters, digits and _ . : / @ + -';
+    return null;
+}
+
+/** The change that turns `before` into `after`, or null when nothing differs. */
+export function labelChange(
+    before: Record<string, string>,
+    after: Record<string, string>,
+): Pick<NodeChange, 'add_labels' | 'remove_labels'> | null {
+    const add_labels = Object.fromEntries(Object.entries(after).filter(([key, value]) => before[key] !== value));
+    const remove_labels = Object.keys(before).filter((key) => !(key in after));
+    if (Object.keys(add_labels).length === 0 && remove_labels.length === 0) return null;
+    return { add_labels, remove_labels };
+}

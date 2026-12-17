@@ -2,7 +2,7 @@ use laravel::auth::{Authenticate, RedirectIfAuthenticated};
 use laravel::http::middleware::PreventRequestForgery;
 use laravel::prelude::*;
 
-use crate::http::handlers::{auth, webhooks, welcome};
+use crate::http::handlers::{auth, password_resets, webhooks, welcome};
 use crate::routes::webhook_limit;
 
 pub fn routes(route: &mut Router) {
@@ -32,6 +32,10 @@ pub fn routes(route: &mut Router) {
         route.post("/login", auth::login);
         route.get("/register", auth::show_register);
         route.post("/register", auth::register);
+        route.get("/forgot-password", password_resets::create);
+        route.post("/forgot-password", password_resets::store);
+        route.get("/reset-password/{token}", password_resets::edit);
+        route.post("/reset-password", password_resets::update);
     });
 
     route.middleware(Authenticate).group(|route| {

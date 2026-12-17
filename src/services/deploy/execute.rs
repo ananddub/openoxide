@@ -27,7 +27,7 @@ const KEY_DIR: &str = "/opt/openoxide/keys";
 const MANIFEST_BYTES: u64 = 256 * 1024;
 const MANIFEST_TIMEOUT: Duration = Duration::from_secs(60);
 
-async fn ensure_dir(cli: &OsCli<'_>, dir: &str) -> Result<(), String> {
+pub(super) async fn ensure_dir(cli: &OsCli<'_>, dir: &str) -> Result<(), String> {
     let out = cli
         .dir_api()
         .dir(dir)
@@ -42,7 +42,7 @@ async fn ensure_dir(cli: &OsCli<'_>, dir: &str) -> Result<(), String> {
     Ok(())
 }
 
-async fn write_remote_file(cli: &OsCli<'_>, path: &str, content: &str) -> Result<(), String> {
+pub(super) async fn write_remote_file(cli: &OsCli<'_>, path: &str, content: &str) -> Result<(), String> {
     let out = cli
         .file_api()
         .file(path)
@@ -67,7 +67,7 @@ async fn write_mount_files(cli: &OsCli<'_>, container: &ContainerPlan) -> Result
 }
 
 /// A failed pull is not fatal: `docker run` can still use a cached image, and reports a missing one.
-async fn pull_image(docker: &DockerCli, image: &str, log: &mut DeployLog) {
+pub(super) async fn pull_image(docker: &DockerCli, image: &str, log: &mut DeployLog) {
     log.step(format!("Pulling image {image}")).await;
     let cancel = CancellationToken::new();
     let images = docker.images();
@@ -320,6 +320,52 @@ pub(crate) async fn docker_login(registry: &RegistryLogin, executor: &CommandExe
     Ok(())
 }
 
+/// Fetches an application's source and builds its image on this host; shared by standalone and
+/// Swarm deploys, which differ only in how the image is then run.
+pub(super) async fn fetch_and_build(
+    plan: &DeployPlan,
+    cli: &OsCli<'_>,
+    executor: &CommandExecutor,
+    auth: Option<&RepositoryAuth>,
+    uploader: &ServerExecutor,
+    log: &mut DeployLog,
+) -> Result<(), String> {
+    let DeployPlan::App {
+        dir,
+        repo_url,
+        branch,
+        submodules,
+        drop,
+        build,
+        builder,
+        notes,
+        container,
+        ..
+    } = plan
+    else {
+        return Ok(());
+    };
+    if let Some(source) = drop {
+        unpack_drop(cli, uploader, dir, source, log).await?;
+    } else {
+        log.step(format!("Fetching branch {branch} into {dir}")).await;
+        ensure_dir(cli, dir).await?;
+        let git_auth = git_auth(cli, auth).await?;
+        let url = repository_url(repo_url, auth);
+        sync_repository(cli, dir, url, branch, *submodules, git_auth.as_ref(), log).await?;
+    }
+
+    log.step(format!("Building image {} with {builder}", container.image))
+        .await;
+    for note in notes {
+        log.output(note);
+    }
+    // Cancelling a deployment drops this future, which stops the command.
+    follow_plan(build, executor, log)
+        .await
+        .map_err(|e| format!("{builder} build failed: {e}"))
+}
+
 /// Logs as it goes, so a failed step still shows what ran before it.
 pub(crate) async fn execute(
     plan: &DeployPlan,
@@ -333,38 +379,8 @@ pub(crate) async fn execute(
     let docker = cli.docker();
 
     match plan {
-        DeployPlan::App {
-            dir,
-            repo_url,
-            branch,
-            submodules,
-            drop,
-            build,
-            builder,
-            notes,
-            container,
-            ..
-        } => {
-            if let Some(source) = drop {
-                unpack_drop(&cli, uploader, dir, source, log).await?;
-            } else {
-                log.step(format!("Fetching branch {branch} into {dir}")).await;
-                ensure_dir(&cli, dir).await?;
-                let git_auth = git_auth(&cli, auth).await?;
-                let url = repository_url(repo_url, auth);
-                sync_repository(&cli, dir, url, branch, *submodules, git_auth.as_ref(), log).await?;
-            }
-
-            log.step(format!("Building image {} with {builder}", container.image))
-                .await;
-            for note in notes {
-                log.output(note);
-            }
-            // Cancelling a deployment drops this future, which stops the command.
-            follow_plan(build, executor, log)
-                .await
-                .map_err(|e| format!("{builder} build failed: {e}"))?;
-
+        DeployPlan::App { container, .. } => {
+            fetch_and_build(plan, &cli, executor, auth, uploader, log).await?;
             ensure_network(&docker).await?;
             write_mount_files(&cli, container).await?;
             roll_out(&docker, container, swap, log).await?;
@@ -456,13 +472,13 @@ pub(crate) async fn execute(
     Ok(())
 }
 
-async fn head_commit(cli: &OsCli<'_>, dir: &str) -> Option<String> {
+pub(super) async fn head_commit(cli: &OsCli<'_>, dir: &str) -> Option<String> {
     let head = Clone::clone(&cli.git()).with_repository(dir).rev_parse("HEAD").await;
     head.ok().filter(|sha| !sha.is_empty())
 }
 
 /// The runtime named by the manifest files at the top of `dir`; unreadable files count as absent.
-async fn detect_runtime_in(server: &ServerExecutor, cli: &OsCli<'_>, dir: &str) -> Option<String> {
+pub(super) async fn detect_runtime_in(server: &ServerExecutor, cli: &OsCli<'_>, dir: &str) -> Option<String> {
     let mut manifests = Vec::new();
     for name in detect::MANIFESTS {
         if let Some(content) = read_manifest(server, cli, dir, name).await {
@@ -496,6 +512,19 @@ async fn read_manifest(server: &ServerExecutor, cli: &OsCli<'_>, dir: &str, name
         }
     };
     out.ok().filter(|out| out.status.success()).map(|out| out.stdout)
+}
+
+/// Deploys a plan that carries a [`SwarmPlan`] and returns what it released; the Swarm sibling of
+/// [`execute`] followed by [`released`].
+pub(crate) async fn execute_swarm(
+    plan: &DeployPlan,
+    executor: &CommandExecutor,
+    auth: Option<&RepositoryAuth>,
+    swap: &Swap,
+    uploader: &ServerExecutor,
+    log: &mut DeployLog,
+) -> Result<Released, String> {
+    super::swarm::execute::deploy(plan, executor, auth, swap, uploader, log).await
 }
 
 /// Read after a successful `execute`. Anything that cannot be read only disables rollback.

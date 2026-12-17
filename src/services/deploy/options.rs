@@ -3,8 +3,13 @@
 use os::docker::core::{Memory, Mount, Port};
 use os::docker::handles::RestartPolicy;
 
-use super::plan::{ContainerPlan, DeployPlan, memory_limit, non_blank};
-use crate::models::{Service, ServiceMount, ServicePort};
+use super::plan::{ContainerPlan, DeployPlan, SwarmPlan, memory_limit, non_blank};
+use super::swarm::Mount as SwarmMount;
+use super::swarm::settings::{
+    EndpointPort, EndpointSpec, Healthcheck as SwarmHealthcheck, LogDriver, NANOS_PER_SECOND, ResourceSpec, Resources,
+    RestartPolicy as SwarmRestart, SwarmSettings,
+};
+use crate::models::{Service, ServiceKind, ServiceMount, ServicePort};
 
 pub const RESTART_POLICIES: [&str; 4] = ["unless-stopped", "always", "on-failure", "no"];
 pub const LOG_DRIVERS: [&str; 5] = ["json-file", "local", "journald", "syslog", "none"];
@@ -138,6 +143,164 @@ fn attach_mounts(container: &mut ContainerPlan, mounts: &[ServiceMount]) {
     }
 }
 
+fn ns(seconds: i32) -> Option<u64> {
+    u64::try_from(seconds)
+        .ok()
+        .filter(|s| *s > 0)
+        .map(|s| s * NANOS_PER_SECOND)
+}
+
+/// Resources built from the Advanced tab's CPU/memory columns, if any are set.
+pub fn legacy_resources(service: &Service) -> Result<Option<Resources>, String> {
+    let spec = |limit: Option<&str>, cpu: Option<&str>| -> Result<Option<ResourceSpec>, String> {
+        let memory = memory_limit(limit)?.map(|memory| memory.as_bytes());
+        let nano = cpu
+            .and_then(|cpu| cpu.trim().parse::<f64>().ok())
+            .filter(|cores| cores.is_finite() && *cores > 0.0)
+            .map(|cores| (cores * 1e9) as u64);
+        Ok((memory.is_some() || nano.is_some()).then_some(ResourceSpec {
+            nano_cpus: nano,
+            memory_bytes: memory,
+        }))
+    };
+    let limits = spec(service.memory_limit.as_deref(), service.cpu_limit.as_deref())?;
+    let reservations = spec(
+        service.memory_reservation.as_deref(),
+        service.cpu_reservation.as_deref(),
+    )?;
+    Ok((limits.is_some() || reservations.is_some()).then_some(Resources { limits, reservations }))
+}
+
+/// Folds the Advanced tab's single-host settings into Swarm settings, for the sections the user
+/// has not set explicitly. Explicit `swarm_settings` always win.
+fn swarm_defaults(settings: &mut SwarmSettings, service: &Service, ports: &[ServicePort]) -> Result<(), String> {
+    if settings.restart_policy.is_none()
+        && let Some(policy) = non_blank(&service.restart_policy)
+    {
+        let condition = match policy {
+            "no" => "none",
+            "on-failure" => "on-failure",
+            _ => "any",
+        };
+        settings.restart_policy = Some(SwarmRestart {
+            condition: Some(condition.into()),
+            ..SwarmRestart::default()
+        });
+    }
+    if settings.stop_grace_period.is_none() {
+        settings.stop_grace_period = service.stop_grace_period.and_then(ns);
+    }
+    if settings.log_driver.is_none()
+        && let Some(name) = non_blank(&service.log_driver)
+    {
+        settings.log_driver = Some(LogDriver {
+            name: name.to_string(),
+            ..LogDriver::default()
+        });
+    }
+    if settings.labels.is_none() {
+        let labels = parse_labels(service.container_labels.as_deref().unwrap_or_default())?;
+        if !labels.is_empty() {
+            settings.labels = Some(labels.into_iter().collect());
+        }
+    }
+    if settings.healthcheck.is_none()
+        && let Some(command) = non_blank(&service.healthcheck_command)
+    {
+        settings.healthcheck = Some(SwarmHealthcheck {
+            test: vec!["CMD-SHELL".into(), command.to_string()],
+            interval: ns(positive(service.healthcheck_interval, 30) as i32),
+            timeout: ns(positive(service.healthcheck_timeout, 10) as i32),
+            retries: Some(u64::from(positive(service.healthcheck_retries, 3))),
+            start_period: None,
+        });
+    }
+    if settings.resources.is_none() {
+        settings.resources = legacy_resources(service)?;
+    }
+    if settings.endpoint_spec.is_none() && !ports.is_empty() {
+        settings.endpoint_spec = Some(EndpointSpec {
+            mode: None,
+            ports: ports
+                .iter()
+                .map(|row| {
+                    Ok(EndpointPort {
+                        protocol: Some(row.protocol.to_ascii_lowercase()).filter(|p| !p.is_empty()),
+                        target_port: u16::try_from(row.target_port)
+                            .map_err(|_| format!("Invalid port {}.", row.target_port))?,
+                        published_port: Some(
+                            u16::try_from(row.published_port)
+                                .map_err(|_| format!("Invalid port {}.", row.published_port))?,
+                        ),
+                        publish_mode: Some(row.publish_mode.clone()).filter(|mode| !mode.is_empty()),
+                    })
+                })
+                .collect::<Result<_, String>>()?,
+        });
+    }
+    Ok(())
+}
+
+/// Swarm mounts: file mounts become Docker configs so they exist on every node.
+fn swarm_mounts(swarm: &mut SwarmPlan, container: &ContainerPlan, rows: &[ServiceMount]) {
+    use sha2::{Digest, Sha256};
+    if let Some((source, target)) = &container.mount {
+        swarm.mounts.push(SwarmMount::Bind {
+            source: source.clone(),
+            target: target.clone(),
+            read_only: false,
+        });
+    }
+    for row in rows {
+        match row.mount_type.as_str() {
+            "file" => {
+                let content = row.content.clone().unwrap_or_default();
+                let hash = Sha256::digest(content.as_bytes());
+                let short: String = hash.iter().take(6).map(|byte| format!("{byte:02x}")).collect();
+                let name = format!("{}-file-{}-{short}", swarm.stack, row.id);
+                swarm.configs.push((name.clone(), content));
+                swarm.mounts.push(SwarmMount::Config {
+                    docker_name: name,
+                    target: row.target.clone(),
+                });
+            }
+            "bind" => swarm.mounts.push(SwarmMount::Bind {
+                source: row.source.clone(),
+                target: row.target.clone(),
+                read_only: row.read_only,
+            }),
+            _ => swarm.mounts.push(SwarmMount::Volume {
+                name: row.source.clone(),
+                target: row.target.clone(),
+                read_only: row.read_only,
+            }),
+        }
+    }
+}
+
+/// The Swarm half of a plan: only reached when the service's `deploy_mode` is `swarm`.
+fn attach_swarm(
+    container: &mut ContainerPlan,
+    service: &Service,
+    ports: &[ServicePort],
+    mounts: &[ServiceMount],
+) -> Result<(), String> {
+    let mut settings = service
+        .swarm()
+        .map_err(|e| format!("The saved Swarm settings are unreadable: {e}"))?;
+    let is_database = service.kind == ServiceKind::Database;
+    swarm_defaults(&mut settings, service, ports)?;
+    let replicas = if is_database {
+        1
+    } else {
+        u64::try_from(service.replicas).unwrap_or(1)
+    };
+    let mut plan = SwarmPlan::new(container.service_id, settings, replicas, is_database);
+    swarm_mounts(&mut plan, container, mounts);
+    container.swarm = Some(plan);
+    Ok(())
+}
+
 /// Adds the service's Advanced settings, ports and mounts to a plan.
 pub fn apply_options(
     plan: &mut DeployPlan,
@@ -165,7 +328,16 @@ pub fn apply_options(
                 let content = row.content.clone().unwrap_or_default();
                 compose.files.push((row.source.clone(), content));
             }
+            return Ok(());
         }
+    }
+    if service.on_swarm()
+        && let DeployPlan::App { container, .. }
+        | DeployPlan::Image { container }
+        | DeployPlan::Release { container }
+        | DeployPlan::Database { container, .. } = plan
+    {
+        attach_swarm(container, service, ports, mounts)?;
     }
     Ok(())
 }

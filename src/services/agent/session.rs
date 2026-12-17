@@ -376,7 +376,7 @@ pub fn aggregate_service_stats(containers: &[ContainerStat]) -> Vec<ServiceStat>
         let service_id = container
             .name
             .strip_prefix("openoxide-svc-")
-            .and_then(|id| id.parse::<u64>().ok())
+            .and_then(|_| crate::services::containers::panel_service_id(&container.name))
             .or_else(|| container.compose_project.as_deref().and_then(|p| p.parse().ok()));
         let Some(service_id) = service_id else { continue };
 

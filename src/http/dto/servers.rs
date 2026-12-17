@@ -75,6 +75,8 @@ pub struct OpenTerminalInput {
     pub shell: Option<String>,
     /// The compose service to open a shell in; only for compose stacks.
     pub service_name: Option<String>,
+    /// The Swarm task whose container to open a shell in; the first running one when empty.
+    pub task_id: Option<String>,
 }
 
 #[laravel::input]

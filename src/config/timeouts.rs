@@ -41,9 +41,9 @@ impl Timeouts {
         self.deploy() + self.restore() + Duration::from_secs(120)
     }
 
-    /// Both bounded phases, plus an agent rollback, the agent connecting and the Traefik setup.
+    /// Both bounded phases, plus an agent rollback, the agent connecting, the Swarm bootstrap and the Traefik setup.
     pub fn setup_job(&self) -> Duration {
-        self.ssh_setup() + self.agent_install() + Duration::from_secs(330)
+        self.ssh_setup() + self.agent_install() + Duration::from_secs(390)
     }
 
     /// One command may take as long as the whole deployment, and never less than 30 minutes.

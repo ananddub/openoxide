@@ -63,14 +63,22 @@ impl<'a> SwarmJoinTokenBuilder<'a> {
         self
     }
 
+    /// The CLI arguments that read, or with `rotate` replace, the token for `role`.
+    pub fn args(role: SwarmRole, rotate: bool) -> Vec<String> {
+        let mut args = ArgBuilder::cmd(&["swarm", "join-token"]);
+        if rotate {
+            args.flag("--rotate");
+        }
+        args.flag("--quiet");
+        args.push(role.to_string());
+        args.build()
+    }
+
     pub async fn get(&self, role: SwarmRole) -> DockerResult<String> {
         if self.api {
             return swarm_token(self.cli, role, false).await;
         }
-        let out = self
-            .cli
-            .run(["swarm", "join-token", "--quiet", &role.to_string()])
-            .await?;
+        let out = self.cli.run(Self::args(role, false)).await?;
         Ok(out.stdout.trim().to_string())
     }
 
@@ -78,10 +86,7 @@ impl<'a> SwarmJoinTokenBuilder<'a> {
         if self.api {
             return swarm_token(self.cli, role, true).await;
         }
-        let out = self
-            .cli
-            .run(["swarm", "join-token", "--rotate", "--quiet", &role.to_string()])
-            .await?;
+        let out = self.cli.run(Self::args(role, true)).await?;
         Ok(out.stdout.trim().to_string())
     }
 }

@@ -41,6 +41,14 @@ pub enum ProxyStatus {
     Error,
 }
 
+/// How the server's Traefik runs: a plain container, or a service of the Swarm the server manages.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProxyMode {
+    Container,
+    SwarmService,
+}
+
 #[model]
 pub struct Server {
     pub id: u64,
@@ -103,6 +111,18 @@ pub struct Server {
     pub proxy_http_redirect: bool,
     pub proxy_config_yml: Option<String>,
     pub proxy_last_checked_at: Option<Timestamp>,
+    #[default]
+    pub proxy_mode: String,
+    /// Cached daemon state: `active`, `inactive`, `pending`, `locked` or `error`.
+    pub swarm_state: Option<String>,
+    /// `manager` or `worker`.
+    pub swarm_role: Option<String>,
+    /// Links this panel server to its Swarm node.
+    pub swarm_node_id: Option<String>,
+    pub swarm_cluster_id: Option<String>,
+    /// The panel server that runs cluster commands for this node; a manager points at itself.
+    pub swarm_manager_server_id: Option<u64>,
+    pub swarm_checked_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 
@@ -124,6 +144,40 @@ impl Server {
     /// Privileged commands over SSH go through `sudo -n` for every other login.
     pub fn needs_sudo(&self) -> bool {
         self.username != "root"
+    }
+
+    pub fn swarm_manager(&self) -> bool {
+        self.swarm_role.as_deref() == Some("manager")
+    }
+
+    /// Whether Traefik reads Swarm services too: on every manager, and wherever it runs as a Swarm service.
+    pub fn traefik_swarm_provider(&self) -> bool {
+        self.swarm_manager() || self.proxy_runtime() == ProxyMode::SwarmService
+    }
+
+    pub fn proxy_runtime(&self) -> ProxyMode {
+        match self.proxy_mode.as_str() {
+            "swarm_service" => ProxyMode::SwarmService,
+            _ => ProxyMode::Container,
+        }
+    }
+
+    /// The server that runs cluster commands for this one: itself when it is a manager (or in no
+    /// Swarm), else the manager it joined through. Failing closed beats sending `stack deploy` to a worker.
+    pub async fn control_server(&self) -> Result<Server, String> {
+        if self.swarm_manager() || self.swarm_role.is_none() {
+            return Ok(self.clone());
+        }
+        let manager_id = self
+            .swarm_manager_server_id
+            .filter(|id| *id != self.id)
+            .ok_or_else(|| format!("{} is a Swarm worker and its manager is not a panel server.", self.name))?;
+        Server::query()
+            .filter(Server::id.eq(manager_id) & Server::user_id.eq(self.user_id))
+            .first()
+            .await
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| "The Swarm manager of this server no longer exists.".to_string())
     }
 
     /// Rejects a `server_id` input that doesn't name one of the user's servers.

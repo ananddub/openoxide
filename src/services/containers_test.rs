@@ -164,3 +164,18 @@ fn usage_is_matched_by_name_and_only_to_running_containers() {
     );
     assert_eq!(containers[1].cpu_percent, None);
 }
+
+#[test]
+fn swarm_stack_tasks_belong_to_their_service() {
+    let line = "/openoxide-svc-63_app.1.uktfyrtfre86x7pl3e7pd6wqj|/opt/openoxide/compose/openoxide-svc-63|openoxide-svc-63_app|running|2026-12-07T10:00:00Z|0";
+    let task = LiveContainer::parse(line).unwrap();
+    assert_eq!(
+        (task.service_id, task.service.as_deref(), task.state.as_str()),
+        (63, Some("app"), "running")
+    );
+
+    let by_namespace = LiveContainer::parse("/web.1.x|/opt/openoxide/compose/openoxide-svc-7||running||0").unwrap();
+    assert_eq!(by_namespace.service_id, 7);
+    assert_eq!(super::panel_service_id("openoxide-svc-12-db-1"), Some(12));
+    assert_eq!(super::panel_service_id("openoxide-svc-12x"), None);
+}

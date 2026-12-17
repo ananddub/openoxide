@@ -1,7 +1,6 @@
 import { Dialog as DialogPrimitive } from '@base-ui/react/dialog';
 import { Link, router } from '@inertiajs/react';
 import {
-    AlertTriangle,
     Box,
     Eye,
     GitBranch,
@@ -18,7 +17,7 @@ import {
 import { type ComponentType, type FormEvent, type MouseEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { requestId } from '../../lib/requestId';
 import { cn } from '../../lib/utils';
-import { CARD_SURFACE, CardBody, CardFooter, CardHeader } from '../ListKit';
+import { CARD_SURFACE, CardBody, CardFooter, CardHeader, ConfirmDialog } from '../ListKit';
 import { DockerIcon } from '../icons/BrandLogos';
 import { parseComposeServiceNames, pastedCompose } from '../shared/compose';
 import type { LiveContainer } from '../shared/liveContainers';
@@ -280,7 +279,7 @@ function ServiceSource({ service }: { service: ServiceCardItem }) {
     );
 }
 
-function DeleteServiceDialog({
+export function DeleteServiceDialog({
     isOpen,
     onClose,
     serviceName,
@@ -294,78 +293,77 @@ function DeleteServiceDialog({
     onConfirm: () => void;
 }) {
     const [confirmText, setConfirmText] = useState('');
-    const [isSubmitting, setIsSubmitting] = useState(false);
+    const label = serviceType || 'service';
+    const isMatch = confirmText.trim().toLowerCase() === serviceName.trim().toLowerCase();
 
     const handleOpenChange = (open: boolean) => {
-        if (!open) {
-            setConfirmText('');
-            onClose();
-        }
+        if (open) return;
+        setConfirmText('');
+        onClose();
     };
-
-    const isMatch = confirmText.trim() === serviceName.trim() || confirmText.trim().toLowerCase() === 'delete';
 
     const handleSubmit = (e: FormEvent) => {
         e.preventDefault();
-        if (!isMatch || isSubmitting) return;
-        setIsSubmitting(true);
+        if (!isMatch) return;
         onConfirm();
         setConfirmText('');
-        setIsSubmitting(false);
         onClose();
     };
 
     return (
         <DialogPrimitive.Root open={isOpen} onOpenChange={handleOpenChange}>
             <DialogPrimitive.Portal>
-                <DialogPrimitive.Backdrop className="fixed inset-0 z-50 bg-black/50 transition-opacity duration-200 supports-backdrop-filter:backdrop-blur-[2px]" />
-                <DialogPrimitive.Popup className="fixed top-1/2 left-1/2 z-50 flex w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 flex-col gap-5 rounded-xl border border-border bg-card p-6 text-foreground shadow-lg">
-                    <div className="space-y-2">
-                        <div className="flex size-10 items-center justify-center rounded-full bg-destructive/10 text-destructive">
-                            <AlertTriangle className="size-5" />
+                <DialogPrimitive.Backdrop className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px]" />
+                <DialogPrimitive.Popup className="fixed top-1/2 left-1/2 z-50 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-xl border border-border bg-card text-foreground shadow-2xl">
+                    <form onSubmit={handleSubmit}>
+                        <div className="space-y-4 px-6 py-5">
+                            <div>
+                                <DialogPrimitive.Title className="text-base font-bold tracking-tight">
+                                    Delete {label}?
+                                </DialogPrimitive.Title>
+                                <DialogPrimitive.Description className="mt-2 text-[13px] leading-relaxed text-muted-foreground">
+                                    <span className="font-mono font-medium text-foreground">{serviceName}</span> and its
+                                    deployments, containers and configuration will be permanently removed. This can’t be
+                                    undone. Data volumes stay on the server.
+                                </DialogPrimitive.Description>
+                            </div>
+                            <div className="space-y-1.5">
+                                <label htmlFor="delete-service-confirm" className="block text-xs text-muted-foreground">
+                                    Type <span className="font-mono font-medium text-foreground">{serviceName}</span> to
+                                    confirm
+                                </label>
+                                <input
+                                    id="delete-service-confirm"
+                                    value={confirmText}
+                                    onChange={(e) => setConfirmText(e.target.value)}
+                                    placeholder={serviceName}
+                                    autoComplete="off"
+                                    autoCapitalize="off"
+                                    spellCheck={false}
+                                    autoFocus
+                                    className="h-9 w-full rounded-lg border border-input bg-background px-3 font-mono text-[13px] text-foreground outline-none placeholder:text-muted-foreground/50 focus:border-destructive/60 focus:ring-2 focus:ring-destructive/15"
+                                />
+                            </div>
                         </div>
-                        <DialogPrimitive.Title className="flex items-center gap-2 text-lg font-bold tracking-tight text-destructive">
-                            Delete {serviceType || 'Service'}
-                        </DialogPrimitive.Title>
-                        <DialogPrimitive.Description className="text-xs leading-relaxed text-muted-foreground">
-                            Are you sure you want to delete <strong className="text-foreground">{serviceName}</strong>?
-                            This action cannot be undone. All associated deployments, containers, and configurations
-                            will be permanently removed. Database files and data volumes are kept on the server.
-                        </DialogPrimitive.Description>
-                    </div>
-
-                    <form onSubmit={handleSubmit} className="flex flex-col gap-4">
-                        <div className="flex flex-col gap-2">
-                            <label className="text-[11px] font-bold tracking-wider text-muted-foreground uppercase">
-                                Type{' '}
-                                <span className="font-mono font-bold text-foreground select-all">{serviceName}</span> or{' '}
-                                <span className="font-mono font-bold text-destructive">delete</span> to confirm:
-                            </label>
-                            <input
-                                placeholder={serviceName}
-                                value={confirmText}
-                                onChange={(e) => setConfirmText(e.target.value)}
-                                className="flex h-9 w-full rounded-lg border border-border bg-card px-3 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-foreground/30 focus:outline-none"
-                                autoFocus
-                            />
-                        </div>
-
-                        <div className="flex items-center justify-end gap-2 border-t border-border pt-3">
-                            <Button type="button" variant="ghost" onClick={onClose} className="h-9 px-4 text-xs">
+                        <div className="flex justify-end gap-2 border-t border-border bg-muted/20 px-6 py-3">
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={() => handleOpenChange(false)}
+                                className="h-8 rounded-lg text-[13px] font-medium"
+                            >
                                 Cancel
                             </Button>
                             <Button
                                 type="submit"
                                 variant="destructive"
-                                disabled={!isMatch || isSubmitting}
-                                className="h-9 gap-1.5 px-5 text-xs font-semibold shadow-md"
+                                size="sm"
+                                disabled={!isMatch}
+                                className="h-8 gap-1.5 rounded-lg text-[13px] font-medium"
                             >
-                                {isSubmitting ? (
-                                    <Loader2 className="size-3.5 animate-spin" />
-                                ) : (
-                                    <Trash2 className="size-3.5" />
-                                )}
-                                {isSubmitting ? 'Deleting...' : `Delete ${serviceType || 'Service'}`}
+                                <Trash2 className="size-3.5" />
+                                Delete {label}
                             </Button>
                         </div>
                     </form>
@@ -406,6 +404,7 @@ export function ServiceCard({
     } | null>(null);
     const shownMenu = useRetained(contextMenu);
     const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
+    const [isDeployDialogOpen, setIsDeployDialogOpen] = useState(false);
     const [deployRequestPending, setDeployRequestPending] = useState(false);
     const isDeploying = deployRequestPending || service.has_active_deployment;
 
@@ -520,15 +519,8 @@ export function ServiceCard({
             label: isDeploying ? 'Deploying...' : 'Deploy',
             Icon: isDeploying ? Loader2 : Rocket,
             onClick: () => {
-                setDeployRequestPending(true);
-                router.post(
-                    `/services/${service.id}/deploy`,
-                    { request_id: requestId() },
-                    {
-                        preserveScroll: true,
-                        onFinish: () => setDeployRequestPending(false),
-                    },
-                );
+                setContextMenu(null);
+                setIsDeployDialogOpen(true);
             },
             disabled: isDeploying || flags.isStopping,
         },
@@ -690,6 +682,25 @@ export function ServiceCard({
                 serviceName={service.name}
                 serviceType={serviceTypeLabel}
                 onConfirm={() => router.delete(`/services/${service.id}`, { preserveScroll: true })}
+            />
+            <ConfirmDialog
+                open={isDeployDialogOpen}
+                onClose={() => setIsDeployDialogOpen(false)}
+                onConfirm={() => {
+                    setIsDeployDialogOpen(false);
+                    setDeployRequestPending(true);
+                    router.post(
+                        `/services/${service.id}/deploy`,
+                        { request_id: requestId() },
+                        {
+                            preserveScroll: true,
+                            onFinish: () => setDeployRequestPending(false),
+                        },
+                    );
+                }}
+                title={`Deploy ${service.name}?`}
+                description="Starts a new deployment and may restart the running containers."
+                confirmLabel="Deploy"
             />
         </>
     );

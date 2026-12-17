@@ -73,6 +73,7 @@ function ScheduleForm({ service, schedule, defaultServiceName, onClose }: Schedu
             : (defaultServiceName ?? defaultContainer(service)),
     );
     const [shellType, setShellType] = useState(schedule?.shell_type ?? 'sh');
+    const [allReplicas, setAllReplicas] = useState(schedule?.all_replicas ?? false);
     const [enabled, setEnabled] = useState(schedule?.enabled ?? true);
     const [saving, setSaving] = useState(false);
 
@@ -98,6 +99,7 @@ function ScheduleForm({ service, schedule, defaultServiceName, onClose }: Schedu
                 command: command.trim(),
                 service_name: container.trim() || null,
                 shell_type: shellType,
+                ...(service.deploy_mode === 'swarm' ? { all_replicas: allReplicas } : {}),
                 enabled,
             },
             {
@@ -165,6 +167,17 @@ function ScheduleForm({ service, schedule, defaultServiceName, onClose }: Schedu
                         className={INPUT_CLS}
                     />
                 </Field>
+                {service.deploy_mode === 'swarm' && container.trim() && (
+                    <div className="flex items-center justify-between gap-3 rounded-md border border-input bg-card px-3 py-2.5">
+                        <div className="flex flex-col gap-0.5">
+                            <span className="text-xs font-medium text-foreground">All replicas</span>
+                            <span className="text-[11px] leading-snug text-muted-foreground">
+                                Run in every running task on every node, not just the first.
+                            </span>
+                        </div>
+                        <Switch aria-label="All replicas" checked={allReplicas} onCheckedChange={setAllReplicas} />
+                    </div>
+                )}
                 <div className="flex items-center justify-between gap-3 rounded-md border border-input bg-card px-3 py-2.5">
                     <div className="flex flex-col gap-0.5">
                         <span className="text-xs font-medium text-foreground">Enabled</span>

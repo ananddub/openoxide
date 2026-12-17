@@ -5,6 +5,7 @@ import type { LiveContainer } from '../shared/liveContainers';
 import { ServiceIcon } from '../shared/ServiceIcon';
 import { SearchSelect, type SearchSelectOption } from '../ui/search-select';
 import { LogViewer } from './LogViewer';
+import { loadSwarmTasks, type SwarmTask, taskSlot } from './swarm/api';
 
 interface LoggedService {
     id: number;
@@ -14,6 +15,7 @@ interface LoggedService {
     compose_yaml: string | null;
     repo_url?: string | null;
     source_type?: string | null;
+    deploy_mode?: 'standalone' | 'swarm';
 }
 
 const ICON_BTN =
@@ -71,6 +73,25 @@ export function ServiceLogViewer({
     const [missing, setMissing] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const container = selected.value;
+    // A Swarm service's logs are gathered from every node; one replica can be picked out of them.
+    const swarm = service.deploy_mode === 'swarm' && service.kind !== 'compose';
+    const [replica, setReplica] = useState('');
+    const [replicas, setReplicas] = useState<SwarmTask[]>([]);
+    useEffect(() => {
+        if (!swarm) return;
+        let live = true;
+        const read = () =>
+            void loadSwarmTasks(service.id).then((result) => {
+                if (live && result.ok)
+                    setReplicas(result.data.filter((t) => t.desired_state.toLowerCase() === 'running'));
+            });
+        read();
+        const timer = setInterval(read, 15000);
+        return () => {
+            live = false;
+            clearInterval(timer);
+        };
+    }, [swarm, service.id]);
 
     const options = containerOptions(service, containers ?? []);
     // A choice stays listed while its container is being recreated or the server is unreachable.
@@ -85,7 +106,10 @@ export function ServiceLogViewer({
         const request = new AbortController();
         inFlight.current = request;
         try {
-            const query = container === ALL ? '' : `?${new URLSearchParams({ container })}`;
+            const params = new URLSearchParams();
+            if (container !== ALL) params.set('container', container);
+            if (swarm && replica) params.set('replica', replica);
+            const query = params.size ? `?${params}` : '';
             const res = await fetch(`/services/${service.id}/logs${query}`, {
                 headers: { Accept: 'application/json' },
                 signal: request.signal,
@@ -113,7 +137,7 @@ export function ServiceLogViewer({
                 setLoading(false);
             }
         }
-    }, [service.id, container]);
+    }, [service.id, container, swarm, replica]);
 
     useEffect(() => {
         void fetchLogs();
@@ -166,16 +190,38 @@ export function ServiceLogViewer({
                 )
             }
             filter={
-                service.kind === 'compose' && (
+                swarm ? (
                     <SearchSelect
-                        aria-label="Container"
+                        aria-label="Replica"
                         className="h-8 w-44 rounded-md border-border bg-transparent px-2.5 font-mono text-xs shadow-none hover:bg-muted/60 data-popup-open:bg-muted/60"
+                        searchPlaceholder="Search replicas…"
                         searchable
-                        searchPlaceholder="Search containers…"
-                        value={container}
-                        onValueChange={selectContainer}
-                        options={[ALL_OPTION, ...options, ...(current ? [] : [selected])]}
+                        value={replica}
+                        onValueChange={(value) => {
+                            setLogs('');
+                            setLoading(true);
+                            setReplica(value);
+                        }}
+                        options={[
+                            { value: '', label: 'All replicas', icon: <Boxes className="size-4" /> },
+                            ...replicas.map((task) => ({
+                                value: taskSlot(task),
+                                label: `Replica ${taskSlot(task)} · ${task.node}`,
+                            })),
+                        ]}
                     />
+                ) : (
+                    service.kind === 'compose' && (
+                        <SearchSelect
+                            aria-label="Container"
+                            className="h-8 w-44 rounded-md border-border bg-transparent px-2.5 font-mono text-xs shadow-none hover:bg-muted/60 data-popup-open:bg-muted/60"
+                            searchable
+                            searchPlaceholder="Search containers…"
+                            value={container}
+                            onValueChange={selectContainer}
+                            options={[ALL_OPTION, ...options, ...(current ? [] : [selected])]}
+                        />
+                    )
                 )
             }
             actions={

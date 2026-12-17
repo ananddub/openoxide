@@ -43,6 +43,7 @@ import {
 import { type CSSProperties, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { describeCron } from '../../lib/cron';
+import { swarmBadge } from './swarm/types';
 import { cn } from '../../lib/utils';
 import { ServiceIcon, type ServiceIconSource } from '../shared/ServiceIcon';
 import {
@@ -72,6 +73,8 @@ interface ServiceNodeData extends Record<string, unknown> {
     icon: ServiceIconSource;
     composeService: string | null;
     stackStatus: string;
+    /** Set for Swarm services: replica count and where tasks may be placed. */
+    swarm?: { replicas: string; placement: string };
 }
 
 function Uptime({ since }: { since: number }) {
@@ -134,6 +137,15 @@ function ServiceNode({ data, selected }: NodeProps<Node<ServiceNodeData>>) {
                     <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5">
                             <p className="truncate text-[13.5px] font-bold text-foreground">{data.name}</p>
+                            {data.swarm && (
+                                <span
+                                    className="shrink-0 rounded bg-primary/10 px-1.5 py-px font-mono text-[10px] font-medium text-primary"
+                                    title={`Swarm · ${data.swarm.placement}`}
+                                    data-testid="swarm-badge"
+                                >
+                                    {data.swarm.replicas}
+                                </span>
+                            )}
                         </div>
                         <p className="mt-0.5 truncate font-mono text-[10px] text-muted-foreground" title={image}>
                             {image}
@@ -511,6 +523,7 @@ function buildGraph(
                 icon: parsed.length > 0 ? { kind: 'compose', name: s.name, image: s.image } : service,
                 composeService: parsed.length > 0 ? s.name : null,
                 stackStatus: service.status,
+                swarm: service.deploy_mode === 'swarm' && parsed.length === 0 ? swarmBadge(service) : undefined,
             },
         });
         dependsOn.filter((d) => names.has(d)).forEach((d) => link(d, s.name));

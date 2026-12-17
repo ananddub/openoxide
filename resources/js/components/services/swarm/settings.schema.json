@@ -1,0 +1,60 @@
+{
+    "mode": { "Replicated": { "Replicas": 3 } },
+    "placement": {
+        "Constraints": ["node.role==worker"],
+        "Preferences": [{ "Spread": { "SpreadDescriptor": "node.labels.zone" } }],
+        "MaxReplicas": 2,
+        "Platforms": [{ "Architecture": "amd64", "OS": "linux" }]
+    },
+    "update_config": {
+        "Parallelism": 2,
+        "Delay": 1,
+        "FailureAction": "pause",
+        "Monitor": 2,
+        "MaxFailureRatio": 0.25,
+        "Order": "stop-first"
+    },
+    "rollback_config": {
+        "Parallelism": 1,
+        "Delay": 1,
+        "FailureAction": "pause",
+        "Monitor": 2,
+        "MaxFailureRatio": 0.25,
+        "Order": "stop-first"
+    },
+    "restart_policy": {
+        "Condition": "on-failure",
+        "Delay": 5,
+        "MaxAttempts": 4,
+        "Window": 9
+    },
+    "healthcheck": {
+        "Test": ["CMD", "true"],
+        "Interval": 1000000000,
+        "Timeout": 2000000000,
+        "StartPeriod": 3000000000,
+        "Retries": 5
+    },
+    "labels": { "a": "b" },
+    "networks": [{ "Target": "n", "Aliases": ["x"], "DriverOpts": { "k": "v" } }],
+    "stop_grace_period": 1,
+    "endpoint_spec": {
+        "Mode": "vip",
+        "Ports": [
+            {
+                "Protocol": "udp",
+                "TargetPort": 1,
+                "PublishedPort": 2,
+                "PublishMode": "host"
+            }
+        ]
+    },
+    "log_driver": { "Name": "local", "Options": { "a": "b" } },
+    "ulimits": [{ "Name": "nofile", "Soft": 1, "Hard": 2 }],
+    "resources": {
+        "Limits": { "NanoCPUs": 1, "MemoryBytes": 7000000 },
+        "Reservations": { "NanoCPUs": 1, "MemoryBytes": 7000000 }
+    },
+    "pinned_node": "n1",
+    "detach_default_network": true
+}

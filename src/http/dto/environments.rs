@@ -67,7 +67,13 @@ pub struct EnvironmentView {
     pub project_id: u64,
     pub name: String,
     pub description: Option<String>,
-    pub env_vars: Option<String>,
+    pub has_env_vars: bool,
+}
+
+/// Env vars never travel with the page; `environment_variables::show` serves them on demand.
+#[derive(Serialize)]
+pub struct EnvironmentSecrets {
+    pub env_vars: String,
 }
 
 impl From<Environment> for EnvironmentView {
@@ -77,7 +83,10 @@ impl From<Environment> for EnvironmentView {
             project_id: environment.project_id,
             name: environment.name,
             description: environment.description,
-            env_vars: environment.env_vars_encrypted.as_ref().map(|value| value.to_string()),
+            has_env_vars: environment
+                .env_vars_encrypted
+                .as_ref()
+                .is_some_and(|value| !value.to_string().is_empty()),
         }
     }
 }

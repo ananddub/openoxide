@@ -10,18 +10,20 @@ import {
     CircleOff,
     Cpu,
     FileText,
+    FileCode2,
     Folder,
     HardDrive,
     HeartPulse,
     Layers,
     Lock,
     Network,
-    Pencil,
     Plus,
     Radio,
     RotateCw,
     Server,
     Settings2,
+    Tag,
+    Timer,
     Terminal,
     Trash2,
 } from 'lucide-react';
@@ -33,11 +35,16 @@ import { FormErrors } from '../shared/FormErrors';
 import { Button } from '../ui/button';
 import { Checkbox } from '../ui/checkbox';
 import { SearchSelect, type SearchSelectOption } from '../ui/search-select';
-import { SettingsSheet, SheetField, SheetGroup } from './SettingsSheet';
+import { SwitchRow } from '../shared/SheetFields';
+import { ItemList, ItemRow, SettingsSheet, SheetField } from './SettingsSheet';
+import { NumberStepper, PresetChips } from './swarm/fields';
+import { useSwarmOptions } from './swarm/useSwarmOptions';
+import { ResourceChoices } from './swarm/SwarmSectionForms';
 import {
     baseUpdatePayload,
     type EnvironmentItem,
     INPUT_CLS,
+    isLibsql,
     type ServerItem,
     type ServiceDetail,
     type ServiceMountItem,
@@ -46,6 +53,19 @@ import {
     type ServiceSecurityItem,
     TEXTAREA_CLS,
 } from './types';
+
+const cpuValue = (raw: string) => (raw.trim() === '' || Number.isNaN(Number(raw)) ? undefined : Number(raw));
+
+/** Docker-style memory string ("512m", "1g") to MiB; undefined when empty or unparseable. */
+const memValue = (raw: string) => {
+    const match = raw
+        .trim()
+        .toLowerCase()
+        .match(/^(\d+(?:\.\d+)?)\s*(b|k|kb|ki|kib|m|mb|mi|mib|g|gb|gi|gib)?$/);
+    if (!match) return undefined;
+    const factor = { b: 1 / 1048576, k: 1 / 1024, m: 1, g: 1024 }[(match[2] ?? 'b')[0] as 'b' | 'k' | 'm' | 'g'];
+    return Math.round(Number(match[1]) * factor * 1e6) / 1e6;
+};
 
 const PRESETS = [
     {
@@ -219,6 +239,12 @@ export function AdvancedTab({
     const [memLimit, setMemLimit] = useState(service.memory_limit || '');
     const [memRes, setMemRes] = useState(service.memory_reservation || '');
     const [savingResources, setSavingResources] = useState(false);
+    const [customResources, setCustomResources] = useState(false);
+    const resourcesPlan = customResources
+        ? 'custom'
+        : !cpuLimit && !memLimit && !memRes
+          ? 'default'
+          : (PRESETS.find((p) => p.cpu === cpuLimit && p.mem === memLimit && !memRes)?.id ?? 'custom');
 
     // Networking
     const [customNetworks, setCustomNetworks] = useState(service.custom_networks || '');
@@ -240,6 +266,7 @@ export function AdvancedTab({
         setCpuLimit(service.cpu_limit || '');
         setMemLimit(service.memory_limit || '');
         setMemRes(service.memory_reservation || '');
+        setCustomResources(false);
         setCustomNetworks(service.custom_networks || '');
         setPullImages(service.pull_images);
         setRestartPolicy(service.restart_policy || 'unless-stopped');
@@ -256,6 +283,12 @@ export function AdvancedTab({
 
     const isApp = service.kind === 'app';
     const isCompose = service.kind === 'compose';
+    const onSwarm = service.deploy_mode === 'swarm' && !isCompose && !isLibsql(service);
+    const swarm = useSwarmOptions(
+        service.id,
+        onSwarm,
+        service.kind === 'database' || mounts.some((mount) => mount.mount_type === 'volume'),
+    );
     const isStack = service.compose_type?.toUpperCase() === 'STACK';
 
     const visit = (busy: (value: boolean) => void, done?: () => void) => {
@@ -491,150 +524,131 @@ export function AdvancedTab({
                         </Button>
                     }
                 >
-                    <SheetGroup
-                        title={isCompose ? 'Deployment command' : 'Container command'}
-                        description={
+                    <SheetField
+                        label={isCompose ? (isStack ? 'Extra deploy flags' : 'Custom command') : 'Start command'}
+                        hint={
                             isCompose
                                 ? isStack
-                                    ? 'Deployed to Swarm with docker stack deploy.'
-                                    : 'Deployed with docker compose up.'
-                                : isApp
-                                  ? 'Override how the container starts and what it watches.'
-                                  : 'Override how the container starts.'
+                                    ? 'Added to docker stack deploy. The compose file, --prune and --with-registry-auth are always set.'
+                                    : 'Replaces up -d --remove-orphans. Written after docker compose; project, file and env file are set for you.'
+                                : "Leave blank for the image's default. Not run by a shell."
                         }
                     >
-                        <div className="flex flex-col gap-4">
-                            <SheetField
-                                label={
-                                    isCompose ? (isStack ? 'Extra deploy flags' : 'Custom command') : 'Start command'
-                                }
-                                hint={
-                                    isCompose
-                                        ? isStack
-                                            ? 'Added to docker stack deploy. The compose file, --prune and --with-registry-auth are always set.'
-                                            : 'Replaces up -d --remove-orphans. Written after docker compose; project, file and env file are set for you.'
-                                        : "Leave blank for the image's default. Not run by a shell."
-                                }
-                            >
-                                <input
-                                    placeholder={
-                                        isCompose
-                                            ? isStack
-                                                ? '--resolve-image always'
-                                                : 'up -d --force-recreate'
-                                            : 'node server.js'
-                                    }
-                                    value={startCommand}
-                                    onChange={(e) => setStartCommand(e.target.value)}
-                                    className={cn(INPUT_CLS, 'font-mono')}
+                        <input
+                            placeholder={
+                                isCompose
+                                    ? isStack
+                                        ? '--resolve-image always'
+                                        : 'up -d --force-recreate'
+                                    : 'node server.js'
+                            }
+                            value={startCommand}
+                            onChange={(e) => setStartCommand(e.target.value)}
+                            className={cn(INPUT_CLS, 'font-mono')}
+                        />
+                    </SheetField>
+                    {!isCompose && (
+                        <SheetField label="Command arguments">
+                            <input
+                                placeholder="--port 3000"
+                                value={commandArgs}
+                                onChange={(e) => setCommandArgs(e.target.value)}
+                                className={cn(INPUT_CLS, 'font-mono')}
+                            />
+                        </SheetField>
+                    )}
+                    {isApp && (
+                        <SheetField label="Watch paths" hint="Comma-separated paths that trigger a rebuild on push.">
+                            <input
+                                placeholder="src, package.json"
+                                value={watchPaths}
+                                onChange={(e) => setWatchPaths(e.target.value)}
+                                className={cn(INPUT_CLS, 'font-mono')}
+                            />
+                        </SheetField>
+                    )}
+                    {(isApp || isCompose) && (
+                        <>
+                            <SheetField label="Target server">
+                                <SearchSelect
+                                    searchable
+                                    aria-label="Target server"
+                                    searchPlaceholder="Search servers…"
+                                    value={serverId}
+                                    onValueChange={setServerId}
+                                    options={[
+                                        {
+                                            value: 'none',
+                                            label: 'No server',
+                                            icon: <Server className="size-4 shrink-0 text-muted-foreground" />,
+                                        },
+                                        ...servers.map((s) => ({
+                                            value: String(s.id),
+                                            label: s.name,
+                                            detail: s.host,
+                                            icon: <ServerOptionIcon server={s} />,
+                                        })),
+                                    ]}
                                 />
                             </SheetField>
-                            {!isCompose && (
-                                <SheetField label="Command arguments">
-                                    <input
-                                        placeholder="--port 3000"
-                                        value={commandArgs}
-                                        onChange={(e) => setCommandArgs(e.target.value)}
-                                        className={cn(INPUT_CLS, 'font-mono')}
-                                    />
-                                </SheetField>
-                            )}
-                            {isCompose && !isStack && (
-                                <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-foreground">
-                                    <Checkbox checked={pullImages} onCheckedChange={(c) => setPullImages(Boolean(c))} />
-                                    Pull latest images on deploy (ignored with a custom command)
-                                </label>
-                            )}
-                            {isApp && (
-                                <>
-                                    <SheetField
-                                        label="Watch paths"
-                                        hint="Comma-separated paths that trigger a rebuild on push."
-                                    >
-                                        <input
-                                            placeholder="src, package.json"
-                                            value={watchPaths}
-                                            onChange={(e) => setWatchPaths(e.target.value)}
-                                            className={cn(INPUT_CLS, 'font-mono')}
-                                        />
-                                    </SheetField>
-                                    <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-foreground">
-                                        <Checkbox
-                                            checked={submodules}
-                                            onCheckedChange={(c) => setSubmodules(Boolean(c))}
-                                        />
-                                        Enable git submodules during build
-                                    </label>
-                                </>
-                            )}
-                            {(isApp || isCompose) && (
-                                <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-foreground">
-                                    <Checkbox checked={autoDeploy} onCheckedChange={(c) => setAutoDeploy(Boolean(c))} />
-                                    Auto-deploy on push
-                                </label>
-                            )}
-                        </div>
-                    </SheetGroup>
+                            <SheetField
+                                label="Environment"
+                                hint={
+                                    isCompose
+                                        ? 'Changing the server does not stop containers on the old one.'
+                                        : undefined
+                                }
+                            >
+                                <SearchSelect
+                                    searchable
+                                    aria-label="Environment"
+                                    searchPlaceholder="Search environments…"
+                                    value={envId}
+                                    onValueChange={setEnvId}
+                                    options={[
+                                        {
+                                            value: 'none',
+                                            label: 'Default',
+                                            icon: <Layers className="size-4 text-muted-foreground" />,
+                                        },
+                                        ...environments.map((env) => ({
+                                            value: String(env.id),
+                                            label: env.name,
+                                            icon: <Layers className="size-4 text-muted-foreground" />,
+                                        })),
+                                    ]}
+                                />
+                            </SheetField>
+                        </>
+                    )}
+                    {isCompose && !isStack && (
+                        <SwitchRow
+                            label="Pull latest images"
+                            hint="On every deploy. Ignored with a custom command."
+                            checked={pullImages}
+                            onChange={setPullImages}
+                        />
+                    )}
+                    {isApp && (
+                        <SwitchRow
+                            label="Git submodules"
+                            hint="Fetch submodules during the build."
+                            checked={submodules}
+                            onChange={setSubmodules}
+                        />
+                    )}
                     {(isApp || isCompose) && (
-                        <SheetGroup
-                            title="Target placement"
-                            description={
-                                isCompose
-                                    ? 'Server and environment for this stack. Changing the server does not stop containers on the old one.'
-                                    : 'Server and environment this service belongs to.'
-                            }
-                        >
-                            <div className="grid gap-4 sm:grid-cols-2">
-                                <SheetField label="Target server">
-                                    <SearchSelect
-                                        searchable
-                                        aria-label="Target server"
-                                        searchPlaceholder="Search servers…"
-                                        value={serverId}
-                                        onValueChange={setServerId}
-                                        options={[
-                                            {
-                                                value: 'none',
-                                                label: 'No server',
-                                                icon: <Server className="size-4 shrink-0 text-muted-foreground" />,
-                                            },
-                                            ...servers.map((s) => ({
-                                                value: String(s.id),
-                                                label: s.name,
-                                                detail: s.host,
-                                                icon: <ServerOptionIcon server={s} />,
-                                            })),
-                                        ]}
-                                    />
-                                </SheetField>
-                                <SheetField label="Environment">
-                                    <SearchSelect
-                                        searchable
-                                        aria-label="Environment"
-                                        searchPlaceholder="Search environments…"
-                                        value={envId}
-                                        onValueChange={setEnvId}
-                                        options={[
-                                            {
-                                                value: 'none',
-                                                label: 'Default',
-                                                icon: <Layers className="size-4 text-muted-foreground" />,
-                                            },
-                                            ...environments.map((env) => ({
-                                                value: String(env.id),
-                                                label: env.name,
-                                                icon: <Layers className="size-4 text-muted-foreground" />,
-                                            })),
-                                        ]}
-                                    />
-                                </SheetField>
-                            </div>
-                        </SheetGroup>
+                        <SwitchRow
+                            label="Auto-deploy"
+                            hint="Deploy automatically on every push."
+                            checked={autoDeploy}
+                            onChange={setAutoDeploy}
+                        />
                     )}
                 </SettingsSheet>
 
-                {/* 2. Ports */}
-                {isApp && (
+                {/* 2. Ports. Swarm services publish through Endpoint & Ports instead. */}
+                {isApp && !onSwarm && (
                     <SettingsSheet
                         title="Ports"
                         description="Expose additional container ports on the host"
@@ -648,103 +662,87 @@ export function AdvancedTab({
                         }
                     >
                         <FormErrors errors={errors} />
-                        <SheetGroup title={editingPort ? 'Edit Port Mapping' : 'New Port Mapping'}>
-                            <div className="grid grid-cols-2 gap-3">
-                                <SheetField label="Published Port">
-                                    <input
-                                        type="number"
-                                        value={pubPort}
-                                        onChange={(e) => setPubPort(e.target.value)}
-                                        placeholder="8080"
-                                        className={cn(INPUT_CLS, 'font-mono')}
-                                    />
-                                </SheetField>
-                                <SheetField label="Target Port">
-                                    <input
-                                        type="number"
-                                        value={targetPort}
-                                        onChange={(e) => setTargetPort(e.target.value)}
-                                        placeholder="3000"
-                                        className={cn(INPUT_CLS, 'font-mono')}
-                                    />
-                                </SheetField>
-                                <SheetField label="Protocol">
-                                    <SearchSelect
-                                        aria-label="Protocol"
-                                        value={protocol}
-                                        onValueChange={setProtocol}
-                                        options={[
-                                            {
-                                                value: 'TCP',
-                                                label: 'TCP',
-                                                icon: <Network className="size-4 text-muted-foreground" />,
-                                            },
-                                            {
-                                                value: 'UDP',
-                                                label: 'UDP',
-                                                icon: <Radio className="size-4 text-muted-foreground" />,
-                                            },
-                                        ]}
-                                    />
-                                </SheetField>
-                            </div>
+                        <div className="grid grid-cols-2 gap-3">
+                            <SheetField label="Published port">
+                                <NumberStepper
+                                    label="Published port"
+                                    min={1}
+                                    max={65535}
+                                    value={pubPort === '' ? undefined : Number(pubPort)}
+                                    onChange={(n) => setPubPort(n === undefined ? '' : String(n))}
+                                    placeholder="8080"
+                                />
+                                <PresetChips
+                                    label="Published port presets"
+                                    value={Number(pubPort) || undefined}
+                                    presets={[{ value: 80 }, { value: 443 }, { value: 3000 }, { value: 8080 }]}
+                                    onPick={(n) => setPubPort(String(n))}
+                                />
+                            </SheetField>
+                            <SheetField label="Target port">
+                                <NumberStepper
+                                    label="Target port"
+                                    min={1}
+                                    max={65535}
+                                    value={targetPort === '' ? undefined : Number(targetPort)}
+                                    onChange={(n) => setTargetPort(n === undefined ? '' : String(n))}
+                                    placeholder="3000"
+                                />
+                            </SheetField>
+                        </div>
+                        <SheetField label="Protocol">
+                            <SearchSelect
+                                aria-label="Protocol"
+                                value={protocol}
+                                onValueChange={setProtocol}
+                                options={[
+                                    {
+                                        value: 'TCP',
+                                        label: 'TCP',
+                                        icon: <Network className="size-4 text-muted-foreground" />,
+                                    },
+                                    {
+                                        value: 'UDP',
+                                        label: 'UDP',
+                                        icon: <Radio className="size-4 text-muted-foreground" />,
+                                    },
+                                ]}
+                            />
+                        </SheetField>
+                        <div className="flex items-center gap-2">
                             <Button
                                 type="button"
                                 onClick={addPort}
                                 disabled={savingPort}
-                                className="mt-2 h-8 w-fit gap-1.5 text-xs"
+                                className="h-8 gap-1.5 text-xs"
                             >
                                 {editingPort ? <Check className="size-3.5" /> : <Plus className="size-3.5" />}{' '}
-                                {editingPort ? 'Save Changes' : 'New Port'}
+                                {editingPort ? 'Save changes' : 'Add port'}
                             </Button>
                             {editingPort && (
                                 <Button type="button" variant="ghost" onClick={cancelPortEdit} className="h-8 text-xs">
                                     Cancel
                                 </Button>
                             )}
-                        </SheetGroup>
-
-                        <SheetGroup title="Configured Ports">
-                            {ports.length === 0 ? (
-                                <p className="text-xs text-muted-foreground">No extra ports published.</p>
-                            ) : (
-                                <div className="divide-y divide-border rounded-lg border border-border">
-                                    {ports.map((p) => (
-                                        <div key={p.id} className="flex items-center justify-between px-3 py-2 text-xs">
-                                            <span className="font-mono text-foreground">
-                                                {p.published_port} → {p.target_port} ({p.protocol})
-                                            </span>
-                                            <div className="flex shrink-0 items-center">
-                                                <Button
-                                                    type="button"
-                                                    variant="ghost"
-                                                    size="icon"
-                                                    aria-label="Edit port"
-                                                    onClick={() => editPort(p)}
-                                                    className="size-7 shrink-0 text-muted-foreground"
-                                                >
-                                                    <Pencil className="size-3.5" />
-                                                </Button>
-                                                <Button
-                                                    type="button"
-                                                    variant="ghost"
-                                                    size="icon"
-                                                    onClick={() =>
-                                                        router.delete(`/service-ports/${p.id}`, {
-                                                            preserveScroll: true,
-                                                            preserveState: true,
-                                                        })
-                                                    }
-                                                    className="size-7 text-muted-foreground hover:text-destructive"
-                                                >
-                                                    <Trash2 className="size-3.5" />
-                                                </Button>
-                                            </div>
-                                        </div>
-                                    ))}
-                                </div>
-                            )}
-                        </SheetGroup>
+                        </div>
+                        <ItemList label="Published ports" empty="No extra ports published." count={ports.length}>
+                            {ports.map((p) => (
+                                <ItemRow
+                                    key={p.id}
+                                    primary={`${p.published_port} → ${p.target_port}`}
+                                    secondary={p.protocol}
+                                    editLabel="Edit port"
+                                    deleteLabel="Delete port"
+                                    onEdit={() => editPort(p)}
+                                    onDelete={() =>
+                                        router.delete(`/service-ports/${p.id}`, {
+                                            preserveScroll: true,
+                                            preserveState: true,
+                                        })
+                                    }
+                                />
+                            ))}
+                        </ItemList>
                     </SettingsSheet>
                 )}
 
@@ -766,160 +764,120 @@ export function AdvancedTab({
                     }
                 >
                     <FormErrors errors={errors} />
-                    <SheetGroup title={editingMount ? 'Edit Mount' : 'New Mount'}>
-                        <div className="flex flex-col gap-3">
-                            {!isCompose && (
-                                <SheetField label="Mount Type">
-                                    <OptionSelect
-                                        value={mountType}
-                                        onChange={setMountType}
-                                        options={[
-                                            {
-                                                value: 'volume',
-                                                label: 'Named Volume',
-                                                icon: <HardDrive className="size-4 text-muted-foreground" />,
-                                            },
-                                            {
-                                                value: 'bind',
-                                                label: 'Host Bind Path',
-                                                icon: <Folder className="size-4 text-muted-foreground" />,
-                                            },
-                                            {
-                                                value: 'file',
-                                                label: 'Inline Config File',
-                                                icon: <FileText className="size-4 text-muted-foreground" />,
-                                            },
-                                        ]}
-                                    />
-                                </SheetField>
-                            )}
-                            <SheetField
-                                label={
-                                    isCompose || mountType === 'file'
-                                        ? 'File Name'
-                                        : mountType === 'volume'
-                                          ? 'Volume Name'
-                                          : 'Host Path'
-                                }
-                                hint={
-                                    isCompose
-                                        ? `Mount it in the compose file from /opt/openoxide/compose/${service.id}/files/<name>.`
-                                        : undefined
-                                }
-                            >
-                                <input
-                                    value={mountSource}
-                                    onChange={(e) => setMountSource(e.target.value)}
-                                    placeholder={
-                                        isCompose || mountType === 'file'
-                                            ? 'app.conf'
-                                            : mountType === 'volume'
-                                              ? 'app_data'
-                                              : '/var/data'
-                                    }
-                                    className={cn(INPUT_CLS, 'font-mono')}
-                                />
-                            </SheetField>
-                            {!isCompose && (
-                                <SheetField label="Container Target Path">
-                                    <input
-                                        value={mountTarget}
-                                        onChange={(e) => setMountTarget(e.target.value)}
-                                        placeholder="/app/data"
-                                        className={cn(INPUT_CLS, 'font-mono')}
-                                    />
-                                </SheetField>
-                            )}
-                            {(isCompose || mountType === 'file') && (
-                                <SheetField label="File Content">
-                                    <textarea
-                                        rows={4}
-                                        value={mountContent}
-                                        onChange={(e) => setMountContent(e.target.value)}
-                                        className={cn(TEXTAREA_CLS, 'font-mono text-xs')}
-                                    />
-                                </SheetField>
-                            )}
-                            {!isCompose && (
-                                <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-foreground">
-                                    <Checkbox
-                                        checked={mountReadOnly}
-                                        onCheckedChange={(c) => setMountReadOnly(Boolean(c))}
-                                    />
-                                    Read-only mount
-                                </label>
-                            )}
-                            <Button
-                                type="button"
-                                onClick={addMount}
-                                disabled={savingMount}
-                                className="h-8 w-fit gap-1.5 text-xs"
-                            >
-                                {editingMount ? <Check className="size-3.5" /> : <Plus className="size-3.5" />}{' '}
-                                {editingMount ? 'Save Changes' : 'New Mount'}
+                    {!isCompose && (
+                        <SheetField label="Mount type">
+                            <OptionSelect
+                                value={mountType}
+                                onChange={setMountType}
+                                options={[
+                                    {
+                                        value: 'volume',
+                                        label: 'Named volume',
+                                        icon: <HardDrive className="size-4 text-muted-foreground" />,
+                                    },
+                                    {
+                                        value: 'bind',
+                                        label: 'Host bind path',
+                                        icon: <Folder className="size-4 text-muted-foreground" />,
+                                    },
+                                    {
+                                        value: 'file',
+                                        label: 'Inline config file',
+                                        icon: <FileText className="size-4 text-muted-foreground" />,
+                                    },
+                                ]}
+                            />
+                        </SheetField>
+                    )}
+                    <SheetField
+                        label={
+                            isCompose || mountType === 'file'
+                                ? 'File name'
+                                : mountType === 'volume'
+                                  ? 'Volume name'
+                                  : 'Host path'
+                        }
+                        hint={
+                            isCompose
+                                ? `Mount it in the compose file from /opt/openoxide/compose/${service.id}/files/<name>.`
+                                : undefined
+                        }
+                    >
+                        <input
+                            value={mountSource}
+                            onChange={(e) => setMountSource(e.target.value)}
+                            placeholder={
+                                isCompose || mountType === 'file'
+                                    ? 'app.conf'
+                                    : mountType === 'volume'
+                                      ? 'app_data'
+                                      : '/var/data'
+                            }
+                            className={cn(INPUT_CLS, 'font-mono')}
+                        />
+                    </SheetField>
+                    {!isCompose && (
+                        <SheetField label="Container path">
+                            <input
+                                value={mountTarget}
+                                onChange={(e) => setMountTarget(e.target.value)}
+                                placeholder="/app/data"
+                                className={cn(INPUT_CLS, 'font-mono')}
+                            />
+                        </SheetField>
+                    )}
+                    {(isCompose || mountType === 'file') && (
+                        <SheetField label="File content">
+                            <textarea
+                                rows={4}
+                                value={mountContent}
+                                onChange={(e) => setMountContent(e.target.value)}
+                                className={cn(TEXTAREA_CLS, 'font-mono text-xs')}
+                            />
+                        </SheetField>
+                    )}
+                    {!isCompose && (
+                        <SwitchRow
+                            label="Read-only"
+                            hint="The container can read but not write."
+                            checked={mountReadOnly}
+                            onChange={setMountReadOnly}
+                        />
+                    )}
+                    <div className="flex items-center gap-2">
+                        <Button type="button" onClick={addMount} disabled={savingMount} className="h-8 gap-1.5 text-xs">
+                            {editingMount ? <Check className="size-3.5" /> : <Plus className="size-3.5" />}{' '}
+                            {editingMount ? 'Save changes' : 'Add mount'}
+                        </Button>
+                        {editingMount && (
+                            <Button type="button" variant="ghost" onClick={cancelMountEdit} className="h-8 text-xs">
+                                Cancel
                             </Button>
-                            {editingMount && (
-                                <Button type="button" variant="ghost" onClick={cancelMountEdit} className="h-8 text-xs">
-                                    Cancel
-                                </Button>
-                            )}
-                        </div>
-                    </SheetGroup>
-
-                    <SheetGroup title="Configured Mounts">
-                        {mounts.length === 0 ? (
-                            <p className="text-xs text-muted-foreground">No volumes or mounts attached.</p>
-                        ) : (
-                            <div className="divide-y divide-border rounded-lg border border-border">
-                                {mounts.map((m) => (
-                                    <div
-                                        key={m.id}
-                                        className="flex items-center justify-between gap-2 px-3 py-2 text-xs"
-                                    >
-                                        <div className="min-w-0">
-                                            <div className="truncate font-mono text-foreground">
-                                                {m.source} → {m.target}
-                                            </div>
-                                            <div className="text-[11px] text-muted-foreground">
-                                                {m.mount_type}
-                                                {m.read_only ? ' · read-only' : ''}
-                                            </div>
-                                        </div>
-                                        <div className="flex shrink-0 items-center">
-                                            <Button
-                                                type="button"
-                                                variant="ghost"
-                                                size="icon"
-                                                aria-label="Edit mount"
-                                                onClick={() => editMount(m)}
-                                                className="size-7 shrink-0 text-muted-foreground"
-                                            >
-                                                <Pencil className="size-3.5" />
-                                            </Button>
-                                            <Button
-                                                type="button"
-                                                variant="ghost"
-                                                size="icon"
-                                                aria-label="Delete mount"
-                                                onClick={() =>
-                                                    confirm(
-                                                        `Remove the mount at ${m.target}? It applies on the next deploy.`,
-                                                    ) &&
-                                                    router.delete(`/service-mounts/${m.id}`, {
-                                                        preserveScroll: true,
-                                                        preserveState: true,
-                                                    })
-                                                }
-                                                className="size-7 shrink-0 text-muted-foreground hover:text-destructive"
-                                            >
-                                                <Trash2 className="size-3.5" />
-                                            </Button>
-                                        </div>
-                                    </div>
-                                ))}
-                            </div>
                         )}
-                    </SheetGroup>
+                    </div>
+                    <ItemList
+                        label={isCompose ? 'Files' : 'Mounts'}
+                        empty={isCompose ? 'No config files yet.' : 'No volumes or mounts attached.'}
+                        count={mounts.length}
+                    >
+                        {mounts.map((m) => (
+                            <ItemRow
+                                key={m.id}
+                                primary={`${m.source} → ${m.target}`}
+                                secondary={`${m.mount_type}${m.read_only ? ' · read-only' : ''}`}
+                                editLabel="Edit mount"
+                                deleteLabel="Delete mount"
+                                onEdit={() => editMount(m)}
+                                onDelete={() =>
+                                    confirm(`Remove the mount at ${m.target}? It applies on the next deploy.`) &&
+                                    router.delete(`/service-mounts/${m.id}`, {
+                                        preserveScroll: true,
+                                        preserveState: true,
+                                    })
+                                }
+                            />
+                        ))}
+                    </ItemList>
                 </SettingsSheet>
 
                 {/* 4. Redirects */}
@@ -937,93 +895,67 @@ export function AdvancedTab({
                         }
                     >
                         <FormErrors errors={errors} />
-                        <SheetGroup title={editingRedirect ? 'Edit Redirect Rule' : 'New Redirect Rule'}>
-                            <div className="flex flex-col gap-3">
-                                <SheetField label="Regex Pattern">
-                                    <input
-                                        value={regex}
-                                        onChange={(e) => setRegex(e.target.value)}
-                                        placeholder="^/old/(.*)"
-                                        className={cn(INPUT_CLS, 'font-mono')}
-                                    />
-                                </SheetField>
-                                <SheetField label="Replacement">
-                                    <input
-                                        value={replacement}
-                                        onChange={(e) => setReplacement(e.target.value)}
-                                        placeholder="/new/$1"
-                                        className={cn(INPUT_CLS, 'font-mono')}
-                                    />
-                                </SheetField>
-                                <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-foreground">
-                                    <Checkbox checked={permanent} onCheckedChange={(c) => setPermanent(Boolean(c))} />
-                                    Permanent (301)
-                                </label>
+                        <SheetField label="Regex pattern">
+                            <input
+                                value={regex}
+                                onChange={(e) => setRegex(e.target.value)}
+                                placeholder="^/old/(.*)"
+                                className={cn(INPUT_CLS, 'font-mono')}
+                            />
+                        </SheetField>
+                        <SheetField label="Replacement">
+                            <input
+                                value={replacement}
+                                onChange={(e) => setReplacement(e.target.value)}
+                                placeholder="/new/$1"
+                                className={cn(INPUT_CLS, 'font-mono')}
+                            />
+                        </SheetField>
+                        <SwitchRow
+                            label="Permanent redirect"
+                            hint="Respond with 301 instead of 302."
+                            checked={permanent}
+                            onChange={setPermanent}
+                        />
+                        <div className="flex items-center gap-2">
+                            <Button
+                                type="button"
+                                onClick={addRedirect}
+                                disabled={savingRedirect}
+                                className="h-8 gap-1.5 text-xs"
+                            >
+                                {editingRedirect ? <Check className="size-3.5" /> : <Plus className="size-3.5" />}{' '}
+                                {editingRedirect ? 'Save changes' : 'Add redirect'}
+                            </Button>
+                            {editingRedirect && (
                                 <Button
                                     type="button"
-                                    onClick={addRedirect}
-                                    disabled={savingRedirect}
-                                    className="h-8 w-fit gap-1.5 text-xs"
+                                    variant="ghost"
+                                    onClick={cancelRedirectEdit}
+                                    className="h-8 text-xs"
                                 >
-                                    {editingRedirect ? <Check className="size-3.5" /> : <Plus className="size-3.5" />}{' '}
-                                    {editingRedirect ? 'Save Changes' : 'New Redirect'}
+                                    Cancel
                                 </Button>
-                                {editingRedirect && (
-                                    <Button
-                                        type="button"
-                                        variant="ghost"
-                                        onClick={cancelRedirectEdit}
-                                        className="h-8 text-xs"
-                                    >
-                                        Cancel
-                                    </Button>
-                                )}
-                            </div>
-                        </SheetGroup>
-                        <SheetGroup title="Active Redirects">
-                            {redirects.length === 0 ? (
-                                <p className="text-xs text-muted-foreground">No redirects configured.</p>
-                            ) : (
-                                <div className="divide-y divide-border rounded-lg border border-border">
-                                    {redirects.map((r) => (
-                                        <div
-                                            key={r.id}
-                                            className="flex items-center justify-between gap-2 px-3 py-2 text-xs"
-                                        >
-                                            <span className="truncate font-mono text-foreground">
-                                                {r.regex} → {r.replacement} ({r.permanent ? '301' : '302'})
-                                            </span>
-                                            <div className="flex shrink-0 items-center">
-                                                <Button
-                                                    type="button"
-                                                    variant="ghost"
-                                                    size="icon"
-                                                    aria-label="Edit redirect"
-                                                    onClick={() => editRedirect(r)}
-                                                    className="size-7 shrink-0 text-muted-foreground"
-                                                >
-                                                    <Pencil className="size-3.5" />
-                                                </Button>
-                                                <Button
-                                                    type="button"
-                                                    variant="ghost"
-                                                    size="icon"
-                                                    onClick={() =>
-                                                        router.delete(`/service-redirects/${r.id}`, {
-                                                            preserveScroll: true,
-                                                            preserveState: true,
-                                                        })
-                                                    }
-                                                    className="size-7 shrink-0 text-muted-foreground hover:text-destructive"
-                                                >
-                                                    <Trash2 className="size-3.5" />
-                                                </Button>
-                                            </div>
-                                        </div>
-                                    ))}
-                                </div>
                             )}
-                        </SheetGroup>
+                        </div>
+                        <ItemList label="Redirects" empty="No redirects configured." count={redirects.length}>
+                            {redirects.map((r) => (
+                                <ItemRow
+                                    key={r.id}
+                                    primary={`${r.regex} → ${r.replacement}`}
+                                    secondary={r.permanent ? '301 permanent' : '302 temporary'}
+                                    editLabel="Edit redirect"
+                                    deleteLabel="Delete redirect"
+                                    onEdit={() => editRedirect(r)}
+                                    onDelete={() =>
+                                        router.delete(`/service-redirects/${r.id}`, {
+                                            preserveScroll: true,
+                                            preserveState: true,
+                                        })
+                                    }
+                                />
+                            ))}
+                        </ItemList>
                     </SettingsSheet>
                 )}
 
@@ -1042,184 +974,65 @@ export function AdvancedTab({
                         }
                     >
                         <FormErrors errors={errors} />
-                        <SheetGroup title={editingUser ? 'Edit User' : 'New User'}>
-                            <div className="grid gap-3 sm:grid-cols-2">
-                                <SheetField label="Username">
-                                    <input
-                                        value={username}
-                                        autoComplete="off"
-                                        onChange={(e) => setUsername(e.target.value)}
-                                        className={INPUT_CLS}
-                                    />
-                                </SheetField>
-                                <SheetField label="Password">
-                                    <input
-                                        type="password"
-                                        value={password}
-                                        autoComplete="new-password"
-                                        onChange={(e) => setPassword(e.target.value)}
-                                        className={INPUT_CLS}
-                                    />
-                                </SheetField>
-                            </div>
+                        <SheetField label="Username">
+                            <input
+                                value={username}
+                                autoComplete="off"
+                                onChange={(e) => setUsername(e.target.value)}
+                                className={INPUT_CLS}
+                            />
+                        </SheetField>
+                        <SheetField
+                            label="Password"
+                            hint={editingUser ? 'Enter a new password to replace it.' : undefined}
+                        >
+                            <input
+                                type="password"
+                                value={password}
+                                autoComplete="new-password"
+                                onChange={(e) => setPassword(e.target.value)}
+                                className={INPUT_CLS}
+                            />
+                        </SheetField>
+                        <div className="flex items-center gap-2">
                             <Button
                                 type="button"
                                 onClick={addUser}
                                 disabled={savingRuntime}
-                                className="h-8 w-fit gap-1.5 text-xs"
+                                className="h-8 gap-1.5 text-xs"
                             >
                                 {editingUser ? <Check className="size-3.5" /> : <Plus className="size-3.5" />}{' '}
-                                {editingUser ? 'Save Changes' : 'New User'}
+                                {editingUser ? 'Save changes' : 'Add user'}
                             </Button>
                             {editingUser && (
                                 <Button type="button" variant="ghost" onClick={cancelUserEdit} className="h-8 text-xs">
                                     Cancel
                                 </Button>
                             )}
-                        </SheetGroup>
-                        <SheetGroup title="Users">
-                            {securities.length === 0 ? (
-                                <p className="text-xs text-muted-foreground">No basic auth. Domains are public.</p>
-                            ) : (
-                                <div className="divide-y divide-border rounded-lg border border-border">
-                                    {securities.map((user) => (
-                                        <div
-                                            key={user.id}
-                                            className="flex items-center justify-between px-3 py-2 text-xs"
-                                        >
-                                            <span className="truncate font-mono text-foreground">{user.username}</span>
-                                            <div className="flex shrink-0 items-center">
-                                                <Button
-                                                    type="button"
-                                                    variant="ghost"
-                                                    size="icon"
-                                                    aria-label="Edit user"
-                                                    onClick={() => editUser(user)}
-                                                    className="size-7 shrink-0 text-muted-foreground"
-                                                >
-                                                    <Pencil className="size-3.5" />
-                                                </Button>
-                                                <Button
-                                                    type="button"
-                                                    variant="ghost"
-                                                    size="icon"
-                                                    aria-label={`Remove ${user.username}`}
-                                                    onClick={() =>
-                                                        router.delete(`/service-security/${user.id}`, {
-                                                            preserveScroll: true,
-                                                            preserveState: true,
-                                                        })
-                                                    }
-                                                    className="size-7 shrink-0 text-muted-foreground hover:text-destructive"
-                                                >
-                                                    <Trash2 className="size-3.5" />
-                                                </Button>
-                                            </div>
-                                        </div>
-                                    ))}
-                                </div>
-                            )}
-                        </SheetGroup>
-                    </SettingsSheet>
-                )}
-
-                {/* Healthcheck, restart, logging, labels */}
-                {isApp && (
-                    <SettingsSheet
-                        title="Container Settings"
-                        description="Healthcheck, restart policy, stop grace period, logging and labels"
-                        icon={<HeartPulse className="size-4" />}
-                        footer={
-                            <Button
-                                type="button"
-                                onClick={saveRuntime}
-                                disabled={savingRuntime}
-                                className="h-9 gap-1.5 px-4 text-sm"
-                            >
-                                {savingRuntime ? 'Saving...' : 'Save changes'}
-                            </Button>
-                        }
-                    >
-                        <FormErrors errors={errors} />
-                        <SheetGroup title="Healthcheck">
-                            <SheetField
-                                label="Command"
-                                hint="Run inside the container. Blank keeps the image's own check."
-                            >
-                                <input
-                                    value={healthCommand}
-                                    onChange={(e) => setHealthCommand(e.target.value)}
-                                    placeholder="curl -f http://localhost:3000/health"
-                                    className={cn(INPUT_CLS, 'font-mono')}
+                        </div>
+                        <ItemList label="Users" empty="No basic auth. Domains are public." count={securities.length}>
+                            {securities.map((user) => (
+                                <ItemRow
+                                    key={user.id}
+                                    primary={user.username}
+                                    editLabel="Edit user"
+                                    deleteLabel={`Remove ${user.username}`}
+                                    onEdit={() => editUser(user)}
+                                    onDelete={() =>
+                                        router.delete(`/service-security/${user.id}`, {
+                                            preserveScroll: true,
+                                            preserveState: true,
+                                        })
+                                    }
                                 />
-                            </SheetField>
-                            <div className="grid grid-cols-3 gap-3">
-                                <SheetField label="Interval (s)">
-                                    <input
-                                        type="number"
-                                        min={1}
-                                        value={healthInterval}
-                                        onChange={(e) => setHealthInterval(e.target.value)}
-                                        className={INPUT_CLS}
-                                    />
-                                </SheetField>
-                                <SheetField label="Timeout (s)">
-                                    <input
-                                        type="number"
-                                        min={1}
-                                        value={healthTimeout}
-                                        onChange={(e) => setHealthTimeout(e.target.value)}
-                                        className={INPUT_CLS}
-                                    />
-                                </SheetField>
-                                <SheetField label="Retries">
-                                    <input
-                                        type="number"
-                                        min={1}
-                                        value={healthRetries}
-                                        onChange={(e) => setHealthRetries(e.target.value)}
-                                        className={INPUT_CLS}
-                                    />
-                                </SheetField>
-                            </div>
-                        </SheetGroup>
-                        <SheetGroup title="Lifecycle & logging">
-                            <SheetField label="Restart policy">
-                                <OptionSelect
-                                    value={restartPolicy}
-                                    onChange={setRestartPolicy}
-                                    options={RESTART_POLICIES}
-                                />
-                            </SheetField>
-                            <SheetField label="Stop grace period (s)" hint="How long Docker waits before killing it.">
-                                <input
-                                    type="number"
-                                    min={0}
-                                    value={stopGrace}
-                                    onChange={(e) => setStopGrace(e.target.value)}
-                                    placeholder="10"
-                                    className={INPUT_CLS}
-                                />
-                            </SheetField>
-                            <SheetField label="Log driver">
-                                <OptionSelect value={logDriver} onChange={setLogDriver} options={LOG_DRIVERS} />
-                            </SheetField>
-                        </SheetGroup>
-                        <SheetGroup title="Labels">
-                            <SheetField label="Container labels" hint="One name=value per line.">
-                                <textarea
-                                    rows={4}
-                                    value={labels}
-                                    onChange={(e) => setLabels(e.target.value)}
-                                    className={cn(TEXTAREA_CLS, 'font-mono text-xs')}
-                                />
-                            </SheetField>
-                        </SheetGroup>
+                            ))}
+                        </ItemList>
                     </SettingsSheet>
                 )}
 
                 {/* Resources */}
-                {!isCompose && (
+                {onSwarm && swarm.row('resources')}
+                {!isCompose && !onSwarm && (
                     <>
                         <SettingsSheet
                             title="Resources"
@@ -1236,77 +1049,76 @@ export function AdvancedTab({
                                 </Button>
                             }
                         >
-                            <SheetGroup title="Resource Presets" description="Quick-fill CPU and memory limits.">
-                                <div className="grid grid-cols-2 gap-2">
-                                    {PRESETS.map((p) => {
-                                        const selected = cpuLimit === p.cpu && memLimit === p.mem;
-                                        return (
-                                            <button
-                                                key={p.id}
-                                                type="button"
-                                                onClick={() => {
-                                                    setCpuLimit(p.cpu);
-                                                    setMemLimit(p.mem);
-                                                }}
-                                                className={cn(
-                                                    'flex flex-col rounded-lg border p-3 text-left transition-colors',
-                                                    selected
-                                                        ? 'border-primary/50 bg-primary/[0.08]'
-                                                        : 'border-border/60 hover:bg-muted/30',
-                                                )}
-                                            >
-                                                <div className="flex items-center justify-between">
-                                                    <span className="text-xs font-semibold text-foreground">
-                                                        {p.label}
-                                                    </span>
-                                                    {selected && <Check className="size-3.5 text-primary" />}
-                                                </div>
-                                                <span className="mt-1 font-mono text-[11px] text-muted-foreground">
-                                                    {p.cpu} vCPU · {p.mem}
-                                                </span>
-                                            </button>
-                                        );
-                                    })}
-                                </div>
-                            </SheetGroup>
-
                             <FormErrors errors={errors} />
-                            <SheetGroup title="Limits">
-                                <div className="grid grid-cols-2 gap-3">
-                                    <SheetField label="CPU Limit">
-                                        <input
-                                            value={cpuLimit}
-                                            onChange={(e) => setCpuLimit(e.target.value)}
-                                            placeholder="1.0"
-                                            className={cn(INPUT_CLS, 'font-mono')}
-                                        />
-                                    </SheetField>
-                                    <SheetField label="Memory Limit">
-                                        <input
-                                            value={memLimit}
-                                            onChange={(e) => setMemLimit(e.target.value)}
-                                            placeholder="512m"
-                                            className={cn(INPUT_CLS, 'font-mono')}
-                                        />
-                                    </SheetField>
-                                    <SheetField label="Memory Reservation">
-                                        <input
-                                            value={memRes}
-                                            onChange={(e) => setMemRes(e.target.value)}
-                                            placeholder="128m"
-                                            className={cn(INPUT_CLS, 'font-mono')}
-                                        />
-                                    </SheetField>
-                                </div>
-                            </SheetGroup>
+                            <div className="flex flex-col gap-4">
+                                <ResourceChoices
+                                    selected={resourcesPlan}
+                                    choices={[
+                                        ...PRESETS.map((p) => ({
+                                            id: p.id,
+                                            label: p.label,
+                                            meta: `${p.cpu} vCPU · ${p.mem}`,
+                                        })),
+                                        { id: 'custom', label: 'Custom', meta: 'Set your own' },
+                                        {
+                                            id: 'default',
+                                            label: 'No limits',
+                                            meta: 'Server defaults',
+                                        },
+                                    ]}
+                                    onSelect={(id) => {
+                                        const preset = PRESETS.find((p) => p.id === id);
+                                        setCustomResources(id === 'custom');
+                                        if (id === 'custom') return;
+                                        setCpuLimit(preset?.cpu ?? '');
+                                        setMemLimit(preset?.mem ?? '');
+                                        setMemRes('');
+                                    }}
+                                />
+                                {resourcesPlan === 'custom' && (
+                                    <div className="grid grid-cols-1 gap-4 border-t border-border/50 pt-4 sm:grid-cols-2">
+                                        <SheetField label="CPU limit (cores)">
+                                            <NumberStepper
+                                                label="CPU limit (cores)"
+                                                step={0.25}
+                                                min={0}
+                                                placeholder="0.5"
+                                                value={cpuValue(cpuLimit)}
+                                                onChange={(n) => setCpuLimit(n === undefined ? '' : String(n))}
+                                            />
+                                        </SheetField>
+                                        <SheetField label="Memory limit (MiB)">
+                                            <NumberStepper
+                                                label="Memory limit (MiB)"
+                                                step={64}
+                                                min={6}
+                                                placeholder="512"
+                                                value={memValue(memLimit)}
+                                                onChange={(n) => setMemLimit(n === undefined ? '' : `${n}m`)}
+                                            />
+                                        </SheetField>
+                                        <SheetField label="Memory reservation (MiB)">
+                                            <NumberStepper
+                                                label="Memory reservation (MiB)"
+                                                step={64}
+                                                min={6}
+                                                placeholder="128"
+                                                value={memValue(memRes)}
+                                                onChange={(n) => setMemRes(n === undefined ? '' : `${n}m`)}
+                                            />
+                                        </SheetField>
+                                    </div>
+                                )}
+                            </div>
                         </SettingsSheet>
                     </>
                 )}
 
                 {/* Networks */}
-                {!isCompose && (
+                {onSwarm && swarm.row('networks')}
+                {!isCompose && !onSwarm && (
                     <SettingsSheet
-                        title="Networks"
+                        title="Network"
                         description="Extra Docker networks this container joins"
                         icon={<Activity className="size-4" />}
                         footer={
@@ -1321,21 +1133,239 @@ export function AdvancedTab({
                         }
                     >
                         <FormErrors errors={errors} />
-                        <SheetGroup title="Attached networks">
-                            <SheetField
-                                label="Custom networks"
-                                hint="Comma-separated names of networks that already exist on the server."
-                            >
-                                <input
-                                    value={customNetworks}
-                                    onChange={(e) => setCustomNetworks(e.target.value)}
-                                    placeholder="backend"
-                                    className={cn(INPUT_CLS, 'font-mono')}
-                                />
-                            </SheetField>
-                        </SheetGroup>
+                        <SheetField
+                            label="Custom networks"
+                            hint="Comma-separated names of networks that already exist on the server."
+                        >
+                            <input
+                                value={customNetworks}
+                                onChange={(e) => setCustomNetworks(e.target.value)}
+                                placeholder="backend"
+                                className={cn(INPUT_CLS, 'font-mono')}
+                            />
+                        </SheetField>
                     </SettingsSheet>
                 )}
+
+                {/* Container runtime settings: standalone containers use the forms below, Swarm services the Swarm-backed rows. */}
+                {isApp && !onSwarm && (
+                    <>
+                        <SettingsSheet
+                            title="Restart Policy"
+                            description="When Docker restarts the container"
+                            icon={<RotateCw className="size-4" />}
+                            footer={
+                                <Button
+                                    type="button"
+                                    onClick={saveRuntime}
+                                    disabled={savingRuntime}
+                                    className="h-9 gap-1.5 px-4 text-sm"
+                                >
+                                    {savingRuntime ? 'Saving...' : 'Save changes'}
+                                </Button>
+                            }
+                        >
+                            <FormErrors errors={errors} />
+                            <SheetField label="Restart policy">
+                                <OptionSelect
+                                    value={restartPolicy}
+                                    onChange={setRestartPolicy}
+                                    options={RESTART_POLICIES}
+                                />
+                            </SheetField>
+                        </SettingsSheet>
+                        <SettingsSheet
+                            title="Health Check"
+                            description="Command and timings Docker uses to judge the container healthy"
+                            icon={<HeartPulse className="size-4" />}
+                            footer={
+                                <Button
+                                    type="button"
+                                    onClick={saveRuntime}
+                                    disabled={savingRuntime}
+                                    className="h-9 gap-1.5 px-4 text-sm"
+                                >
+                                    {savingRuntime ? 'Saving...' : 'Save changes'}
+                                </Button>
+                            }
+                        >
+                            <FormErrors errors={errors} />
+
+                            <SheetField
+                                label="Command"
+                                hint="Run inside the container. Blank keeps the image's own check."
+                            >
+                                <input
+                                    value={healthCommand}
+                                    onChange={(e) => setHealthCommand(e.target.value)}
+                                    placeholder="curl -f http://localhost:3000/health"
+                                    className={cn(INPUT_CLS, 'font-mono')}
+                                />
+                                <PresetChips
+                                    label="Healthcheck presets"
+                                    value={healthCommand}
+                                    presets={[
+                                        {
+                                            value: `curl -f http://localhost:${service.port || 3000}/up || exit 1`,
+                                            label: 'HTTP /up',
+                                        },
+                                        {
+                                            value: `curl -f http://localhost:${service.port || 3000}/health || exit 1`,
+                                            label: 'HTTP /health',
+                                        },
+                                        {
+                                            value: 'redis-cli ping | grep -q PONG',
+                                            label: 'Redis ping',
+                                        },
+                                        {
+                                            value: 'pg_isready -U postgres',
+                                            label: 'Postgres ready',
+                                        },
+                                        {
+                                            value: `nc -z localhost ${service.port || 3000} || exit 1`,
+                                            label: 'TCP port',
+                                        },
+                                    ]}
+                                    onPick={setHealthCommand}
+                                />
+                            </SheetField>
+                            <div className="grid grid-cols-3 gap-3">
+                                <SheetField label="Interval (s)">
+                                    <NumberStepper
+                                        step={5}
+                                        label="Interval (s)"
+                                        min={1}
+                                        max={3600}
+                                        value={healthInterval === '' ? undefined : Number(healthInterval)}
+                                        onChange={(n) => setHealthInterval(n === undefined ? '' : String(n))}
+                                        placeholder=""
+                                    />
+                                </SheetField>
+                                <SheetField label="Timeout (s)">
+                                    <NumberStepper
+                                        step={5}
+                                        label="Timeout (s)"
+                                        min={1}
+                                        max={3600}
+                                        value={healthTimeout === '' ? undefined : Number(healthTimeout)}
+                                        onChange={(n) => setHealthTimeout(n === undefined ? '' : String(n))}
+                                        placeholder=""
+                                    />
+                                </SheetField>
+                                <SheetField label="Retries">
+                                    <NumberStepper
+                                        label="Retries"
+                                        min={1}
+                                        max={20}
+                                        value={healthRetries === '' ? undefined : Number(healthRetries)}
+                                        onChange={(n) => setHealthRetries(n === undefined ? '' : String(n))}
+                                        placeholder=""
+                                    />
+                                </SheetField>
+                            </div>
+                        </SettingsSheet>
+                        <SettingsSheet
+                            title="Labels"
+                            description="Name=value labels on the container"
+                            icon={<Tag className="size-4" />}
+                            footer={
+                                <Button
+                                    type="button"
+                                    onClick={saveRuntime}
+                                    disabled={savingRuntime}
+                                    className="h-9 gap-1.5 px-4 text-sm"
+                                >
+                                    {savingRuntime ? 'Saving...' : 'Save changes'}
+                                </Button>
+                            }
+                        >
+                            <FormErrors errors={errors} />
+
+                            <SheetField label="Labels" hint="One name=value per line.">
+                                <textarea
+                                    rows={4}
+                                    value={labels}
+                                    onChange={(e) => setLabels(e.target.value)}
+                                    className={cn(TEXTAREA_CLS, 'font-mono text-xs')}
+                                />
+                            </SheetField>
+                        </SettingsSheet>
+                        <SettingsSheet
+                            title="Log Driver"
+                            description="Where container logs go"
+                            icon={<FileCode2 className="size-4" />}
+                            footer={
+                                <Button
+                                    type="button"
+                                    onClick={saveRuntime}
+                                    disabled={savingRuntime}
+                                    className="h-9 gap-1.5 px-4 text-sm"
+                                >
+                                    {savingRuntime ? 'Saving...' : 'Save changes'}
+                                </Button>
+                            }
+                        >
+                            <FormErrors errors={errors} />
+                            <SheetField label="Log driver">
+                                <OptionSelect value={logDriver} onChange={setLogDriver} options={LOG_DRIVERS} />
+                            </SheetField>
+                        </SettingsSheet>
+                        <SettingsSheet
+                            title="Stop Grace Period"
+                            description="How long Docker waits before killing the container"
+                            icon={<Timer className="size-4" />}
+                            footer={
+                                <Button
+                                    type="button"
+                                    onClick={saveRuntime}
+                                    disabled={savingRuntime}
+                                    className="h-9 gap-1.5 px-4 text-sm"
+                                >
+                                    {savingRuntime ? 'Saving...' : 'Save changes'}
+                                </Button>
+                            }
+                        >
+                            <FormErrors errors={errors} />
+                            <SheetField label="Seconds" hint="Wait between SIGTERM and SIGKILL.">
+                                <NumberStepper
+                                    label="Seconds"
+                                    min={0}
+                                    step={5}
+                                    max={3600}
+                                    value={stopGrace === '' ? undefined : Number(stopGrace)}
+                                    onChange={(n) => setStopGrace(n === undefined ? '' : String(n))}
+                                    placeholder="10"
+                                />
+                                <PresetChips
+                                    label="Stop grace presets"
+                                    value={stopGrace === '' ? undefined : Number(stopGrace)}
+                                    presets={[10, 30, 60, 120].map((n) => ({
+                                        value: n,
+                                        label: `${n}s`,
+                                    }))}
+                                    onPick={(n) => setStopGrace(String(n))}
+                                />
+                            </SheetField>
+                        </SettingsSheet>
+                    </>
+                )}
+                {onSwarm && (
+                    <>
+                        {swarm.row('mode')}
+                        {swarm.row('placement')}
+                        {swarm.row('update_config')}
+                        {swarm.row('rollback_config')}
+                        {swarm.row('endpoint_spec')}
+                        {swarm.row('restart_policy')}
+                        {swarm.row('healthcheck')}
+                        {swarm.row('labels')}
+                        {swarm.row('log_driver')}
+                        {swarm.row('ulimits')}
+                        {swarm.row('stop_grace_period')}
+                        {swarm.row('raw')}
+                    </>
+                )}
+                {swarm.sheet}
 
                 {/* Danger Zone */}
                 <SettingsSheet
@@ -1343,80 +1373,112 @@ export function AdvancedTab({
                     description="Deployment queue actions and permanent deletion"
                     icon={<AlertTriangle className="size-4 text-destructive" />}
                 >
-                    <div className="flex flex-col gap-4">
-                        <div className="flex flex-col justify-between gap-3 rounded-xl bg-muted/20 p-4 sm:flex-row sm:items-center">
-                            <div>
-                                <p className="text-xs font-bold text-foreground">Clear Deployment History</p>
-                                <p className="mt-0.5 text-[11px] text-muted-foreground">
-                                    Remove all past build and deployment records for this service.
+                    <section className="flex flex-col gap-3">
+                        <h4 className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+                            Deployments
+                        </h4>
+                        <div className="flex items-center justify-between gap-4 rounded-xl border border-border bg-card p-4">
+                            <div className="flex min-w-0 flex-col gap-1">
+                                <p className="text-sm font-medium text-foreground">Clear deployment history</p>
+                                <p className="text-[13px] leading-snug text-muted-foreground">
+                                    Remove past build and deployment records, including their logs. The running service
+                                    is not affected.
                                 </p>
                             </div>
                             <Button
                                 type="button"
                                 variant="outline"
+                                size="sm"
                                 onClick={() => {
                                     if (!confirm('Clear deployment history? Past build logs are deleted.')) return;
                                     router.delete(`/services/${service.id}/deployments`, {
                                         preserveScroll: true,
                                     });
                                 }}
-                                className="h-8 shrink-0 px-3 text-xs"
+                                className="shrink-0"
                             >
-                                Clear History
+                                Clear history
                             </Button>
                         </div>
+                    </section>
 
-                        <div className="flex flex-col justify-between gap-3 rounded-xl bg-destructive/5 p-4 sm:flex-row sm:items-center">
-                            <div>
-                                <p className="flex items-center gap-1.5 text-xs font-bold text-destructive">
-                                    <Trash2 className="size-3.5" /> Delete {service.name}
+                    <section className="flex flex-col gap-3">
+                        <h4 className="text-xs font-semibold tracking-wider text-destructive uppercase">
+                            Delete service
+                        </h4>
+                        <div className="flex flex-col gap-4 rounded-xl border border-destructive/30 bg-destructive/5 p-4">
+                            <div className="flex flex-col gap-1">
+                                <p className="text-sm font-medium text-foreground">
+                                    Delete <span className="font-mono">{service.name}</span>
                                 </p>
-                                <p className="mt-0.5 text-[11px] text-muted-foreground">
-                                    Permanently delete this service, its domains, mounts, backups and deployment
-                                    history. Its containers are removed from the server.
+                                <p className="text-[13px] leading-snug text-muted-foreground">
+                                    Permanently removes this service, its domains, mounts, backups and deployment
+                                    history. Its containers are removed from the server. This can’t be undone.
                                 </p>
-                                <label className="mt-2 flex items-center gap-2 text-[11px] text-muted-foreground">
-                                    <Checkbox checked={removeData} onCheckedChange={(v) => setRemoveData(v === true)} />
-                                    Also delete its data (database files and stack volumes)
-                                </label>
                             </div>
+
+                            <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border bg-card p-3">
+                                <Checkbox
+                                    checked={removeData}
+                                    onCheckedChange={(v) => setRemoveData(v === true)}
+                                    className="mt-0.5"
+                                />
+                                <span className="flex flex-col gap-0.5">
+                                    <span className="text-[13px] font-medium text-foreground">
+                                        Also delete its data
+                                    </span>
+                                    <span className="text-xs leading-snug text-muted-foreground">
+                                        Database files and stack volumes are erased too. Leave off to keep them on the
+                                        server.
+                                    </span>
+                                </span>
+                            </label>
+
                             {confirmDelete ? (
-                                <div className="flex shrink-0 items-center gap-2">
-                                    <Button
-                                        type="button"
-                                        variant="ghost"
-                                        size="sm"
-                                        onClick={() => setConfirmDelete(false)}
-                                        className="h-8 text-xs"
-                                    >
-                                        Cancel
-                                    </Button>
-                                    <Button
-                                        type="button"
-                                        variant="destructive"
-                                        size="sm"
-                                        onClick={() =>
-                                            router.delete(
-                                                `/services/${service.id}${removeData ? '?remove_volumes=true' : ''}`,
-                                            )
-                                        }
-                                        className="h-8 text-xs"
-                                    >
-                                        Confirm Delete
-                                    </Button>
+                                <div className="flex flex-col gap-3 border-t border-destructive/20 pt-4">
+                                    <p className="text-[13px] leading-snug font-medium text-destructive">
+                                        {removeData
+                                            ? 'This will delete the service and its data. Are you sure?'
+                                            : 'This will delete the service. Its data stays on the server. Are you sure?'}
+                                    </p>
+                                    <div className="flex justify-end gap-2">
+                                        <Button
+                                            type="button"
+                                            variant="outline"
+                                            size="sm"
+                                            onClick={() => setConfirmDelete(false)}
+                                        >
+                                            Cancel
+                                        </Button>
+                                        <Button
+                                            type="button"
+                                            variant="destructive"
+                                            size="sm"
+                                            onClick={() =>
+                                                router.delete(
+                                                    `/services/${service.id}${removeData ? '?remove_volumes=true' : ''}`,
+                                                )
+                                            }
+                                        >
+                                            <Trash2 className="size-3.5" />
+                                            Confirm delete
+                                        </Button>
+                                    </div>
                                 </div>
                             ) : (
                                 <Button
                                     type="button"
                                     variant="outline"
+                                    size="sm"
                                     onClick={() => setConfirmDelete(true)}
-                                    className="h-8 shrink-0 border-destructive/40 px-3 text-xs font-semibold text-destructive hover:bg-destructive/10"
+                                    className="w-full border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive"
                                 >
-                                    Delete Service
+                                    <Trash2 className="size-3.5" />
+                                    Delete service
                                 </Button>
                             )}
                         </div>
-                    </div>
+                    </section>
                 </SettingsSheet>
             </div>
         </div>

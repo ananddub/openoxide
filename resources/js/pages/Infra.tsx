@@ -25,6 +25,7 @@ import {
     Rocket,
     ScrollText,
     Server as ServerIcon,
+    Trash2,
     TriangleAlert,
     X,
 } from 'lucide-react';
@@ -36,12 +37,19 @@ import { YamlCodeEditor } from '../components/lazy';
 import { LogViewer } from '../components/services/LogViewer';
 import { Button } from '../components/ui/button';
 import { Checkbox } from '../components/ui/checkbox';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../components/ui/dropdown';
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuSeparator,
+    DropdownMenuTrigger,
+} from '../components/ui/dropdown';
 import { SearchSelect } from '../components/ui/search-select';
 import { codeExtensions } from '../lib/codemirror';
 import { ServerOptionIcon } from '../components/OsLogo';
 
 type ProxyStatus = 'not_installed' | 'running' | 'stopped' | 'error';
+type ProxyMode = 'container' | 'swarm_service';
 
 interface ServerItem {
     id: number;
@@ -52,6 +60,8 @@ interface ServerItem {
     is_local?: boolean | null;
     status: 'pending' | 'online' | 'offline';
     proxy_status: ProxyStatus;
+    proxy_mode?: ProxyMode | null;
+    swarm_role?: 'manager' | 'worker' | null;
     proxy_acme_email: string | null;
     proxy_https_enabled: boolean;
     proxy_http_redirect: boolean;
@@ -909,6 +919,7 @@ export default function Infra({
         path: '',
         content: '',
     });
+    const deleteHttp = useHttp<Record<string, never>, { ok: boolean; path: string }>({});
     const createFolderHttp = useHttp<{ path: string }, { ok: boolean; path: string }>({ path: '' });
 
     const loadFileContent = (serverId: number, path: string) => {
@@ -1132,6 +1143,32 @@ export default function Infra({
                 onError: (errors) => fail(firstError(errors, `Failed to save ${path}.`)),
             })
             .catch(() => fail(`Failed to save ${path}.`));
+    };
+
+    const requestDelete = () => {
+        if (!selectedServer || !file || file.readOnly || file.path === STATIC_CONFIG) return;
+        const { id, path } = file;
+        const server = selectedServer;
+        const fail = (message: string) => toast.error(message);
+        setConfirmRequest({
+            title: `Delete ${path}?`,
+            message: `${path} is removed from ${server.name}. Traefik stops serving any routes it defines.`,
+            confirmLabel: 'Delete',
+            destructive: true,
+            onConfirm: () => {
+                deleteHttp
+                    .delete(`/infra/servers/${server.id}/files/content?path=${encodeURIComponent(path)}`, {
+                        onSuccess: () => {
+                            toast.success(`Deleted ${path}`);
+                            const open = tabs.find((tab) => tab.id === id);
+                            if (open) removeTab(open);
+                            if (server.id === openServerId.current) loadFiles(server.id);
+                        },
+                        onError: (errors) => fail(firstError(errors, `Failed to delete ${path}.`)),
+                    })
+                    .catch(() => fail(`Failed to delete ${path}.`));
+            },
+        });
     };
 
     const runProxyAction = (action: 'restart' | 'apply') => {
@@ -1462,11 +1499,21 @@ export default function Infra({
                                                 >
                                                     <RotateCw /> Restart Traefik
                                                 </DropdownMenuItem>
+                                                <DropdownMenuSeparator />
                                                 <DropdownMenuItem onClick={() => setIsLogsOpen(true)}>
                                                     <ScrollText /> View logs
                                                 </DropdownMenuItem>
                                                 {file?.state === 'ready' && (
                                                     <>
+                                                        {!file.readOnly && file.path !== STATIC_CONFIG && (
+                                                            <DropdownMenuItem
+                                                                variant="destructive"
+                                                                disabled={isSaving}
+                                                                onClick={requestDelete}
+                                                            >
+                                                                <Trash2 /> Delete file
+                                                            </DropdownMenuItem>
+                                                        )}
                                                         <p className="max-w-64 px-2 py-1.5 text-[11px] text-muted-foreground">
                                                             {configHint(file.path)}
                                                         </p>

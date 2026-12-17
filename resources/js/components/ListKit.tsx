@@ -615,6 +615,7 @@ export function ConfirmDialog({
     title,
     description,
     confirmLabel = 'Delete',
+    typeToConfirm,
 }: {
     open: boolean;
     onClose: () => void;
@@ -622,7 +623,15 @@ export function ConfirmDialog({
     title: string;
     description: string;
     confirmLabel?: string;
+    /** When set, the confirm button stays disabled until this exact text is typed. */
+    typeToConfirm?: string;
 }) {
+    const [typed, setTyped] = useState('');
+    useEffect(() => {
+        if (!open) setTyped('');
+    }, [open]);
+    const blocked = typeToConfirm !== undefined && typed.trim().toLowerCase() !== typeToConfirm.trim().toLowerCase();
+
     return (
         <DialogPrimitive.Root open={open} onOpenChange={(next) => !next && onClose()}>
             <DialogPrimitive.Portal>
@@ -634,14 +643,36 @@ export function ConfirmDialog({
                     <DialogPrimitive.Description className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
                         {description}
                     </DialogPrimitive.Description>
+                    {typeToConfirm !== undefined && (
+                        <label className="mt-3 block space-y-1.5 text-xs text-muted-foreground">
+                            <span>
+                                Type <span className="font-mono text-foreground">{typeToConfirm}</span> to confirm
+                            </span>
+                            <input
+                                value={typed}
+                                onChange={(event) => setTyped(event.target.value)}
+                                onKeyDown={(event) => {
+                                    if (event.key === 'Enter' && !blocked) {
+                                        event.preventDefault();
+                                        onConfirm();
+                                    }
+                                }}
+                                autoComplete="off"
+                                autoCapitalize="off"
+                                spellCheck={false}
+                                className="h-8 w-full rounded-md border border-input bg-background px-2.5 font-mono text-xs text-foreground outline-none focus:border-foreground/40"
+                            />
+                        </label>
+                    )}
                     <div className="mt-5 flex justify-end gap-2">
                         <DialogPrimitive.Close className="h-8 rounded-md border border-border px-3 text-xs font-medium text-foreground transition-colors hover:bg-secondary">
                             Cancel
                         </DialogPrimitive.Close>
                         <button
                             type="button"
+                            disabled={blocked}
                             onClick={onConfirm}
-                            className="h-8 rounded-md bg-destructive px-3 text-xs font-medium text-destructive-foreground transition-opacity hover:opacity-90"
+                            className="h-8 rounded-md bg-destructive px-3 text-xs font-medium text-destructive-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
                         >
                             {confirmLabel}
                         </button>

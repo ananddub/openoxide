@@ -12,6 +12,10 @@ pub fn routes(route: &mut Router) {
 
     resource!(projects);
     resource!(projects::environments).shallow();
+    route.get(
+        "/environments/{environment}/variables",
+        projects::environment_variables::show,
+    );
     route.patch(
         "/environments/{environment}/variables",
         projects::environment_variables::update,
@@ -34,6 +38,20 @@ pub fn routes(route: &mut Router) {
         .middleware(deploy_limit());
     route.post("/service-bulk-actions", projects::service_bulk_actions::store);
     route.delete("/service-bulk-actions", projects::service_bulk_actions::destroy);
+    route.get("/services/{service}/swarm", projects::service_swarm::show);
+    route.put("/services/{service}/swarm", projects::service_swarm::update);
+    route.patch(
+        "/services/{service}/swarm/{section}",
+        projects::service_swarm::update_section,
+    );
+    route.get("/services/{service}/swarm/tasks", projects::service_swarm_tasks::index);
+    route
+        .post(
+            "/services/{service}/swarm/rollbacks",
+            projects::service_swarm_rollbacks::store,
+        )
+        .middleware(deploy_limit());
+    route.post("/services/{service}/scalings", projects::service_scalings::store);
     route.post("/services/{service}/stop", projects::services::stop);
     route.post("/services/{service}/restart", projects::services::restart);
     route.get("/services/{service}/logs", projects::services::logs);
@@ -47,6 +65,7 @@ pub fn routes(route: &mut Router) {
         .middleware(LimitUploads::megabytes(100));
     route.delete("/services/{service}/drop", projects::service_drops::destroy);
     route.post("/services/{service}/terminal", projects::services::terminal_open);
+    route.get("/services/{service}/secrets", projects::services::secrets);
     route.post("/services/{service}/webhook/rotate", projects::services::rotate_webhook);
     route.delete("/services/{service}/deployments", projects::services::clear_deployments);
 

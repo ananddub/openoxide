@@ -68,6 +68,9 @@ pub struct Schedule {
     /// The container the command runs inside: a compose service of the stack, or the service's
     /// own container. `None` runs on the server itself.
     pub service_name: Option<String>,
+    /// Swarm services only: run in every replica, on every node, instead of the first running task.
+    #[default]
+    pub all_replicas: bool,
     /// Only used when `service_name` targets a container.
     #[default]
     pub shell_type: ScheduleShell,

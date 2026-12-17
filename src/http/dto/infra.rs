@@ -58,3 +58,11 @@ pub struct UpdateProxyConfigInput {
     #[validate(max_length(65536))]
     pub config_yml: Sometimes<Option<String>>,
 }
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct StoreProxyMode {
+    /// `container` or `swarm_service`.
+    #[validate(required)]
+    pub mode: String,
+}

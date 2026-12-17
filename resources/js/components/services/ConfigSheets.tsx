@@ -15,6 +15,7 @@ import { BuildFields, useBuildForm } from './BuildFields';
 import { baseUpdatePayload, INPUT_CLS, type ServerItem, type ServiceDetail } from './types';
 import { copyText } from '../../lib/clipboard';
 import { databaseConnection } from '../../lib/databaseUrl';
+import { fetchServiceSecrets } from '../../lib/serviceSecrets';
 
 export function BuildSettingsSheet({
     service,
@@ -59,10 +60,17 @@ export function BuildSettingsSheet({
     );
 }
 
-function CopyButton({ value, label }: { value: string; label: string }) {
+function CopyButton({ value, load, label }: { value?: string; load?: () => Promise<string>; label: string }) {
     const [copied, setCopied] = useState(false);
     const copy = async () => {
-        if (!(await copyText(value))) return;
+        let text = value;
+        try {
+            text ??= await load?.();
+        } catch {
+            toast.error(`Could not load ${label.toLowerCase()}`);
+            return;
+        }
+        if (!text || !(await copyText(text))) return;
         setCopied(true);
         toast.success(`${label} copied`);
         setTimeout(() => setCopied(false), 1500);
@@ -125,28 +133,52 @@ function InfoRows({ rows }: { rows: { label: string; value: string }[] }) {
     );
 }
 
-export function SecretCredential({ label, value, className }: { label: string; value: string; className?: string }) {
+/** Pass `load` for a value that must stay off the page until the user reveals or copies it. */
+export function SecretCredential({
+    label,
+    value,
+    load,
+    className,
+}: {
+    label: string;
+    value?: string;
+    load?: () => Promise<string>;
+    className?: string;
+}) {
     const [show, setShow] = useState(false);
+    const [loaded, setLoaded] = useState<string | null>(null);
+    const secret = value ?? loaded;
+    const toggle = async () => {
+        if (!show && secret === null && load) {
+            try {
+                setLoaded(await load());
+            } catch {
+                toast.error(`Could not load ${label.toLowerCase()}`);
+                return;
+            }
+        }
+        setShow((v) => !v);
+    };
     return (
         <div className={cn('flex flex-col gap-1.5', className)}>
             <span className="text-xs font-semibold text-foreground">{label}</span>
             <div className="flex items-center gap-1 rounded-lg border border-border bg-muted/20 py-1 pr-1.5 pl-3">
                 <span
                     className="min-w-0 flex-1 truncate font-mono text-xs text-foreground"
-                    title={show ? value : undefined}
+                    title={show ? (secret ?? undefined) : undefined}
                 >
-                    {show ? value : '•'.repeat(24)}
+                    {show ? secret : '•'.repeat(24)}
                 </span>
                 <button
                     type="button"
-                    onClick={() => setShow((v) => !v)}
+                    onClick={toggle}
                     title={show ? 'Hide' : 'Reveal'}
                     aria-label={show ? 'Hide secret' : 'Show secret'}
                     className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
                 >
                     {show ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
                 </button>
-                <CopyButton value={value} label={label} />
+                <CopyButton value={secret ?? value} load={load} label={label} />
             </div>
         </div>
     );
@@ -170,7 +202,6 @@ export function DatabaseCredentialsSheet({
         name: dbName,
         internalHost,
         internalPort,
-        internalUrl,
         externalHost,
         externalHostIsPlaceholder,
         externalUrl,
@@ -179,7 +210,8 @@ export function DatabaseCredentialsSheet({
     } = databaseConnection(service, servers);
 
     const [extPort, setExtPort] = useState(service.external_port ? String(service.external_port) : '');
-    const [newPassword, setNewPassword] = useState(service.db_password || '');
+    // null: untouched, so the saved password is kept and was never sent to this page.
+    const [newPassword, setNewPassword] = useState<string | null>(null);
     const [newUser, setNewUser] = useState(dbUser);
     const [grpcPort, setGrpcPort] = useState(service.external_grpc_port ? String(service.external_grpc_port) : '');
     const [adminPort, setAdminPort] = useState(service.external_admin_port ? String(service.external_admin_port) : '');
@@ -192,7 +224,8 @@ export function DatabaseCredentialsSheet({
 
     useEffect(() => {
         setExtPort(service.external_port ? String(service.external_port) : '');
-        setNewPassword(service.db_password || '');
+        setNewPassword(null);
+        setShowPassword(false);
         setNewUser(dbUser);
         setGrpcPort(service.external_grpc_port ? String(service.external_grpc_port) : '');
         setAdminPort(service.external_admin_port ? String(service.external_admin_port) : '');
@@ -210,7 +243,7 @@ export function DatabaseCredentialsSheet({
             `/services/${service.id}`,
             {
                 ...baseUpdatePayload(service),
-                db_password: newPassword || null,
+                ...(newPassword === null ? {} : { db_password: newPassword || null }),
                 external_port: extPort.trim() ? Number(extPort.trim()) : null,
                 ...(isLibsql
                     ? {
@@ -253,6 +286,23 @@ export function DatabaseCredentialsSheet({
         ...(isRedis || isLibsql ? [] : [{ label: 'Database', value: dbName }]),
     ];
 
+    const savedPassword = async () =>
+        service.has_db_password ? (await fetchServiceSecrets(service.id)).db_password : '';
+    const currentPassword = async () => newPassword ?? (await savedPassword());
+    const urlWithPassword = (key: 'internalUrl' | 'externalUrl') => async () =>
+        databaseConnection(service, servers, await currentPassword())[key] ?? '';
+    const revealPassword = async () => {
+        if (!showPassword && newPassword === null) {
+            try {
+                setNewPassword(await savedPassword());
+            } catch {
+                toast.error('Could not load the password');
+                return;
+            }
+        }
+        setShowPassword((v) => !v);
+    };
+
     const passwordActions = [
         {
             label: 'Generate random password',
@@ -265,13 +315,18 @@ export function DatabaseCredentialsSheet({
         {
             label: showPassword ? 'Hide password' : 'Show password',
             icon: showPassword ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />,
-            onClick: () => setShowPassword((v) => !v),
+            onClick: revealPassword,
         },
         {
             label: 'Copy password',
             icon: <Copy className="size-3.5" />,
             onClick: async () => {
-                if (newPassword && (await copyText(newPassword))) toast.success('Password copied');
+                try {
+                    const password = await currentPassword();
+                    if (password && (await copyText(password))) toast.success('Password copied');
+                } catch {
+                    toast.error('Could not load the password');
+                }
             },
         },
     ];
@@ -304,7 +359,7 @@ export function DatabaseCredentialsSheet({
                     <SheetField
                         label="Password"
                         hint={
-                            newPassword
+                            newPassword || (newPassword === null && service.has_db_password)
                                 ? 'Redeploy after saving to apply a new password.'
                                 : isLibsql
                                   ? 'Empty means no authentication.'
@@ -315,9 +370,15 @@ export function DatabaseCredentialsSheet({
                             <input
                                 type={showPassword ? 'text' : 'password'}
                                 autoComplete="new-password"
-                                value={newPassword}
+                                value={newPassword ?? ''}
                                 onChange={(e) => setNewPassword(e.target.value)}
-                                placeholder={isLibsql ? 'No authentication' : 'Not set'}
+                                placeholder={
+                                    newPassword === null && service.has_db_password
+                                        ? '•'.repeat(12)
+                                        : isLibsql
+                                          ? 'No authentication'
+                                          : 'Not set'
+                                }
                                 className={cn(INPUT_CLS, 'pr-24 font-mono')}
                             />
                             <div className="absolute top-1/2 right-1.5 flex -translate-y-1/2 items-center gap-0.5">
@@ -349,7 +410,7 @@ export function DatabaseCredentialsSheet({
                             <PortTile label="Admin" value={internalAdminPort} />
                         </div>
                     )}
-                    <SecretCredential label="Connection URL" value={internalUrl} />
+                    <SecretCredential label="Connection URL" load={urlWithPassword('internalUrl')} />
                 </div>
             </SheetGroup>
 
@@ -382,7 +443,7 @@ export function DatabaseCredentialsSheet({
                         </p>
                     )}
                     {externalUrl ? (
-                        <SecretCredential label="Connection URL" value={externalUrl} />
+                        <SecretCredential label="Connection URL" load={urlWithPassword('externalUrl')} />
                     ) : (
                         <p className="text-xs text-muted-foreground">Not exposed. Set a port and save to get a URL.</p>
                     )}

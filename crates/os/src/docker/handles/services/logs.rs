@@ -22,6 +22,19 @@ impl<'a> ServiceLogsBuilder<'a> {
         self.args.flag("--follow");
         self
     }
+    pub fn timestamps(mut self) -> Self {
+        self.args.flag("--timestamps");
+        self
+    }
+    pub fn since(mut self, since: impl AsRef<str>) -> Self {
+        self.args.pair("--since", since);
+        self
+    }
+    /// Drops the `service.slot.taskid |` prefix of every line.
+    pub fn no_task_ids(mut self) -> Self {
+        self.args.flag("--no-task-ids");
+        self
+    }
     pub fn tail(mut self, n: impl AsRef<str>) -> Self {
         self.args.pair("--tail", n);
         self

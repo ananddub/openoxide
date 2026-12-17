@@ -163,6 +163,7 @@ async fn an_application_with_a_docker_image_source_runs_the_image(_app: Applicat
 
     assert_eq!(container.image, "nginx:alpine");
     assert_eq!((container.publish.host, container.publish.container), (8080, 8080));
+    assert_eq!(container.publish.host_ip, Some("127.0.0.1"));
     assert_eq!(container.env.get("A").map(String::as_str), Some("1"));
 
     Ok(())
@@ -201,5 +202,17 @@ async fn static_builds_copy_the_publish_directory(_app: Application) -> laravel:
     };
     assert!(build.files.iter().any(|(_, content)| content.contains("COPY dist .")));
 
+    Ok(())
+}
+
+#[laravel::test]
+async fn built_applications_only_publish_on_loopback_behind_traefik(_app: Application) -> laravel::Result<()> {
+    let service = app_service().await?;
+
+    let Ok(DeployPlan::App { container, .. }) = plan_deploy(&service, "", 7) else {
+        panic!("expected an app plan");
+    };
+
+    assert_eq!(container.publish.host_ip, Some("127.0.0.1"));
     Ok(())
 }

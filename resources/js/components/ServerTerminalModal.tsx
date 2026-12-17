@@ -29,6 +29,8 @@ export interface ContainerTarget {
     composeImages?: Record<string, string>;
     /** The compose service to open first. */
     composeService?: string;
+    /** The running tasks of a Swarm service, one shell each; the first is opened. */
+    swarmTasks?: { id: string; label: string }[];
 }
 
 // xterm's default ANSI colors assume a dark background; yellow and white vanish on a light one.
@@ -155,6 +157,8 @@ function TerminalSession({
     const [shell, setShell] = useState<'bash' | 'sh'>('bash');
     const composeServices = container?.composeServices ?? [];
     const [composeService, setComposeService] = useState(container?.composeService ?? composeServices[0]);
+    const swarmTasks = container?.swarmTasks ?? [];
+    const [taskId, setTaskId] = useState(swarmTasks[0]?.id);
     const [status, setStatus] = useState<'connecting' | 'connected' | 'closed' | 'error'>('connecting');
     const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -242,6 +246,7 @@ function TerminalSession({
                         rows: term.rows,
                         shell,
                         service_name: composeService,
+                        task_id: taskId,
                     }),
                 });
                 const json = (await res.json()) as {
@@ -312,7 +317,7 @@ function TerminalSession({
         };
         // Keyed on the id so a page reload handing us a fresh object doesn't drop the session.
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [serverId, containerId, composeService, shell, attempt]);
+    }, [serverId, containerId, composeService, taskId, shell, attempt]);
 
     const state = STATUS[status];
     const ended = status === 'closed' || status === 'error';
@@ -363,6 +368,17 @@ function TerminalSession({
             </SheetHeader>
 
             <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2.5 sm:px-5">
+                {swarmTasks.length > 0 && (
+                    <SearchSelect
+                        aria-label="Replica"
+                        className="h-8 w-56 rounded-md border-border bg-transparent px-2.5 font-mono text-xs shadow-none hover:bg-muted/60 data-popup-open:bg-muted/60"
+                        searchPlaceholder="Search replicas…"
+                        value={taskId}
+                        onValueChange={setTaskId}
+                        searchable
+                        options={swarmTasks.map((task) => ({ value: task.id, label: task.label }))}
+                    />
+                )}
                 {composeServices.length > 0 && (
                     <SearchSelect
                         aria-label="Container"

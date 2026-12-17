@@ -27,16 +27,28 @@ export interface AccountUser {
     created_at: string;
 }
 
-const PRESET_AVATARS = [
-    'https://api.dicebear.com/7.x/bottts/svg?seed=OpenOxide1',
-    'https://api.dicebear.com/7.x/bottts/svg?seed=OpenOxide2',
-    'https://api.dicebear.com/7.x/bottts/svg?seed=OpenOxide3',
-    'https://api.dicebear.com/7.x/bottts/svg?seed=OpenOxide4',
-    'https://api.dicebear.com/7.x/avataaars/svg?seed=Alex',
-    'https://api.dicebear.com/7.x/avataaars/svg?seed=Sarah',
-    'https://api.dicebear.com/7.x/shapes/svg?seed=Shape1',
-    'https://api.dicebear.com/7.x/shapes/svg?seed=Shape2',
+const PRESET_PALETTES: [string, string][] = [
+    ['#6366f1', '#a5b4fc'],
+    ['#0ea5e9', '#7dd3fc'],
+    ['#10b981', '#6ee7b7'],
+    ['#f59e0b', '#fde68a'],
+    ['#ef4444', '#fca5a5'],
+    ['#ec4899', '#f9a8d4'],
+    ['#8b5cf6', '#c4b5fd'],
+    ['#14b8a6', '#99f6e4'],
 ];
+
+/** Local geometric avatars, so choosing one never makes a request to a third-party service. */
+const PRESET_AVATARS = PRESET_PALETTES.map(([base, accent], index) => {
+    const shapes = [
+        `<circle cx="32" cy="26" r="11" fill="${accent}"/><path d="M10 64c2-14 12-22 22-22s20 8 22 22z" fill="${accent}"/>`,
+        `<rect x="18" y="18" width="28" height="28" rx="6" fill="${accent}" transform="rotate(${15 + index * 7} 32 32)"/>`,
+        `<path d="M32 12 52 48H12z" fill="${accent}"/>`,
+        `<circle cx="24" cy="32" r="12" fill="${accent}" opacity=".9"/><circle cx="42" cy="32" r="12" fill="#fff" opacity=".35"/>`,
+    ];
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="${base}"/>${shapes[index % shapes.length]}</svg>`;
+    return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+});
 
 function isSolidColorAvatar(val?: string | null): boolean {
     return !!val && val.startsWith('#');

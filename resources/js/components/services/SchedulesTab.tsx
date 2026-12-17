@@ -44,6 +44,29 @@ function StatusChip({ enabled }: { enabled: boolean }) {
 const cronTitle = (job: ScheduleItem) => `Cron: ${job.cron_expression} (${job.timezone ?? 'UTC'})`;
 const cronText = (job: ScheduleItem) => describeCron(job.cron_expression, job.timezone ?? 'UTC');
 
+function CardStatus({ enabled, status, output }: { enabled: boolean; status: string | null; output?: string | null }) {
+    if (!enabled || !status) {
+        return <StatusChip enabled={enabled} />;
+    }
+
+    return (
+        <span title={output ?? undefined} className="flex min-w-0 shrink-0 items-center gap-1.5">
+            <span
+                aria-hidden
+                className={cn(
+                    'size-1.5 rounded-full',
+                    status === 'succeeded'
+                        ? 'bg-emerald-500'
+                        : status === 'failed'
+                          ? 'bg-red-500'
+                          : 'bg-muted-foreground/40',
+                )}
+            />
+            <span>{status === 'succeeded' ? 'Last run ok' : `Last run ${status}`}</span>
+        </span>
+    );
+}
+
 function LastRun({ status }: { status: string | null }) {
     if (!status) return null;
     const tone = status === 'succeeded' ? 'success' : status === 'failed' ? 'danger' : 'neutral';
@@ -212,8 +235,7 @@ export function SchedulesTab({ service, schedules }: { service: ServiceDetail; s
                                 </span>
                             </CardBody>
                             <CardFooter at={job.updated_at ?? job.created_at}>
-                                <StatusChip enabled={job.enabled} />
-                                <LastRun status={job.last_status} />
+                                <CardStatus enabled={job.enabled} status={job.last_status} output={job.last_output} />
                                 <span title="Runs in" className="min-w-0 truncate">
                                     {job.service_name ?? 'server host'}
                                 </span>

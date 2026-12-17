@@ -72,6 +72,29 @@ function StatusChip({ enabled }: { enabled: boolean }) {
     );
 }
 
+function CardStatus({ enabled, status, output }: { enabled: boolean; status: string | null; output?: string | null }) {
+    if (!enabled || !status) {
+        return <StatusChip enabled={enabled} />;
+    }
+
+    return (
+        <span title={output ?? undefined} className="flex min-w-0 shrink-0 items-center gap-1.5">
+            <span
+                aria-hidden
+                className={cn(
+                    'size-1.5 rounded-full',
+                    status === 'succeeded'
+                        ? 'bg-emerald-500'
+                        : status === 'failed'
+                          ? 'bg-red-500'
+                          : 'bg-muted-foreground/40',
+                )}
+            />
+            <span>{status === 'succeeded' ? 'Last run ok' : `Last run ${status}`}</span>
+        </span>
+    );
+}
+
 function LastRun({ backup }: { backup: ServiceBackupItem }) {
     if (!backup.last_status) {
         return null;
@@ -254,8 +277,7 @@ export function BackupsTab({
                                 </div>
                             </CardBody>
                             <CardFooter at={b.updated_at ?? b.created_at}>
-                                <StatusChip enabled={b.enabled} />
-                                <LastRun backup={b} />
+                                <CardStatus enabled={b.enabled} status={b.last_status} output={b.last_output} />
                             </CardFooter>
                         </ViewCard>
                     ))}

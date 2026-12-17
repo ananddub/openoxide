@@ -1,5 +1,39 @@
 use crate::docker::{DockerOutput, DockerResult, client::DockerCli, core::ArgBuilder};
 
+/// `--update-order` / `--rollback-order`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UpdateOrder {
+    StopFirst,
+    StartFirst,
+}
+
+impl UpdateOrder {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::StopFirst => "stop-first",
+            Self::StartFirst => "start-first",
+        }
+    }
+}
+
+/// `--update-failure-action`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FailureAction {
+    Pause,
+    Continue,
+    Rollback,
+}
+
+impl FailureAction {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Pause => "pause",
+            Self::Continue => "continue",
+            Self::Rollback => "rollback",
+        }
+    }
+}
+
 // Update
 pub struct ServiceUpdateBuilder<'a> {
     cli: &'a DockerCli,
@@ -56,6 +90,90 @@ impl<'a> ServiceUpdateBuilder<'a> {
         self.args.pair("--update-delay", v);
         self
     }
+    pub fn update_order(mut self, order: UpdateOrder) -> Self {
+        self.args.pair("--update-order", order.as_str());
+        self
+    }
+    pub fn update_failure_action(mut self, action: FailureAction) -> Self {
+        self.args.pair("--update-failure-action", action.as_str());
+        self
+    }
+    pub fn rollback_order(mut self, order: UpdateOrder) -> Self {
+        self.args.pair("--rollback-order", order.as_str());
+        self
+    }
+    pub fn rollback_parallelism(mut self, n: u32) -> Self {
+        self.args.pair("--rollback-parallelism", n.to_string());
+        self
+    }
+    pub fn rollback_delay(mut self, v: impl AsRef<str>) -> Self {
+        self.args.pair("--rollback-delay", v);
+        self
+    }
+    pub fn network_add(mut self, network: impl AsRef<str>) -> Self {
+        self.args.pair("--network-add", network);
+        self
+    }
+    pub fn network_rm(mut self, network: impl AsRef<str>) -> Self {
+        self.args.pair("--network-rm", network);
+        self
+    }
+    pub fn constraint_add(mut self, constraint: impl AsRef<str>) -> Self {
+        self.args.pair("--constraint-add", constraint);
+        self
+    }
+    pub fn constraint_rm(mut self, constraint: impl AsRef<str>) -> Self {
+        self.args.pair("--constraint-rm", constraint);
+        self
+    }
+    pub fn limit_cpu(mut self, v: impl AsRef<str>) -> Self {
+        self.args.pair("--limit-cpu", v);
+        self
+    }
+    pub fn reserve_cpu(mut self, v: impl AsRef<str>) -> Self {
+        self.args.pair("--reserve-cpu", v);
+        self
+    }
+    pub fn reserve_memory(mut self, v: impl AsRef<str>) -> Self {
+        self.args.pair("--reserve-memory", v);
+        self
+    }
+    pub fn health_cmd(mut self, v: impl AsRef<str>) -> Self {
+        self.args.pair("--health-cmd", v);
+        self
+    }
+    pub fn health_interval(mut self, v: impl AsRef<str>) -> Self {
+        self.args.pair("--health-interval", v);
+        self
+    }
+    pub fn health_timeout(mut self, v: impl AsRef<str>) -> Self {
+        self.args.pair("--health-timeout", v);
+        self
+    }
+    pub fn health_retries(mut self, n: u32) -> Self {
+        self.args.pair("--health-retries", n.to_string());
+        self
+    }
+    pub fn health_start_period(mut self, v: impl AsRef<str>) -> Self {
+        self.args.pair("--health-start-period", v);
+        self
+    }
+    /// Forward the control node's registry credentials so workers can pull the image.
+    pub fn with_registry_auth(mut self) -> Self {
+        self.args.flag("--with-registry-auth");
+        self
+    }
+    /// Return once the update is accepted instead of waiting for convergence.
+    pub fn detach(mut self) -> Self {
+        self.args.flag("--detach");
+        self
+    }
+    /// The arguments exactly as `docker` receives them, one element per argument.
+    pub fn argv(&self) -> Vec<String> {
+        let mut args = self.args.clone();
+        args.push(&self.name);
+        args.build()
+    }
     pub async fn run(mut self) -> DockerResult<DockerOutput> {
         self.args.push(&self.name);
         self.cli.execute(&self.args).await
@@ -108,6 +226,12 @@ impl<'a> ServiceRollbackBuilder<'a> {
             args: ArgBuilder::cmd(&["service", "rollback"]),
             name: name.into(),
         }
+    }
+
+    /// Return once the rollback is accepted instead of waiting for convergence.
+    pub fn detach(mut self) -> Self {
+        self.args.flag("--detach");
+        self
     }
 
     pub async fn run(mut self) -> DockerResult<DockerOutput> {

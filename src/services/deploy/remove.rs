@@ -22,7 +22,9 @@ pub async fn remove_from_host(
     remove_volumes: bool,
 ) -> Result<Vec<String>, String> {
     let docker = executor.docker(TIMEOUT);
-    if service.kind == ServiceKind::Compose {
+    if service.on_swarm() && service.kind != ServiceKind::Compose {
+        remove_swarm_stack(&docker, service, executor, remove_volumes).await?;
+    } else if service.kind == ServiceKind::Compose {
         remove_compose(&docker, service, remove_volumes).await?;
     } else {
         let name = container_name(service.id);
@@ -49,6 +51,45 @@ pub async fn remove_from_host(
         warnings.push(error);
     }
     Ok(warnings)
+}
+
+/// `stack rm` and the Docker configs the deploy created, waiting for the tasks and network to go.
+async fn remove_swarm_stack(
+    docker: &DockerCli,
+    service: &Service,
+    executor: &ServerExecutor,
+    remove_volumes: bool,
+) -> Result<(), String> {
+    let stack = super::swarm::stack_name(service.id as i64);
+    stack::remove_previous(docker, &stack, &mut DeployLog::new(0, Vec::new())).await?;
+    let configs = docker
+        .configs()
+        .list()
+        .run_json()
+        .await
+        .map_err(|error| format!("listing Docker configs failed: {error}"))?;
+    for config in configs
+        .into_iter()
+        .filter(|config| config.name.starts_with(&format!("{stack}-file-")))
+    {
+        docker
+            .configs()
+            .remove(&config.name)
+            .run()
+            .await
+            .map_err(|error| format!("removing Docker config {} failed: {error}", config.name))?;
+    }
+    let host = executor.command_executor().await?;
+    OsCli::new(&host)
+        .dir_api()
+        .dir(crate::services::swarm_stacks::stack_file(&stack).trim_end_matches("/stack.yml"))
+        .delete()
+        .run()
+        .await
+        .map_err(|error| format!("removing the stack directory failed: {error}"))?;
+    // Node-local volumes are on the pinned node, which this call cannot reach; the caller's file removal covers the manager.
+    let _ = remove_volumes;
+    Ok(())
 }
 
 async fn remove_compose(docker: &DockerCli, service: &Service, remove_volumes: bool) -> Result<(), String> {

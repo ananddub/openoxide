@@ -44,6 +44,7 @@ async fn render_settings(user: &User, initial_tab: &str) -> laravel::Result<Page
             auditLogs => audit_logs,
             auditServices => audit_services,
             initialTab => initial_tab,
+            panelOnSwarm => crate::actions::system_update::swarm_install(),
         },
     ))
 }

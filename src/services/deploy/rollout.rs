@@ -155,9 +155,21 @@ impl Swap {
     const IDLE: u8 = 0;
     const REPLACING: u8 = 1;
     const FIRST: u8 = 2;
+    /// A Swarm service is being updated; cancelling rolls it back.
+    pub(crate) const SWARM_UPDATING: u8 = 3;
+    /// A Swarm stack is being created for the first time; cancelling removes it.
+    pub(crate) const SWARM_FIRST: u8 = 4;
 
     fn set(&self, stage: u8) {
         self.0.store(stage, Ordering::SeqCst);
+    }
+
+    pub(crate) fn mark(&self, stage: u8) {
+        self.set(stage);
+    }
+
+    pub(crate) fn stage(&self) -> u8 {
+        self.0.load(Ordering::SeqCst)
     }
 }
 
@@ -231,6 +243,15 @@ pub(crate) async fn abandon_rollout(
         }
         _ => Ok(None),
     }
+}
+
+/// [`abandon_rollout`] for a plan running on Swarm.
+pub(crate) async fn abandon_swarm(
+    docker: &DockerCli,
+    plan: &super::plan::SwarmPlan,
+    swap: &Swap,
+) -> Result<Option<&'static str>, String> {
+    super::swarm::rollout::abandon(docker, &plan.stack, &plan.service, swap).await
 }
 
 async fn wait_until_ready(docker: &DockerCli, name: &str, log: &mut DeployLog) -> Result<(), String> {

@@ -1,6 +1,6 @@
 use app::jobs::DeployService;
 use app::models::{AuditLog, Deployment, DeploymentStatus, Project, Server, Service, User};
-use laravel::model::create;
+use laravel::model::{create, update};
 use laravel::queue;
 use laravel::testing::prelude::*;
 
@@ -51,6 +51,51 @@ async fn only_an_earlier_successful_deployment_can_be_rolled_back_to(app: Applic
     assert_eq!(rollback.status, DeploymentStatus::Queued);
     let logs = AuditLog::query().filter(AuditLog::user_id.eq(owner.id)).get().await?;
     assert!(logs.iter().any(|l| l.action == "deployment.rolled_back"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_swarm_service_is_rolled_back_by_redeploying_an_earlier_release(app: Application) -> laravel::Result<()> {
+    let owner = user("swarm-rollback@example.com").await?;
+    let server = create!(Server {
+        user_id: owner.id,
+        name: "manager",
+        host: "10.0.0.5",
+    })
+    .await?;
+    let project = create!(Project {
+        user_id: owner.id,
+        name: "shop",
+        slug: "swarm-shop",
+    })
+    .await?;
+    let mut service = create!(Service {
+        project_id: project.id,
+        server_id: Some(server.id),
+        name: "web",
+    })
+    .await?;
+    update!(service {
+        deploy_mode: app::models::DeployMode::Swarm,
+    })
+    .await?;
+    let earlier = succeeded(service.id).await?;
+    succeeded(service.id).await?;
+    let queue = queue::fake();
+
+    app.post(format!("/deployments/{}/rollbacks", earlier.id))
+        .acting_as(&owner)
+        .await
+        .assert_status(302);
+
+    queue.assert_pushed_times::<DeployService>(1);
+    let rollback = Deployment::query()
+        .filter(Deployment::rollback_of_id.eq(Some(earlier.id)))
+        .first()
+        .await?
+        .expect("rollback deployment");
+    assert_eq!(rollback.service_id, service.id);
 
     Ok(())
 }

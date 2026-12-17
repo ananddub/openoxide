@@ -222,7 +222,7 @@ async fn a_new_server_does_not_redirect_all_http_to_https(_app: Application) -> 
     let server = Server::find_or_fail(server.id).await?;
 
     assert!(!server.proxy_http_redirect);
-    let config = render_traefik_config(None, server.proxy_https_enabled, server.proxy_http_redirect);
+    let config = render_traefik_config(None, server.proxy_https_enabled, server.proxy_http_redirect, false);
     assert!(!config.contains("redirections"));
 
     Ok(())
@@ -231,7 +231,7 @@ async fn a_new_server_does_not_redirect_all_http_to_https(_app: Application) -> 
 #[laravel::test]
 async fn a_running_traefik_with_the_generated_global_redirect_is_upgraded(_app: Application) -> laravel::Result<()> {
     let (mut server, mut setup) = live_server().await?;
-    let redirecting: &'static str = render_traefik_config(None, true, true).leak();
+    let redirecting: &'static str = render_traefik_config(None, true, true, false).leak();
 
     let (running, _, commands) = run_step(&mut server, &mut setup, |payload| {
         if payload.contains(".State.Status") {
@@ -291,4 +291,26 @@ async fn the_setup_job_outlasts_its_configured_phases(_app: Application) -> lara
     assert!(timeouts.setup_job() > timeouts.ssh_setup() + timeouts.agent_install());
 
     Ok(())
+}
+
+#[test]
+fn traefik_config_declares_the_acme_resolver_whenever_https_is_on() {
+    let with_email = render_traefik_config(Some("ops@example.com"), true, true, false);
+    assert!(
+        with_email.contains("certificatesResolvers:\n  letsencrypt:"),
+        "{with_email}"
+    );
+    assert!(with_email.contains("email: \"ops@example.com\""), "{with_email}");
+    assert!(
+        with_email.contains("httpChallenge:\n        entryPoint: web"),
+        "{with_email}"
+    );
+    assert!(with_email.contains("redirections:"), "{with_email}");
+
+    let without_email = render_traefik_config(None, true, false, false);
+    assert!(without_email.contains("letsencrypt:"), "{without_email}");
+    assert!(!without_email.contains("email:"), "{without_email}");
+    assert!(!without_email.contains("redirections:"), "{without_email}");
+
+    assert!(!render_traefik_config(Some("ops@example.com"), false, false, false).contains("certificatesResolvers"));
 }

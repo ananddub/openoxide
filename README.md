@@ -100,19 +100,19 @@ flowchart LR
 
 ### One-line install
 
-Needs Docker with the Compose plugin; pulls `dubeyanand/openoxide:latest` and runs `docker compose up -d --wait`:
+Installs OpenOxide on **Docker Swarm** by default (like Dokploy): installs Docker if missing, initializes Swarm, creates the `openoxide-swarm` and `openoxide-internal` overlay networks and deploys the `openoxide-panel` stack (Postgres + panel):
 
 ```sh
 curl -sSL https://raw.githubusercontent.com/ananddub/openoxide/master/install.sh | bash
 ```
 
-Docker is the default on every host, systemd included; pass `--binary` (or set `OPENOXIDE_INSTALL_MODE=binary`) to install the release binary as a systemd service instead. Use `PORT=9000` for another port and `OPENOXIDE_VERSION=v0.1.0` to pin a release. Re-running upgrades in place and keeps your `.env` and data. Open the printed URL (default `http://<your-ip>:8000`) and register the first account.
+Pass `--docker` for plain Docker Compose or `--binary` for the release binary as a systemd service (or set `OPENOXIDE_INSTALL_MODE=docker|binary`); `--sqlite` keeps SQLite instead of Postgres on Swarm. A machine that already runs a Compose or systemd install is upgraded in place in that mode unless you pass `--swarm` (with `--sqlite --migrate-from-compose` to move Compose data over). Use `PORT=9000` for another port and `OPENOXIDE_VERSION=v0.1.0` to pin a release. Re-running upgrades in place and keeps your `.env` and data. Open the printed URL (default `http://<your-ip>:8000`) and register the first account.
 
 ### From a checkout
 
 ```sh
 git clone https://github.com/ananddub/openoxide.git && cd openoxide
-./install.sh                   # Docker; pulls the prebuilt image (never builds from source)
+./install.sh --docker          # Docker Compose; pulls the prebuilt image (never builds from source)
 docker compose up -d           # or skip the script: panel on http://localhost:8000
 ```
 

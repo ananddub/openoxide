@@ -188,6 +188,30 @@ pub struct ServiceInspect {
     pub spec: ServiceSpec,
     #[serde(default, deserialize_with = "deserialize_null_default")]
     pub endpoint: ServiceEndpoint,
+    /// Absent until the service has been updated at least once.
+    #[serde(default)]
+    pub update_status: Option<ServiceUpdateStatus>,
+}
+
+impl ServiceInspect {
+    /// `Spec.TaskTemplate.ForceUpdate`, which only ever changes when a caller bumps it.
+    pub fn force_update(&self) -> u64 {
+        self.spec.task_template["ForceUpdate"].as_u64().unwrap_or(0)
+    }
+}
+
+/// `UpdateStatus` of `docker service inspect`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "PascalCase")]
+pub struct ServiceUpdateStatus {
+    #[serde(default, deserialize_with = "deserialize_null_default")]
+    pub state: String,
+    #[serde(default, deserialize_with = "deserialize_null_default")]
+    pub message: String,
+    #[serde(default, deserialize_with = "deserialize_null_default")]
+    pub started_at: String,
+    #[serde(default, deserialize_with = "deserialize_null_default")]
+    pub completed_at: String,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]

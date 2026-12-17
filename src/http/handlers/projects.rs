@@ -18,6 +18,10 @@ pub mod service_bulk_actions;
 pub mod service_domain_validations;
 pub mod service_drops;
 pub mod service_resources;
+pub mod service_scalings;
+pub mod service_swarm;
+pub mod service_swarm_rollbacks;
+pub mod service_swarm_tasks;
 pub mod services;
 
 use crate::actions;

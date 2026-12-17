@@ -71,7 +71,59 @@ services:
             start_period: 15m
         stop_grace_period: 25s
 
+    registry:
+        image: registry:2
+        ports:
+            - '${OPENOXIDE_DEV_BIND:-0.0.0.0}:${OPENOXIDE_DEV_REGISTRY_PORT:-15000}:5000'
+        volumes:
+            - registry-data:/var/lib/registry
+
+    minio:
+        image: pgsty/minio:latest
+        command: server /data --console-address ':9001'
+        environment:
+            MINIO_ROOT_USER: openoxide
+            MINIO_ROOT_PASSWORD: openoxide-secret
+        ports:
+            - '${OPENOXIDE_DEV_BIND:-0.0.0.0}:${OPENOXIDE_DEV_MINIO_PORT:-19000}:9000'
+            - '${OPENOXIDE_DEV_BIND:-0.0.0.0}:${OPENOXIDE_DEV_MINIO_CONSOLE_PORT:-19001}:9001'
+        volumes:
+            - minio-data:/data
+        healthcheck:
+            test: ['CMD', 'curl', '-fsS', 'http://127.0.0.1:9000/minio/health/live']
+            interval: 5s
+            timeout: 3s
+            retries: 12
+
+    minio-setup:
+        image: bitnamilegacy/minio-client:latest
+        depends_on:
+            minio:
+                condition: service_healthy
+        restart: 'no'
+        entrypoint: >-
+            /bin/sh -c "mc alias set local http://minio:9000 openoxide openoxide-secret &&
+            mc mb --ignore-existing local/openoxide-backups"
+
+    vault:
+        image: hashicorp/vault:latest
+        cap_add:
+            - IPC_LOCK
+        environment:
+            VAULT_DEV_ROOT_TOKEN_ID: dev-root-token
+            VAULT_DEV_LISTEN_ADDRESS: 0.0.0.0:8200
+        ports:
+            - '${OPENOXIDE_DEV_BIND:-0.0.0.0}:${OPENOXIDE_DEV_VAULT_PORT:-18200}:8200'
+
+    mailpit:
+        image: axllent/mailpit:latest
+        ports:
+            - '${OPENOXIDE_DEV_BIND:-0.0.0.0}:${OPENOXIDE_DEV_SMTP_PORT:-11025}:1025'
+            - '${OPENOXIDE_DEV_BIND:-0.0.0.0}:${OPENOXIDE_DEV_MAILPIT_PORT:-18025}:8025'
+
 volumes:
+    registry-data:
+    minio-data:
     panel-target:
     panel-node-modules:
     panel-public:

@@ -46,3 +46,18 @@ impl<'a> NodeUpdateBuilder<'a> {
     }
 }
 crate::impl_builder_opts!(NodeUpdateBuilder);
+
+impl NodeUpdateBuilder<'_> {
+    /// The command as it would be run, for logs and tests.
+    pub fn print(&self) -> String {
+        let mut args = self.args.clone();
+        args.push(&self.node_id);
+        args.preview()
+    }
+}
+
+impl crate::exec::script::IntoCommand for NodeUpdateBuilder<'_> {
+    fn build_str(&self) -> String {
+        self.print()
+    }
+}

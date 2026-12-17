@@ -1,0 +1,24 @@
+version: '3.8'
+services:
+  app:
+    image: registry.example.com:5000/team/app@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+    labels:
+      openoxide.service_id: '42'
+    deploy:
+      mode: replicated
+      replicas: 2
+      update_config:
+        parallelism: 1
+        failure_action: rollback
+        order: start-first
+      rollback_config:
+        parallelism: 1
+        order: start-first
+    networks:
+      openoxide-swarm:
+        aliases:
+        - openoxide-svc-42
+networks:
+  openoxide-swarm:
+    external: true
+    name: openoxide-swarm

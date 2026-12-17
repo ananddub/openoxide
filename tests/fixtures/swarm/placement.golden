@@ -1,0 +1,34 @@
+version: '3.8'
+services:
+  app:
+    image: nginx:1.27
+    labels:
+      openoxide.service_id: '42'
+    deploy:
+      mode: replicated
+      replicas: 2
+      placement:
+        constraints:
+        - node.role == worker
+        - node.labels.zone != a
+        preferences:
+        - spread: node.labels.zone
+        max_replicas_per_node: 1
+        platforms:
+        - architecture: amd64
+          os: linux
+      update_config:
+        parallelism: 1
+        failure_action: rollback
+        order: start-first
+      rollback_config:
+        parallelism: 1
+        order: start-first
+    networks:
+      openoxide-swarm:
+        aliases:
+        - openoxide-svc-42
+networks:
+  openoxide-swarm:
+    external: true
+    name: openoxide-swarm

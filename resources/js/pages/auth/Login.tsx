@@ -1,10 +1,11 @@
-import { Head, Link, useForm } from '@inertiajs/react';
-import { ArrowRight, Loader2, Lock, Mail } from 'lucide-react';
+import { Head, Link, useForm, usePage } from '@inertiajs/react';
 import type { FormEvent } from 'react';
+import { AuthField, AuthInput, PasswordField, SubmitButton } from '../../components/AuthFields';
 import { AuthLayout } from '../../components/AuthLayout';
 import { Checkbox } from '../../components/ui/checkbox';
 
-export default function Login({ canRegister }: { canRegister: boolean }) {
+export default function Login() {
+    const { status } = usePage<{ status?: string | null }>().props;
     const { data, setData, post, processing, errors } = useForm({
         email: '',
         password: '',
@@ -19,87 +20,53 @@ export default function Login({ canRegister }: { canRegister: boolean }) {
     return (
         <>
             <Head title="Sign in" />
-            <AuthLayout title="Welcome back" subtitle="Sign in to your OpenOxide control panel">
-                <form onSubmit={submit} className="space-y-4">
-                    <div>
-                        <label htmlFor="email" className="mb-1.5 block text-[13px] font-medium text-foreground">
-                            Email address
-                        </label>
-                        <div className="relative">
-                            <Mail className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
-                            <input
-                                id="email"
-                                type="email"
-                                autoComplete="email"
-                                value={data.email}
-                                onChange={(e) => setData('email', e.target.value)}
-                                placeholder="you@example.com"
-                                className="h-9 w-full rounded-md border border-input bg-card pr-3 pl-9 text-sm text-foreground placeholder:text-muted-foreground focus:border-ring focus:outline-none"
-                                required
-                                autoFocus
-                            />
-                        </div>
-                        {errors.email && <p className="mt-1.5 text-xs text-danger">{errors.email}</p>}
-                    </div>
+            <AuthLayout title="Sign in" subtitle="Welcome back.">
+                <form onSubmit={submit} className="space-y-3.5">
+                    {status && (
+                        <p role="status" className="text-xs leading-5 text-foreground">
+                            {status}
+                        </p>
+                    )}
+                    <AuthField id="email" label="Email address" error={errors.email}>
+                        <AuthInput
+                            id="email"
+                            type="email"
+                            autoComplete="username"
+                            value={data.email}
+                            onChange={(e) => setData('email', e.target.value)}
+                            placeholder="you@example.com"
+                            error={errors.email}
+                            required
+                            autoFocus
+                        />
+                    </AuthField>
 
-                    <div>
-                        <label htmlFor="password" className="mb-1.5 block text-[13px] font-medium text-foreground">
-                            Password
-                        </label>
-                        <div className="relative">
-                            <Lock className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
-                            <input
-                                id="password"
-                                type="password"
-                                autoComplete="current-password"
-                                value={data.password}
-                                onChange={(e) => setData('password', e.target.value)}
-                                placeholder="••••••••"
-                                className="h-9 w-full rounded-md border border-input bg-card pr-3 pl-9 text-sm text-foreground placeholder:text-muted-foreground focus:border-ring focus:outline-none"
-                                required
-                            />
-                        </div>
-                        {errors.password && <p className="mt-1.5 text-xs text-danger">{errors.password}</p>}
-                    </div>
+                    <PasswordField
+                        id="password"
+                        label="Password"
+                        autoComplete="current-password"
+                        value={data.password}
+                        onChange={(e) => setData('password', e.target.value)}
+                        placeholder="••••••••"
+                        error={errors.password}
+                        required
+                    />
 
-                    <label
-                        onClick={() => setData('remember', !data.remember)}
-                        className="flex cursor-pointer items-center gap-2.5 text-xs text-muted-foreground select-none"
-                    >
-                        <Checkbox checked={data.remember} onCheckedChange={(v) => setData('remember', v)} />
-                        Keep me signed in
-                    </label>
-
-                    <button
-                        type="submit"
-                        disabled={processing}
-                        className="flex h-9 w-full items-center justify-center gap-2 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-50"
-                    >
-                        {processing ? (
-                            <>
-                                <Loader2 className="size-4 animate-spin" />
-                                Signing in...
-                            </>
-                        ) : (
-                            <>
-                                Sign in
-                                <ArrowRight className="size-4" />
-                            </>
-                        )}
-                    </button>
-                </form>
-
-                {canRegister && (
-                    <p className="mt-6 text-center text-xs text-muted-foreground">
-                        Don&apos;t have an account?{' '}
-                        <Link
-                            href="/register"
-                            className="font-medium text-foreground underline-offset-4 hover:underline"
+                    <div className="flex items-center justify-between">
+                        <label
+                            onClick={() => setData('remember', !data.remember)}
+                            className="flex cursor-pointer items-center gap-2.5 text-xs text-muted-foreground select-none"
                         >
-                            Create one
+                            <Checkbox checked={data.remember} onCheckedChange={(v) => setData('remember', v)} />
+                            Keep me signed in
+                        </label>
+                        <Link href="/forgot-password" className="text-xs text-muted-foreground hover:text-foreground">
+                            Forgot password?
                         </Link>
-                    </p>
-                )}
+                    </div>
+
+                    <SubmitButton processing={processing} idle="Sign in" busy="Signing in..." />
+                </form>
             </AuthLayout>
         </>
     );
