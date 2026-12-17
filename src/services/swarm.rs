@@ -570,12 +570,10 @@ pub struct PanelSwarmStatus {
     /// Swarm's update state: `updating`, `completed`, `rollback_started`, `rollback_completed`, `paused`...
     pub update_state: Option<String>,
     pub update_message: Option<String>,
-    /// `postgres` when the stack has a database service, else `sqlite`.
-    pub database: String,
 }
 
 /// Reads `docker service inspect` JSON; `running` counts tasks that are up.
-pub fn panel_status_from(service: &serde_json::Value, running: u32, postgres: bool, name: &str) -> PanelSwarmStatus {
+pub fn panel_status_from(service: &serde_json::Value, running: u32, name: &str) -> PanelSwarmStatus {
     let text = |value: &serde_json::Value| value.as_str().filter(|v| !v.is_empty()).map(str::to_string);
     let image = text(&service["Spec"]["TaskTemplate"]["ContainerSpec"]["Image"]);
     let (reference, digest) = match image.as_deref().and_then(|image| image.split_once('@')) {
@@ -594,12 +592,11 @@ pub fn panel_status_from(service: &serde_json::Value, running: u32, postgres: bo
         replicas_running: running,
         update_state: text(&service["UpdateStatus"]["State"]),
         update_message: text(&service["UpdateStatus"]["Message"]),
-        database: if postgres { "postgres" } else { "sqlite" }.to_string(),
     }
 }
 
 pub async fn panel_status(docker: &DockerCli) -> Result<PanelSwarmStatus, String> {
-    use crate::services::swarm_stacks::{PANEL_DB_SERVICE, PANEL_SERVICE};
+    use crate::services::swarm_stacks::PANEL_SERVICE;
     use os::docker::query::filter::{TaskDesiredState, TaskFilter};
 
     let service = docker
@@ -618,12 +615,10 @@ pub async fn panel_status(docker: &DockerCli) -> Result<PanelSwarmStatus, String
         .iter()
         .filter(|task| task.current_state.starts_with("Running"))
         .count();
-    let postgres = docker.services().inspect_raw(PANEL_DB_SERVICE).await.is_ok();
 
     Ok(panel_status_from(
         &service,
         u32::try_from(running).unwrap_or(u32::MAX),
-        postgres,
         PANEL_SERVICE,
     ))
 }

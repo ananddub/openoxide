@@ -4,7 +4,8 @@ use super::engine::Engine;
 use crate::models::{Service, ServiceKind};
 
 /// Reads `.env` text the way dotenv does: `export ` prefixes, matching quotes around a value and a
-/// ` #` comment after an unquoted one are dropped, so none of them reach the container.
+/// ` #` comment after an unquoted one are dropped, so none of them reach the container. A `\'`
+/// inside single quotes is an apostrophe, which is how vault secrets are written back.
 pub(super) fn parse_env_pairs(env_text: &str) -> BTreeMap<String, String> {
     env_text
         .lines()
@@ -19,7 +20,10 @@ pub(super) fn parse_env_pairs(env_text: &str) -> BTreeMap<String, String> {
 fn env_value(value: &str) -> String {
     for quote in ['"', '\''] {
         if let Some(inner) = value.strip_prefix(quote).and_then(|rest| rest.strip_suffix(quote)) {
-            return inner.to_string();
+            return match quote {
+                '\'' => inner.replace("\\'", "'"),
+                _ => inner.to_string(),
+            };
         }
     }
     match value.find(" #") {

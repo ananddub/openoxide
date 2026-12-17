@@ -35,12 +35,12 @@ async fn references_resolve_from_the_owners_vault(_app: Application) -> laravel:
     let env =
         "A=1\n# ${{vault.gone.x:y}}\nDB=${{vault.gone.x:y}}\nDB=pg://u:${{vault.prod.vault.app/db:password}}@host";
 
-    let (text, secrets) = resolve_references(user.id, env, false).await.unwrap();
-    assert_eq!(text, "A=1\n# ${{vault.gone.x:y}}\nDB=pg://u:p$ss #word's@host");
+    let (text, secrets) = resolve_references(user.id, env).await.unwrap();
+    assert_eq!(text, "A=1\n# ${{vault.gone.x:y}}\nDB='pg://u:p$ss #word\\'s@host'");
     assert_eq!(secrets, ["p$ss #word's"]);
     http.assert_sent(|request| request.has_header("x-vault-token", "root-token"));
 
-    let (text, _) = resolve_references(user.id, "P=\"${{vault.prod.vault.app/db:password}}\"", true)
+    let (text, _) = resolve_references(user.id, "P=\"${{vault.prod.vault.app/db:password}}\"")
         .await
         .unwrap();
     assert_eq!(text, r"P='p$ss #word\'s'");
@@ -68,14 +68,12 @@ async fn unresolvable_references_are_errors(_app: Application) -> laravel::Resul
         (user.id, "${{vault.prod.vault.nope:password}}", "HTTP 404"),
         (user.id, "${{vault.prod.vault.app/db:password", "unterminated"),
     ] {
-        let error = resolve_references(owner, &format!("K={value}"), false)
-            .await
-            .unwrap_err();
+        let error = resolve_references(owner, &format!("K={value}")).await.unwrap_err();
         assert!(error.starts_with("K: ") && error.contains(expected), "{error}");
     }
 
     let unknown = owner_with_vault("unknown@example.com", "KEEPASS").await?;
-    let error = resolve_references(unknown.id, "K=${{vault.prod.vault.a:b}}", false)
+    let error = resolve_references(unknown.id, "K=${{vault.prod.vault.a:b}}")
         .await
         .unwrap_err();
     assert!(error.contains("unsupported"), "{error}");

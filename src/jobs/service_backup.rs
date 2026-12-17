@@ -32,7 +32,11 @@ const SWARM_SERVICE_LABEL: &str = "com.docker.swarm.service.name";
 const TASK_STOP_CHECKS: u32 = 60;
 const TASK_STOP_INTERVAL: Duration = Duration::from_secs(1);
 
+/// How long a crashed transfer's record stays around for `failed` to read.
+const JOURNAL_TTL: Duration = Duration::from_secs(2 * 24 * 60 * 60);
+
 /// What a transfer stopped and has to bring back.
+#[derive(Clone, Serialize, Deserialize)]
 enum Stopped {
     Container(String),
     /// Swarm replaces a stopped task, so its service is scaled to zero instead.
@@ -44,6 +48,32 @@ enum Stopped {
 
 /// History entries kept per rule.
 const KEPT_RUNS: usize = 100;
+
+/// Written before anything is stopped, so a worker that dies mid-transfer leaves a way back.
+struct Journal {
+    key: String,
+    stopped: Vec<Stopped>,
+}
+
+impl Journal {
+    fn new(service_id: u64, volume: &str) -> Self {
+        Self {
+            key: format!("backup-stopped:{service_id}:{volume}"),
+            stopped: Vec::new(),
+        }
+    }
+
+    async fn record(&mut self, item: Stopped) -> Result<(), String> {
+        self.stopped.push(item);
+        cache::put(&self.key, &self.stopped, JOURNAL_TTL)
+            .await
+            .map_err(|e| format!("Could not record what is being stopped: {e}"))
+    }
+}
+
+pub fn lock_owner_key(run_id: &str) -> String {
+    format!("backup-lock-owner:{run_id}")
+}
 
 // Jobs queued before the history table spell the variants capitalised.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
@@ -195,7 +225,7 @@ impl RunServiceBackup {
             Err(_) => false,
         };
         let result = match stops_containers {
-            true => without_deployments(backup.service_id, transferred).await?,
+            true => without_deployments(backup.service_id, &self.run_id, transferred).await?,
             false => transferred.await,
         }
         .map(|(warning, stored)| Outcome {
@@ -208,15 +238,68 @@ impl RunServiceBackup {
         self.record(&backup, result).await
     }
 
-    async fn failed(self, error: &laravel::Error) -> laravel::Result<()> {
+    pub async fn failed(self, error: &laravel::Error) -> laravel::Result<()> {
         let backup = ServiceBackup::query().find_or_fail(self.backup_id).await?;
-        self.record(&backup, Err(error.to_string())).await
+        // The worker died or timed out mid-transfer: containers it stopped stay stopped, and the
+        // service's lock stays held until it expires, unless they are given back here.
+        let error = match self.recover(&backup).await {
+            Ok(()) => error.to_string(),
+            Err(reason) => format!("{error}\nRecovery failed: {reason}"),
+        };
+        self.record(&backup, Err(error)).await
     }
 }
 
 impl RunServiceBackup {
     fn history(&self) -> Condition {
         ServiceBackupRun::service_backup_id.eq(self.backup_id) & ServiceBackupRun::run_id.eq(self.run_id.as_str())
+    }
+
+    /// Starts what an interrupted transfer stopped and frees the service lock it held.
+    async fn recover(&self, backup: &ServiceBackup) -> Result<(), String> {
+        let owner = cache::pull::<String>(&lock_owner_key(&self.run_id))
+            .await
+            .map_err(|e| e.to_string())?;
+        let volume = match ServiceBackupRun::query()
+            .filter(self.history())
+            .first()
+            .await
+            .map_err(|e| e.to_string())?
+            .and_then(|run| run.volume_name)
+        {
+            Some(volume) if self.operation == BackupOperation::Restore => volume,
+            _ => backup.volume_name.clone(),
+        };
+        let journal = Journal::new(backup.service_id, &volume);
+        let stopped = cache::get::<Vec<Stopped>>(&journal.key)
+            .await
+            .map_err(|e| e.to_string())?;
+        let result = match stopped {
+            None => Ok(()),
+            Some(_) => match self.executor(backup).await {
+                Ok(executor) => restart_stopped(&executor, backup.service_id, &volume).await,
+                Err(reason) => Err(reason),
+            },
+        };
+        if let Some(owner) = owner {
+            let lock = cache::restore_lock(&operation_lock(backup.service_id), &owner).map_err(|e| e.to_string())?;
+            lock.release().await.map_err(|e| e.to_string())?;
+        }
+        result
+    }
+
+    async fn executor(&self, backup: &ServiceBackup) -> Result<CommandExecutor, String> {
+        let service = Service::query()
+            .find_or_fail(backup.service_id)
+            .await
+            .map_err(|e| e.to_string())?;
+        let (server, _) = target(backup, None).await.map_err(|e| e.to_string())??;
+        let server = swarm_backup_server(&service, server, false).await?;
+        ServerExecutor::new(&server)
+            .map_err(|e| e.to_string())?
+            .command_executor()
+            .await
+            .map_err(|e| e.to_string())
     }
 
     /// Records the outcome unless a newer run has taken over the backup.
@@ -476,10 +559,14 @@ fn new_key(backup: &ServiceBackup, default_prefix: &str, extension: &str) -> Str
 /// A deployment would recreate the database container in the middle of the copy.
 async fn without_deployments<T>(
     service_id: u64,
+    run_id: &str,
     work: impl Future<Output = Result<T, String>>,
 ) -> laravel::Result<Result<T, String>> {
     let busy = || Err("The service is being deployed or changed. Try again later.".to_string());
-    let result = cache::lock(&operation_lock(service_id), 35.minutes())?
+    let lock = cache::lock(&operation_lock(service_id), 35.minutes())?;
+    // `failed` can only release a lock whose owner it can look up.
+    cache::put(&lock_owner_key(run_id), lock.owner(), JOURNAL_TTL).await?;
+    let result = lock
         .get(async || {
             let deploying = Deployment::query()
                 .filter(Deployment::service_id.eq(service_id) & Deployment::status.is_in(DeploymentStatus::ACTIVE))
@@ -487,9 +574,10 @@ async fn without_deployments<T>(
                 .await?;
             Ok::<_, laravel::Error>(if deploying { busy() } else { work.await })
         })
-        .await?;
+        .await;
+    cache::forget(&lock_owner_key(run_id)).await?;
 
-    Ok(result.unwrap_or_else(busy))
+    Ok(result?.unwrap_or_else(busy))
 }
 
 /// Streams a named volume or database directory to or from S3 on the server behind `executor`.
@@ -565,18 +653,21 @@ pub async fn transfer(
     let cancel = CancellationToken::new();
 
     // Files must not change underneath a process while they are copied or overwritten.
-    let mut stopped: Vec<Stopped> = Vec::new();
+    let mut stopped = Journal::new(service_id, volume);
     let mut result = Ok(());
     for container in users {
         result = match swarm_service(&container.labels) {
             Some(service) => scale_to_zero(&docker, service, &mut stopped).await,
-            None => docker
-                .container(&container.id)
-                .stop()
-                .run()
-                .await
-                .map(|_| stopped.push(Stopped::Container(container.id.clone())))
-                .map_err(|e| e.to_string()),
+            None => match stopped.record(Stopped::Container(container.id.clone())).await {
+                Ok(()) => docker
+                    .container(&container.id)
+                    .stop()
+                    .run()
+                    .await
+                    .map(drop)
+                    .map_err(|e| e.to_string()),
+                Err(e) => Err(e),
+            },
         }
         .map_err(|e| format!("Could not stop a container using {volume}: {e}"));
         if result.is_err() {
@@ -601,6 +692,31 @@ pub async fn transfer(
             Err(_) => Err("The transfer did not finish in time.".to_string()),
         };
     }
+    if let Err(e) = start_again(&docker, std::mem::take(&mut stopped.stopped)).await {
+        result = Err(e);
+    } else {
+        let _ = cache::forget(&stopped.key).await;
+    }
+    result
+}
+
+/// Starts what a transfer of `volume` stopped and never started again, because its worker died.
+pub async fn restart_stopped(executor: &CommandExecutor, service_id: u64, volume: &str) -> Result<(), String> {
+    let journal = Journal::new(service_id, volume);
+    let Some(stopped) = cache::get::<Vec<Stopped>>(&journal.key)
+        .await
+        .map_err(|e| e.to_string())?
+    else {
+        return Ok(());
+    };
+    start_again(&OsCli::new(executor).docker(), stopped).await?;
+    cache::forget(&journal.key).await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Brings back everything a transfer stopped; the last failure is returned after trying them all.
+async fn start_again(docker: &DockerCli, stopped: Vec<Stopped>) -> Result<(), String> {
+    let mut result = Ok(());
     for item in stopped {
         match item {
             Stopped::Container(id) => {
@@ -664,8 +780,9 @@ fn swarm_service(labels: &str) -> Option<&str> {
 
 /// Scales `service` to zero once, noting its replica count first, and waits for its local tasks to
 /// exit.
-async fn scale_to_zero(docker: &DockerCli, service: &str, stopped: &mut Vec<Stopped>) -> Result<(), String> {
+async fn scale_to_zero(docker: &DockerCli, service: &str, stopped: &mut Journal) -> Result<(), String> {
     if stopped
+        .stopped
         .iter()
         .any(|item| matches!(item, Stopped::Service { name, .. } if name == service))
     {
@@ -680,10 +797,12 @@ async fn scale_to_zero(docker: &DockerCli, service: &str, stopped: &mut Vec<Stop
         .and_then(|replicas| u32::try_from(replicas).ok())
         .ok_or_else(|| format!("Swarm service {service} is not replicated, so it cannot be scaled to zero."))?;
     // Recorded before scaling, so a partly applied scale is undone too.
-    stopped.push(Stopped::Service {
-        name: service.to_string(),
-        replicas,
-    });
+    stopped
+        .record(Stopped::Service {
+            name: service.to_string(),
+            replicas,
+        })
+        .await?;
     docker
         .services()
         .scale()

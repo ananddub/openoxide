@@ -366,7 +366,7 @@ impl crate::exec::pipeline::IntoCommand for CloneBuilder<'_> {
 
 impl crate::exec::pipeline::IntoCommand for FetchBuilder<'_> {
     fn build_str(&self) -> String {
-        self.cli.compile_command(&self.args.clone().build())
+        self.cli.compile_command(&self.finalize().build())
     }
 }
 

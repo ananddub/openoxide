@@ -6,25 +6,21 @@ use std::time::Duration;
 
 use app::services::update::Store;
 use app::services::update::runner::Host;
-use app::services::update::swarm::{SwarmDatabase, SwarmHost, SwarmHostSettings};
+use app::services::update::swarm::{SwarmHost, SwarmHostSettings};
 use os::docker::DockerCli;
 
 const OLD: &str = "dubeyanand/openoxide@sha256:0000000000000000000000000000000000000000000000000000000000000001";
 const NEW: &str = "dubeyanand/openoxide@sha256:0000000000000000000000000000000000000000000000000000000000000002";
 
-/// `job` is the state `service ps` reports for the migration job.
-fn fake_docker(dir: &Path, job: &str) -> DockerCli {
+fn fake_docker(dir: &Path) -> DockerCli {
     let script = dir.join("docker");
     let calls = dir.join("calls");
     std::fs::write(
         &script,
         format!(
             "#!/bin/sh\necho \"$@\" >> {calls}\ncase \"$*\" in\n\
-             *\"service ps\"*) echo '{{\"ID\":\"t\",\"CurrentState\":\"{job}\",\"DesiredState\":\"Running\",\"Error\":\"exit 1\"}}' ;;\n\
              *\"service inspect\"*) echo '[{{\"ID\":\"svc\"}}]' ;;\n\
              *\"image inspect\"*) echo '[{{\"Id\":\"sha256:1\"}}]' ;;\n\
-             *\"pg_dump\"*) echo 'CREATE TABLE accounts (id int);' ;;\n\
-             *\" ps \"*|*\" ls \"*) echo 'openoxide-panel_postgres.1.abc' ;;\n\
              esac\n",
             calls = calls.display(),
         ),
@@ -42,14 +38,14 @@ fn calls(dir: &Path) -> Vec<String> {
         .collect()
 }
 
-fn host(dir: &Path, job: &str, image: &str, database: SwarmDatabase) -> SwarmHost {
+fn host(dir: &Path, image: &str) -> SwarmHost {
     let run_dir = dir.join("run");
     std::fs::create_dir_all(&run_dir).unwrap();
     SwarmHost::new(SwarmHostSettings {
-        docker: fake_docker(dir, job),
+        docker: fake_docker(dir),
         store: Store::new(dir.join("updates")),
         run_dir,
-        database,
+        database: dir.join("database.sqlite"),
         image: image.into(),
         current_image: OLD.into(),
         from_version: "v1.0.0".into(),
@@ -61,12 +57,7 @@ fn host(dir: &Path, job: &str, image: &str, database: SwarmDatabase) -> SwarmHos
 #[tokio::test]
 async fn a_release_without_a_digest_is_refused_before_anything_is_touched() {
     let dir = tempfile::tempdir().unwrap();
-    let host = host(
-        dir.path(),
-        "Complete",
-        "dubeyanand/openoxide:latest",
-        SwarmDatabase::Postgres,
-    );
+    let host = host(dir.path(), "dubeyanand/openoxide:latest");
 
     assert!(host.prepare().await.unwrap_err().contains("digest"));
     assert!(calls(dir.path()).is_empty());
@@ -75,7 +66,7 @@ async fn a_release_without_a_digest_is_refused_before_anything_is_touched() {
 #[tokio::test]
 async fn a_pinned_release_is_checked_against_the_panel_service_without_pulling_a_local_image() {
     let dir = tempfile::tempdir().unwrap();
-    let host = host(dir.path(), "Complete", NEW, SwarmDatabase::Postgres);
+    let host = host(dir.path(), NEW);
 
     host.prepare().await.unwrap();
 
@@ -89,52 +80,30 @@ async fn a_pinned_release_is_checked_against_the_panel_service_without_pulling_a
 }
 
 #[tokio::test]
-async fn migrations_run_once_as_a_job_before_the_panel_service_moves() {
+async fn the_update_rolls_only_the_panel_service() {
     let dir = tempfile::tempdir().unwrap();
-    let host = host(dir.path(), "Complete 2 seconds ago", NEW, SwarmDatabase::Postgres);
+    let host = host(dir.path(), NEW);
 
     host.stop().await.unwrap();
     host.migrate().await.unwrap();
     host.activate().await.unwrap();
     host.start().await.unwrap();
 
-    let calls = calls(dir.path());
-    let migrate = calls
-        .iter()
-        .position(|call| {
-            call.contains("service update") && call.contains("openoxide-panel_panel-migrate") && call.contains(NEW)
-        })
-        .expect("the job runs the new image");
-    let roll = calls
-        .iter()
-        .position(|call| {
-            call.contains("service update") && call.ends_with("openoxide-panel_panel") && call.contains(NEW)
-        })
-        .expect("the panel service rolls to the new image");
-    assert!(migrate < roll, "{calls:?}");
-}
-
-#[tokio::test]
-async fn a_failed_migration_job_stops_the_update_with_the_task_error() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = host(dir.path(), "Failed 1 second ago", NEW, SwarmDatabase::Postgres);
-
-    let error = host.migrate().await.unwrap_err();
-
-    assert!(
-        error.contains("Migration failed") && error.contains("exit 1"),
-        "{error}"
-    );
+    let updates: Vec<_> = calls(dir.path())
+        .into_iter()
+        .filter(|call| call.contains("service update"))
+        .collect();
+    assert_eq!(updates.len(), 1, "{updates:?}");
+    assert!(updates[0].ends_with("openoxide-panel_panel") && updates[0].contains(NEW));
 }
 
 #[tokio::test]
 async fn rolling_back_puts_the_previous_image_on_the_service() {
     let dir = tempfile::tempdir().unwrap();
-    let host = host(dir.path(), "Complete", NEW, SwarmDatabase::Postgres);
+    let host = host(dir.path(), NEW);
 
     host.activate().await.unwrap();
-    // The dump is what a backup left; without one a database restore must refuse.
-    assert!(host.restore(true).await.is_err());
+    host.restore(false).await.unwrap();
     host.start().await.unwrap();
 
     let update = calls(dir.path())
@@ -145,47 +114,19 @@ async fn rolling_back_puts_the_previous_image_on_the_service() {
 }
 
 #[tokio::test]
-async fn a_postgres_backup_is_a_private_dump_taken_through_the_database_service() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = host(dir.path(), "Complete", NEW, SwarmDatabase::Postgres);
-
-    host.backup().await.unwrap();
-
-    let dump = dir.path().join("run/backup/database.sql");
-    assert!(
-        std::fs::read_to_string(&dump)
-            .unwrap()
-            .contains("CREATE TABLE accounts")
-    );
-    assert_eq!(std::fs::metadata(&dump).unwrap().permissions().mode() & 0o777, 0o600);
-    let recorded = calls(dir.path());
-    assert!(
-        recorded
-            .iter()
-            .any(|call| call.contains("pg_dump") && call.contains("openoxide")),
-        "{recorded:?}"
-    );
-
-    // A dump exists now, so a restore pipes it back into psql.
-    host.restore(true).await.unwrap();
-    assert!(
-        calls(dir.path())
-            .iter()
-            .any(|call| call.contains("psql") && call.contains("ON_ERROR_STOP=1"))
-    );
-}
-
-#[tokio::test]
-async fn a_sqlite_backup_copies_the_database_file() {
+async fn a_backup_copies_the_database_file_and_a_restore_puts_it_back() {
     let dir = tempfile::tempdir().unwrap();
     let database = dir.path().join("database.sqlite");
     std::fs::write(&database, "accounts\n").unwrap();
-    let host = host(dir.path(), "Complete", NEW, SwarmDatabase::Sqlite(database));
+    let host = host(dir.path(), NEW);
 
     host.backup().await.unwrap();
-
     assert_eq!(
         std::fs::read_to_string(dir.path().join("run/backup/database/database")).unwrap(),
         "accounts\n"
     );
+
+    std::fs::write(&database, "broken\n").unwrap();
+    host.restore(true).await.unwrap();
+    assert_eq!(std::fs::read_to_string(&database).unwrap(), "accounts\n");
 }

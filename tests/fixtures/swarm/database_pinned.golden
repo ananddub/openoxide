@@ -29,3 +29,6 @@ networks:
   openoxide-swarm:
     external: true
     name: openoxide-swarm
+volumes:
+  data:
+    name: data

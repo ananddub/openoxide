@@ -9,6 +9,9 @@ use serde_json::json;
 
 use crate::services::notifications::NotificationChannelConfig;
 
+/// Lettre's own timeout does not cover a server that accepts the connection and never greets.
+const SMTP_LIMIT: Duration = Duration::from_secs(20);
+
 fn filled(value: &Option<String>) -> &str {
     value.as_deref().unwrap_or_default().trim()
 }
@@ -74,9 +77,9 @@ pub async fn probe_smtp(cfg: &NotificationChannelConfig) -> Result<String, Strin
         return Ok(format!("Test email sent via {server} to {recipients}."));
     }
 
-    let connected = smtp_transport(cfg)?
-        .test_connection()
+    let connected = tokio::time::timeout(SMTP_LIMIT, smtp_transport(cfg)?.test_connection())
         .await
+        .map_err(|_| format!("SMTP server {server} did not answer in time."))?
         .map_err(|e| format!("SMTP connection to {server} failed: {e}"))?;
     if !connected {
         return Err(format!("SMTP server {server} stopped responding."));
@@ -108,9 +111,9 @@ pub async fn send_smtp(cfg: &NotificationChannelConfig, subject: &str, body: &st
         .body(body.to_string())
         .map_err(|e| format!("Could not build the email: {e}"))?;
 
-    smtp_transport(cfg)?
-        .send(message)
+    tokio::time::timeout(SMTP_LIMIT, smtp_transport(cfg)?.send(message))
         .await
+        .map_err(|_| "SMTP send failed: the server did not answer in time.".to_string())?
         .map(drop)
         .map_err(|e| format!("SMTP send failed: {e}"))
 }

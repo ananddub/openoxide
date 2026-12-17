@@ -57,6 +57,26 @@ struct DomainRouting {
     middlewares: Option<String>,
 }
 
+/// Two routers with the same rule leave Traefik to pick one, so a new domain could take over a host
+/// that another service already serves.
+async fn ensure_route_free(service: &Service, host: &str, path: &str, own: Option<u64>) -> laravel::Result<()> {
+    let same_path = ServiceDomain::query()
+        .filter(ServiceDomain::path.eq(path))
+        .get()
+        .await?;
+    for domain in same_path
+        .into_iter()
+        .filter(|domain| Some(domain.id) != own && domain.host.eq_ignore_ascii_case(host))
+    {
+        let owner = Service::find(domain.service_id).await?;
+        if owner.is_some_and(|owner| owner.server_id == service.server_id) {
+            invalid!(host => "Another domain on this server already routes this host and path.");
+        }
+    }
+
+    Ok(())
+}
+
 fn domain_routing(form: &SaveServiceDomain) -> laravel::Result<DomainRouting> {
     let filled = |value: &Option<String>| {
         value
@@ -128,6 +148,7 @@ pub async fn store_domain(
     let service = load_service_for_update(&user, service.id).await?;
     let host = form.host.as_str();
     let routing = domain_routing(&form)?;
+    ensure_route_free(&service, host, &routing.path, None).await?;
 
     create!(ServiceDomain {
         service_id: service.id,
@@ -180,6 +201,7 @@ pub async fn update_domain(
     let service_id = domain.service_id;
     let host = form.host.clone();
     let routing = domain_routing(&form)?;
+    ensure_route_free(&service, &host, &routing.path, Some(domain.id)).await?;
 
     update!(domain {
         host: &host,

@@ -62,7 +62,7 @@ impl Stored {
             .map(|(index, reference)| format!("K{index}=${{{{vault.store.{reference}}}}}"))
             .collect::<Vec<_>>()
             .join("\n");
-        let (_, secrets) = resolve_references(user.id, &env, false).await?;
+        let (_, secrets) = resolve_references(user.id, &env).await?;
         Ok(secrets)
     }
 }
@@ -348,7 +348,7 @@ async fn hashicorp_over_the_wire(_app: Application) -> laravel::Result<()> {
     .await?;
 
     let env = "A=${{vault.old.app:a}}\nB=${{vault.old.app:b}}";
-    let (text, _) = resolve_references(user.id, env, false).await.unwrap();
+    let (text, _) = resolve_references(user.id, env).await.unwrap();
     assert_eq!(text, "A=1\nB=2");
 
     Ok(())

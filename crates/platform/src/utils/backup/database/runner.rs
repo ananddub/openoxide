@@ -1,6 +1,6 @@
 use super::{destination::S3Destination, dumper::DatabaseDumper};
 use crate::os::OsCli;
-use crate::utils::backup::retention;
+use crate::utils::backup::retention::{self, bounded};
 use crate::utils::docker::query::filter::{ContainerFilter, ContainerStatus};
 use crate::utils::docker::{DockerCli, DockerError};
 use crate::utils::exec::script::IntoCommand;
@@ -142,7 +142,7 @@ impl<'a> BackupRunner<'a> {
 
         let rclone_target = self.destination.to_object_target(object_key);
 
-        let rclone = RcloneBuilder::new(RcloneCommand::Rcat).destination(rclone_target);
+        let rclone = bounded(RcloneBuilder::new(RcloneCommand::Rcat)).destination(rclone_target);
 
         let docker = self.docker();
         let containers = docker.containers();
@@ -176,7 +176,7 @@ impl<'a> BackupRunner<'a> {
 
         let rclone_target = self.destination.to_object_target(object_key);
 
-        let rclone = RcloneBuilder::new(RcloneCommand::Cat).source(rclone_target);
+        let rclone = bounded(RcloneBuilder::new(RcloneCommand::Cat)).source(rclone_target);
 
         let docker = self.docker();
         let containers = docker.containers();
@@ -219,7 +219,7 @@ impl<'a> BackupRunner<'a> {
         let script = format!("{{\n{}\n}} > '{inside}'", self.dumper.inner_dump_command(self.executor));
         let result = async {
             self.exec_in(container_id, &script).await?;
-            RcloneBuilder::new(RcloneCommand::Copyto)
+            bounded(RcloneBuilder::new(RcloneCommand::Copyto))
                 .source(RcloneTarget::Local {
                     path: format!("{}/{file}", scratch.host_dir),
                 })
@@ -246,7 +246,7 @@ impl<'a> BackupRunner<'a> {
             self.dumper.inner_restore_command(self.executor)
         );
         let result = async {
-            RcloneBuilder::new(RcloneCommand::Copyto)
+            bounded(RcloneBuilder::new(RcloneCommand::Copyto))
                 .source(self.destination.to_object_target(object_key))
                 .destination(RcloneTarget::Local {
                     path: format!("{}/{file}", scratch.host_dir),

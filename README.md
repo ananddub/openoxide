@@ -100,13 +100,13 @@ flowchart LR
 
 ### One-line install
 
-Installs OpenOxide on **Docker Swarm** by default (like Dokploy): installs Docker if missing, initializes Swarm, creates the `openoxide-swarm` and `openoxide-internal` overlay networks and deploys the `openoxide-panel` stack (Postgres + panel):
+Installs OpenOxide on **Docker Swarm** by default (like Dokploy): installs Docker if missing, initializes Swarm, creates the `openoxide-swarm` and `openoxide-internal` overlay networks and deploys the `openoxide-panel` stack (a single panel service pinned to a manager, with SQLite in WAL mode on the `openoxide-storage` volume and stop-first updates):
 
 ```sh
 curl -sSL https://raw.githubusercontent.com/ananddub/openoxide/master/install.sh | bash
 ```
 
-Pass `--docker` for plain Docker Compose or `--binary` for the release binary as a systemd service (or set `OPENOXIDE_INSTALL_MODE=docker|binary`); `--sqlite` keeps SQLite instead of Postgres on Swarm. A machine that already runs a Compose or systemd install is upgraded in place in that mode unless you pass `--swarm` (with `--sqlite --migrate-from-compose` to move Compose data over). Use `PORT=9000` for another port and `OPENOXIDE_VERSION=v0.1.0` to pin a release. Re-running upgrades in place and keeps your `.env` and data. Open the printed URL (default `http://<your-ip>:8000`) and register the first account.
+Pass `--docker` for plain Docker Compose or `--binary` for the release binary as a systemd service (or set `OPENOXIDE_INSTALL_MODE=docker|binary`); Swarm always uses SQLite. A machine that already runs a Compose or systemd install is upgraded in place in that mode unless you pass `--swarm` (with `--migrate-from-compose` to move Compose data over). Use `PORT=9000` for another port and `OPENOXIDE_VERSION=v0.1.0` to pin a release. Re-running upgrades in place and keeps your `.env` and data. Open the printed URL (default `http://<your-ip>:8000`) and register the first account.
 
 ### From a checkout
 

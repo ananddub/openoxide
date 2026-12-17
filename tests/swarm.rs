@@ -387,19 +387,15 @@ fn the_panel_service_status_is_read_from_the_inspect_json() {
         },
         "UpdateStatus": { "State": "updating", "Message": "update in progress" },
     });
-    let status = panel_status_from(&inspect, 1, true, "openoxide-panel_panel");
+    let status = panel_status_from(&inspect, 1, "openoxide-panel_panel");
 
     assert_eq!(status.image.as_deref(), Some("dubeyanand/openoxide:v1"));
     assert_eq!(status.image_digest.as_deref(), Some("sha256:0123456789abcdef0123"));
     assert_eq!((status.replicas_desired, status.replicas_running), (1, 1));
     assert_eq!(status.update_state.as_deref(), Some("updating"));
-    assert_eq!(status.database, "postgres");
 
-    let bare = panel_status_from(&json!({}), 0, false, "x");
-    assert_eq!(
-        (bare.replicas_desired, bare.update_state, bare.database.as_str()),
-        (0, None, "sqlite")
-    );
+    let bare = panel_status_from(&json!({}), 0, "x");
+    assert_eq!((bare.replicas_desired, bare.update_state), (0, None));
 }
 
 #[laravel::test]

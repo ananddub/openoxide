@@ -11,10 +11,12 @@ use os::git::types::GitAuth;
 use tokio_util::sync::CancellationToken;
 
 use super::plan::ContainerPlan;
-use super::stream::follow;
+use super::stream::follow_until_idle;
 use crate::config::timeouts::Timeouts;
 use crate::jobs::deploy_log::DeployLog;
 
+/// A server that stops sending mid-clone fails the deployment after this long, not at its 30 minute deadline.
+const FETCH_IDLE_LIMIT: Duration = Duration::from_secs(180);
 const READY_POLL: Duration = Duration::from_secs(2);
 const READY_ATTEMPTS: u32 = 90;
 /// Consecutive good polls before a container without a `HEALTHCHECK` counts as up.
@@ -71,9 +73,11 @@ pub(super) async fn sync_repository(
         if let Some(auth) = auth {
             clone = clone.auth(auth.clone());
         }
-        follow(log, |sender| clone.stream_cancelled(sender, &cancel))
-            .await
-            .map_err(|e| format!("git clone failed: {e}"))?;
+        Box::pin(follow_until_idle(log, FETCH_IDLE_LIMIT, |sender| {
+            clone.stream_cancelled(sender, &cancel)
+        }))
+        .await
+        .map_err(|e| format!("git clone failed: {e}"))?;
         return update_submodules(&git, dir, submodules, auth, log).await;
     }
 
@@ -88,9 +92,11 @@ pub(super) async fn sync_repository(
     if let Some(auth) = auth {
         fetch = fetch.auth(auth.clone());
     }
-    follow(log, |sender| fetch.stream_cancelled(sender, &cancel))
-        .await
-        .map_err(|e| format!("git fetch failed: {e}"))?;
+    Box::pin(follow_until_idle(log, FETCH_IDLE_LIMIT, |sender| {
+        fetch.stream_cancelled(sender, &cancel)
+    }))
+    .await
+    .map_err(|e| format!("git fetch failed: {e}"))?;
     let out = repository
         .checkout()
         .force()

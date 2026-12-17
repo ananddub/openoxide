@@ -2,7 +2,7 @@ use app::jobs::SyncRoutes;
 use app::jobs::deploy_service::{DeployPlan, plan_deploy};
 use app::models::{
     Project, Server, Service, ServiceDomain, ServiceKind, ServiceMount, ServicePort, ServiceRedirect, ServiceSecurity,
-    User,
+    User, VaultProvider,
 };
 use app::services::deploy::{Healthcheck, apply_options, stack_env};
 use app::services::routing::{self, Access};
@@ -320,5 +320,54 @@ async fn a_mount_needs_a_real_volume_name_and_its_own_container_path(app: Applic
         .await
         .assert_invalid(&["target"]);
 
+    Ok(())
+}
+
+#[laravel::test]
+async fn resolved_vault_secrets_reach_the_container_exactly_as_stored(app: Application) -> laravel::Result<()> {
+    use app::services::vault::resolve_references;
+
+    let user = create!(User {
+        name: "Vault Env",
+        email: "vault-env@example.com",
+        password: "password123",
+    })
+    .await?;
+    create!(VaultProvider {
+        user_id: user.id,
+        name: "prod",
+        provider_type: "HASHICORP",
+        api_url: Some("http://vault.test:8200/"),
+        auth_token: "root-token",
+        namespace: None::<String>,
+        config_json: Some(r#"{"mount":"kv"}"#),
+    })
+    .await?;
+    let _http = laravel::http::client::fake()
+        .with(
+            "vault.test:8200/v1/kv/data/a",
+            serde_json::json!({"data": {"data": {"v": "abc 123 #x"}}}),
+        )
+        .with(
+            "vault.test:8200/v1/kv/data/b",
+            serde_json::json!({"data": {"data": {"v": "\"quoted\""}}}),
+        )
+        .with(
+            "vault.test:8200/v1/kv/data/c",
+            serde_json::json!({"data": {"data": {"v": "it's"}}}),
+        );
+    let (_owner, service) = service(ServiceKind::App).await?;
+
+    let env = "A=${{vault.prod.a:v}}\nB=${{vault.prod.b:v}}\nC=\"${{vault.prod.c:v}}\"\nD=plain # note";
+    let (text, _) = resolve_references(user.id, env).await.map_err(laravel::Error::msg)?;
+    let DeployPlan::App { container, .. } = plan_deploy(&service, &text, 1).map_err(laravel::Error::msg)? else {
+        panic!("should plan an application");
+    };
+
+    let get = |key: &str| container.env.get(key).map(String::as_str);
+    assert_eq!(get("A"), Some("abc 123 #x"));
+    assert_eq!(get("B"), Some("\"quoted\""));
+    assert_eq!(get("C"), Some("it's"));
+    assert_eq!(get("D"), Some("plain"));
     Ok(())
 }

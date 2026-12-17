@@ -398,3 +398,27 @@ fn memory_uses_the_largest_exact_unit() {
     assert_eq!(memory(6_291_456), "6m");
     assert_eq!(memory(6_291_500), "6291500b");
 }
+
+#[test]
+fn a_named_volume_is_declared_at_the_top_level_and_a_bind_mount_is_not() {
+    let mut input = input();
+    input.mounts = vec![
+        Mount::Volume {
+            name: "redis-data".into(),
+            target: "/data".into(),
+            read_only: false,
+        },
+        Mount::Bind {
+            source: "/srv/x".into(),
+            target: "/x".into(),
+            read_only: false,
+        },
+    ];
+    let doc = parsed(&yaml(&input, &SwarmSettings::default()));
+
+    assert_eq!(doc["volumes"]["redis-data"]["name"], "redis-data");
+    assert_eq!(doc["volumes"].as_mapping().unwrap().len(), 1);
+
+    input.mounts.clear();
+    assert!(parsed(&yaml(&input, &SwarmSettings::default()))["volumes"].is_null());
+}

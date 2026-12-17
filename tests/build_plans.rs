@@ -53,7 +53,7 @@ async fn services_without_a_build_type_build_their_dockerfile_without_runtime_se
     assert_eq!(
         commands,
         [format!(
-            "docker image build --file /opt/openoxide/apps/{id}/Dockerfile --tag openoxide-svc-{id}:7 /opt/openoxide/apps/{id}",
+            "docker image build --file /opt/openoxide/apps/{id}/Dockerfile --tag openoxide-svc-{id}:7 --progress plain /opt/openoxide/apps/{id}",
             id = 1
         )]
     );

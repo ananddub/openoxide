@@ -76,6 +76,7 @@ function ScheduleForm({ service, schedule, defaultServiceName, onClose }: Schedu
     const [allReplicas, setAllReplicas] = useState(schedule?.all_replicas ?? false);
     const [enabled, setEnabled] = useState(schedule?.enabled ?? true);
     const [saving, setSaving] = useState(false);
+    const onSwarm = service.deploy_mode === 'swarm' || service.compose_type?.toUpperCase() === 'STACK';
 
     const save = () => {
         if (!name.trim() || !command.trim()) {
@@ -99,7 +100,7 @@ function ScheduleForm({ service, schedule, defaultServiceName, onClose }: Schedu
                 command: command.trim(),
                 service_name: container.trim() || null,
                 shell_type: shellType,
-                ...(service.deploy_mode === 'swarm' ? { all_replicas: allReplicas } : {}),
+                ...(onSwarm ? { all_replicas: allReplicas } : {}),
                 enabled,
             },
             {
@@ -167,7 +168,7 @@ function ScheduleForm({ service, schedule, defaultServiceName, onClose }: Schedu
                         className={INPUT_CLS}
                     />
                 </Field>
-                {service.deploy_mode === 'swarm' && container.trim() && (
+                {onSwarm && container.trim() && (
                     <div className="flex items-center justify-between gap-3 rounded-md border border-input bg-card px-3 py-2.5">
                         <div className="flex flex-col gap-0.5">
                             <span className="text-xs font-medium text-foreground">All replicas</span>

@@ -32,8 +32,9 @@ pub fn is_provider_name(name: &str) -> bool {
 }
 
 /// Replaces every `${{vault.<provider>.<secret>}}` in the values of `env_text`, returning the
-/// new text and the secrets it now holds. `dotenv` quotes them for a file Docker Compose parses.
-pub async fn resolve_references(user_id: u64, env_text: &str, dotenv: bool) -> Result<(String, Vec<String>), String> {
+/// new text and the secrets it now holds. A secret with characters dotenv would read as syntax is
+/// single-quoted, so parsing the text back returns it intact.
+pub async fn resolve_references(user_id: u64, env_text: &str) -> Result<(String, Vec<String>), String> {
     if !env_text.contains(PREFIX) {
         return Ok((env_text.to_string(), Vec::new()));
     }
@@ -56,10 +57,7 @@ pub async fn resolve_references(user_id: u64, env_text: &str, dotenv: bool) -> R
         if overridden(&lines, index, key) {
             continue;
         }
-        let mut value = line.split_once('=').map_or("", |(_, value)| value.trim()).to_string();
-        if dotenv {
-            value = unquote(&value).to_string();
-        }
+        let mut value = unquote(line.split_once('=').map_or("", |(_, value)| value.trim())).to_string();
         let mut from = 0;
         while let Some((start, end)) = next_reference(&value, from).map_err(|error| format!("{key}: {error}"))? {
             let secret = read_reference(&providers, &mut stores, &value[start + PREFIX.len()..end])
@@ -74,7 +72,7 @@ pub async fn resolve_references(user_id: u64, env_text: &str, dotenv: bool) -> R
             from = start + secret.len();
             secrets.push(secret);
         }
-        if dotenv && value.contains(['$', '#', '"', '\'', '\\', ' ']) {
+        if value.contains(['$', '#', '"', '\'', '\\', ' ']) {
             value = format!("'{}'", value.replace('\'', "\\'"));
         }
         resolved.push(format!("{key}={value}"));

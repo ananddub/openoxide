@@ -4,7 +4,7 @@
 use app::services::agent::types::{
     SWARM_INTERNAL_NETWORK, SWARM_NETWORK, render_legacy_traefik_config, render_traefik_config,
 };
-use app::services::swarm_stacks::{PanelDatabase, PanelStack, assert_host_ports, render_traefik_stack, stack_file};
+use app::services::swarm_stacks::{PanelStack, assert_host_ports, render_traefik_stack, stack_file};
 use serde_json::{Value, json};
 
 const HTTP_ONLY: &str = r#"api:
@@ -146,40 +146,44 @@ fn published_ports_must_be_the_three_host_mode_ports() {
     assert!(assert_host_ports(&[]).is_err());
 }
 
-fn panel(database: PanelDatabase) -> Value {
+fn panel() -> Value {
     yaml(
         &PanelStack {
             image: "dubeyanand/openoxide@sha256:abc",
-            database,
             domain: Some("panel.example.com"),
             https: true,
-            database_node_label: false,
         }
         .render(),
     )
 }
 
 #[test]
-fn the_postgres_panel_stack_updates_start_first_over_the_internal_network() {
-    let stack = panel(PanelDatabase::Postgres);
-    let postgres = &stack["services"]["postgres"];
+fn the_panel_stack_keeps_sqlite_on_a_manager_volume_and_stops_the_old_task_first() {
+    let stack = panel();
     let panel = &stack["services"]["panel"];
 
-    assert_eq!(postgres["image"], "postgres:16");
-    assert_eq!(postgres["networks"], json!([SWARM_INTERNAL_NETWORK]));
-    assert_eq!(
-        postgres["environment"]["POSTGRES_PASSWORD_FILE"],
-        "/run/secrets/openoxide_pg_password"
+    assert_eq!(stack["services"].as_object().unwrap().len(), 1);
+    assert!(stack["networks"].get(SWARM_INTERNAL_NETWORK).is_none());
+    assert_eq!(stack["volumes"]["storage"]["name"], "openoxide-storage");
+    assert!(
+        panel["volumes"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("storage:/app/storage"))
     );
-    assert!(postgres["environment"].get("POSTGRES_PASSWORD").is_none());
-    assert_eq!(stack["secrets"]["openoxide_pg_password"]["external"], true);
-    assert_eq!(stack["networks"][SWARM_INTERNAL_NETWORK]["external"], true);
-
-    assert_eq!(panel["deploy"]["update_config"]["order"], "start-first");
+    assert_eq!(
+        panel["deploy"]["placement"]["constraints"],
+        json!(["node.role == manager"])
+    );
+    assert_eq!(panel["deploy"]["update_config"]["order"], "stop-first");
     assert_eq!(panel["deploy"]["update_config"]["failure_action"], "rollback");
-    assert_eq!(panel["deploy"]["rollback_config"]["order"], "start-first");
-    assert_eq!(panel["networks"], json!([SWARM_INTERNAL_NETWORK, SWARM_NETWORK]));
-    assert_eq!(panel["environment"]["DB_CONNECTION"], "postgres");
+    assert_eq!(panel["deploy"]["rollback_config"]["order"], "stop-first");
+    assert_eq!(panel["networks"], json!([SWARM_NETWORK]));
+    assert_eq!(panel["environment"]["DB_CONNECTION"], "sqlite");
+    assert_eq!(
+        panel["environment"]["DATABASE_URL"],
+        "sqlite:///app/storage/database.sqlite"
+    );
     assert_eq!(panel["environment"]["OPENOXIDE_SWARM"], "true");
     // Host ports cannot be bound by the old and the new task at once.
     assert!(
@@ -187,7 +191,7 @@ fn the_postgres_panel_stack_updates_start_first_over_the_internal_network() {
             .as_array()
             .unwrap()
             .iter()
-            .all(|port| port["mode"] == "ingress")
+            .all(|port| port["mode"] == "host")
     );
     assert_eq!(
         panel["deploy"]["labels"]["traefik.http.routers.openoxide-panel.rule"],
@@ -197,42 +201,14 @@ fn the_postgres_panel_stack_updates_start_first_over_the_internal_network() {
         panel["deploy"]["labels"]["traefik.http.routers.openoxide-panel.tls.certresolver"],
         "letsencrypt"
     );
-
-    let migrate = &stack["services"]["panel-migrate"];
-    assert_eq!(migrate["deploy"]["mode"], "replicated-job");
-    assert_eq!(migrate["command"], json!(["migrate", "--force"]));
-    assert!(migrate.get("ports").is_none());
-}
-
-#[test]
-fn the_sqlite_panel_stack_stops_the_old_task_first_and_has_no_database_service() {
-    let stack = panel(PanelDatabase::Sqlite);
-    let panel = &stack["services"]["panel"];
-
-    assert!(stack["services"].get("postgres").is_none());
-    assert!(stack["networks"].get(SWARM_INTERNAL_NETWORK).is_none());
-    assert_eq!(panel["deploy"]["update_config"]["order"], "stop-first");
-    assert_eq!(panel["environment"]["DB_CONNECTION"], "sqlite");
-    assert!(
-        panel["ports"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|port| port["mode"] == "host")
-    );
 }
 
 #[test]
 fn no_secret_value_is_written_into_a_stack() {
-    for database in [PanelDatabase::Postgres, PanelDatabase::Sqlite] {
-        let stack = panel(database);
-        let env = &stack["services"]["panel"]["environment"];
-        assert_eq!(env["APP_KEY_FILE"], "/run/secrets/openoxide_app_key");
-        assert!(env.get("APP_KEY").is_none());
-        assert!(env.get("REVERB_APP_SECRET").is_none());
-        assert!(env.get("DB_PASSWORD").is_none());
-        if let Some(postgres) = stack["services"].get("postgres") {
-            assert!(postgres["environment"].get("POSTGRES_PASSWORD").is_none());
-        }
-    }
+    let stack = panel();
+    let env = &stack["services"]["panel"]["environment"];
+    assert_eq!(env["APP_KEY_FILE"], "/run/secrets/openoxide_app_key");
+    assert!(env.get("APP_KEY").is_none());
+    assert!(env.get("REVERB_APP_SECRET").is_none());
+    assert!(env.get("DB_PASSWORD").is_none());
 }

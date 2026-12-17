@@ -31,6 +31,8 @@ impl NotificationEvent {
     }
 }
 
+const DELIVERY_LIMIT: std::time::Duration = std::time::Duration::from_secs(25);
+
 fn enabled() -> bool {
     true
 }
@@ -450,9 +452,17 @@ pub async fn dispatch_alert(user_id: u64, event: NotificationEvent, subject: &st
     if targets.is_empty() {
         targets = channels.iter().filter(|c| c.is_default).collect();
     }
-    for channel in targets {
-        if let Err(err) = deliver(&channel.kind, &channel.config_encrypted, &alert).await {
+    // Together, so a channel that hangs delays the job that raised the alert by one limit, not one per channel.
+    futures_util::future::join_all(targets.into_iter().map(|channel| async {
+        let delivered = tokio::time::timeout(
+            DELIVERY_LIMIT,
+            deliver(&channel.kind, &channel.config_encrypted, &alert),
+        )
+        .await
+        .unwrap_or_else(|_| Err("the channel did not answer in time".to_string()));
+        if let Err(err) = delivered {
             tracing::warn!(channel = %channel.name, error = %err, "Alert delivery failed");
         }
-    }
+    }))
+    .await;
 }

@@ -1199,6 +1199,32 @@ async fn resolve_terminal_container(
     Ok(container_name(service.id))
 }
 
+/// A stopped or missing container cannot take a shell; say so instead of failing inside the session setup.
+async fn ensure_container_running(executor: &ServerExecutor, container: &str) -> laravel::Result<()> {
+    let not_running = || {
+        ApiError::response(
+            StatusCode::CONFLICT,
+            "container_not_running",
+            "The container is not running. Deploy or restart the service to open a terminal.",
+        )
+    };
+    match executor
+        .docker(CONTAINER_TIMEOUT)
+        .containers()
+        .inspect_raw(container)
+        .await
+    {
+        Ok(state) if state["State"]["Running"] == true => Ok(()),
+        Ok(_) => Err(not_running()),
+        Err(error) if error.to_string().contains("No such") => Err(not_running()),
+        Err(error) => Err(ApiError::response(
+            StatusCode::BAD_GATEWAY,
+            "remote_failed",
+            format!("docker inspect failed: {error}"),
+        )),
+    }
+}
+
 /// task -> node -> panel server, and the task's container name on that node.
 async fn resolve_swarm_terminal(
     user: &User,
@@ -1303,7 +1329,11 @@ pub async fn terminal_open(
         (&node_server, container)
     } else {
         let executor = ServerExecutor::new(server).map_err(|error| host_unavailable(&error))?;
-        (server, resolve_terminal_container(&service, target, &executor).await?)
+        let container = resolve_terminal_container(&service, target, &executor).await?;
+        if service.kind != ServiceKind::Compose {
+            ensure_container_running(&executor, &container).await?;
+        }
+        (server, container)
     };
     let cols = form.cols.unwrap_or(100);
     let rows = form.rows.unwrap_or(28);

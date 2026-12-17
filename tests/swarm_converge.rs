@@ -162,6 +162,17 @@ fn timeout_is_checked_against_a_fake_clock() {
     );
 }
 
+#[test]
+fn a_timeout_names_why_the_tasks_kept_failing() {
+    let tracker = Tracker::new(1, 1, 600_000);
+
+    assert_eq!(
+        tracker.timeout_message_with(Some("No such image: redis:99, exit code 1")),
+        "Swarm service update did not finish within 600 seconds (last state: pending). Latest task failure: No such image: redis:99, exit code 1"
+    );
+    assert_eq!(tracker.timeout_message_with(None), tracker.timeout_message());
+}
+
 fn task(
     version: u64,
     force: u64,

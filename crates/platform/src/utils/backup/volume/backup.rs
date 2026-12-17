@@ -1,5 +1,6 @@
 use crate::os::OsCli;
 use crate::utils::backup::database::destination::S3Destination;
+use crate::utils::backup::retention::bounded;
 use crate::utils::docker::core::Mount;
 use crate::utils::docker::query::ServiceFilter;
 use crate::utils::docker::query::filter::{ContainerFilter, ContainerStatus};
@@ -173,7 +174,7 @@ impl<'a> VolumeBackupRunner<'a> {
         let tar = ["tar", "cf", &format!("/stage/{file}"), "-C", "/volume_data", "."];
         let result = async {
             self.docker_run(self.backup.source.mount(), mount, tar).await?;
-            RcloneBuilder::new(RcloneCommand::Copyto)
+            bounded(RcloneBuilder::new(RcloneCommand::Copyto))
                 .source(RcloneTarget::Local {
                     path: format!("{STAGING_DIR}/{file}"),
                 })
@@ -196,7 +197,7 @@ impl<'a> VolumeBackupRunner<'a> {
         let (file, stage) = self.stage().await?;
         let tar = ["tar", "xf", &format!("/stage/{file}"), "-C", "/volume_data"];
         let result = async {
-            let download = RcloneBuilder::new(RcloneCommand::Copyto)
+            let download = bounded(RcloneBuilder::new(RcloneCommand::Copyto))
                 .source(self.destination.to_object_target(object_key))
                 .destination(RcloneTarget::Local {
                     path: format!("{STAGING_DIR}/{file}"),
@@ -255,7 +256,7 @@ impl<'a> VolumeBackupRunner<'a> {
         }
         let rclone_target = self.destination.to_object_target(object_key);
 
-        let rclone = RcloneBuilder::new(RcloneCommand::Rcat).destination(rclone_target);
+        let rclone = bounded(RcloneBuilder::new(RcloneCommand::Rcat)).destination(rclone_target);
 
         let docker = self.docker();
         let containers = docker.containers();
@@ -299,21 +300,30 @@ impl<'a> VolumeBackupRunner<'a> {
         };
 
         cli.dir_api().dir(previous.as_str()).delete().run().await?;
-        cli.file_api()
+        if let Err(error) = cli
+            .file_api()
             .file(path.as_str())
             .rename(previous.as_str())
+            .force()
             .execute()
-            .await?;
+            .await
+        {
+            let _ = cli.dir_api().dir(staging.as_str()).delete().run().await;
+            return Err(error);
+        }
         if let Err(error) = cli
             .file_api()
             .file(staging.as_str())
             .rename(path.as_str())
+            .force()
             .execute()
             .await
         {
+            let _ = cli.dir_api().dir(staging.as_str()).delete().run().await;
             cli.file_api()
                 .file(previous.as_str())
                 .rename(path.as_str())
+                .force()
                 .execute()
                 .await?;
             return Err(error);
@@ -327,7 +337,7 @@ impl<'a> VolumeBackupRunner<'a> {
         }
         let rclone_target = self.destination.to_object_target(object_key);
 
-        let rclone = RcloneBuilder::new(RcloneCommand::Cat).source(rclone_target);
+        let rclone = bounded(RcloneBuilder::new(RcloneCommand::Cat)).source(rclone_target);
 
         let docker = self.docker();
         let containers = docker.containers();

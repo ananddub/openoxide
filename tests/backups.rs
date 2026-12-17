@@ -1,8 +1,9 @@
 use std::sync::{Arc, Mutex};
 
 use app::actions::backups::logical_dump;
+use app::actions::deployments::operation_lock;
 use app::console::queue_due_backups;
-use app::jobs::service_backup::{back_up, dump_database, restore_database, transfer};
+use app::jobs::service_backup::{back_up, dump_database, lock_owner_key, restart_stopped, restore_database, transfer};
 use app::jobs::{BackupOperation, RunServiceBackup};
 use app::models::{
     Destination, Project, ScheduleStatus, Server, ServerTransport, Service, ServiceBackup, ServiceBackupRun,
@@ -240,8 +241,8 @@ async fn recorded(operation: BackupOperation, volume: &str, fail: Option<&'stati
     (result.is_ok(), commands)
 }
 
-#[tokio::test]
-async fn a_backup_stages_the_volume_for_rclone_without_a_shell() {
+#[laravel::test]
+async fn a_backup_stages_the_volume_for_rclone_without_a_shell(_app: Application) {
     let (ok, commands) = recorded(BackupOperation::Backup, "web_data", None).await;
 
     assert!(ok, "{commands:?}");
@@ -265,8 +266,8 @@ async fn a_backup_stages_the_volume_for_rclone_without_a_shell() {
     );
 }
 
-#[tokio::test]
-async fn a_restore_stops_the_containers_using_the_volume_and_restarts_them_after_failure() {
+#[laravel::test]
+async fn a_restore_stops_the_containers_using_the_volume_and_restarts_them_after_failure(_app: Application) {
     let (ok, commands) = recorded(BackupOperation::Restore, "web_data", Some("rclone copyto")).await;
 
     assert!(!ok);
@@ -340,8 +341,8 @@ async fn restored_stack(stack: Stack) -> (Result<(), String>, Vec<String>) {
     (result, commands)
 }
 
-#[tokio::test]
-async fn a_stack_service_is_scaled_to_zero_and_back_around_a_restore() {
+#[laravel::test]
+async fn a_stack_service_is_scaled_to_zero_and_back_around_a_restore(_app: Application) {
     for fail in [None, Some("rclone copyto")] {
         let (result, commands) = restored_stack(Stack {
             fail,
@@ -365,8 +366,8 @@ async fn a_stack_service_is_scaled_to_zero_and_back_around_a_restore() {
     }
 }
 
-#[tokio::test]
-async fn a_global_stack_service_is_left_alone_and_nothing_is_restored_over_it() {
+#[laravel::test]
+async fn a_global_stack_service_is_left_alone_and_nothing_is_restored_over_it(_app: Application) {
     let (result, commands) = restored_stack(Stack {
         global: true,
         ..Default::default()
@@ -455,8 +456,8 @@ fn deletions(commands: &[String]) -> Vec<&str> {
         .collect()
 }
 
-#[tokio::test]
-async fn retention_deletes_only_the_backups_beyond_keep_latest() {
+#[laravel::test]
+async fn retention_deletes_only_the_backups_beyond_keep_latest(_app: Application) {
     let (result, commands) = backed_up(2, None).await;
 
     assert_eq!(result, Ok(None));
@@ -466,16 +467,16 @@ async fn retention_deletes_only_the_backups_beyond_keep_latest() {
     assert!(deletions(&commands).is_empty());
 }
 
-#[tokio::test]
-async fn a_failed_upload_removes_its_partial_object_and_prunes_nothing() {
+#[laravel::test]
+async fn a_failed_upload_removes_its_partial_object_and_prunes_nothing(_app: Application) {
     let (result, commands) = backed_up(1, Some("rclone copyto")).await;
 
     assert!(result.is_err());
     assert_eq!(deletions(&commands), ["p/new.tar"]);
 }
 
-#[tokio::test]
-async fn a_pruning_failure_is_only_a_warning() {
+#[laravel::test]
+async fn a_pruning_failure_is_only_a_warning(_app: Application) {
     let (result, _) = backed_up(1, Some("rclone lsf")).await;
 
     assert!(result.is_ok_and(|warning| warning.is_some_and(|warning| warning.contains("not pruned"))));
@@ -520,8 +521,8 @@ async fn backup_runs_are_throttled(app: Application) -> laravel::Result<()> {
     Ok(())
 }
 
-#[tokio::test]
-async fn a_database_directory_is_backed_up_with_its_container_stopped() {
+#[laravel::test]
+async fn a_database_directory_is_backed_up_with_its_container_stopped(_app: Application) {
     let (ok, commands) = recorded(BackupOperation::Backup, "/opt/openoxide/db/1/data", None).await;
 
     assert!(ok, "{commands:?}");
@@ -537,8 +538,8 @@ async fn a_database_directory_is_backed_up_with_its_container_stopped() {
     assert!(commands.is_empty());
 }
 
-#[tokio::test]
-async fn a_database_directory_is_only_replaced_by_a_complete_restore() {
+#[laravel::test]
+async fn a_database_directory_is_only_replaced_by_a_complete_restore(_app: Application) {
     let directory = "/opt/openoxide/db/1/data";
 
     let (ok, commands) = recorded(BackupOperation::Restore, directory, Some("rclone copyto")).await;
@@ -555,8 +556,8 @@ async fn a_database_directory_is_only_replaced_by_a_complete_restore() {
     assert_eq!(
         moves,
         [
-            format!("mv {directory} {directory}.previous"),
-            format!("mv {directory}.restore {directory}")
+            format!("mv -f {directory} {directory}.previous"),
+            format!("mv -f {directory}.restore {directory}")
         ]
     );
 }
@@ -758,8 +759,8 @@ async fn a_backup_rule_can_keep_every_backup_and_refuses_what_could_never_run(ap
     Ok(())
 }
 
-#[tokio::test]
-async fn a_volume_backup_can_stop_its_containers_while_copying() {
+#[laravel::test]
+async fn a_volume_backup_can_stop_its_containers_while_copying(_app: Application) {
     let recorder = Arc::new(Recorder::default());
     let executor = CommandExecutor::Agent(AgentExecutor::new(recorder.clone()));
 
@@ -1153,6 +1154,146 @@ async fn an_encrypted_object_is_transferred_through_rclone_crypt(_app: Applicati
     assert!(upload.contains("RCLONE_CONFIG_DEST_CRYPT_REMOTE=dest_wrapped_s3:backups/"));
     assert!(upload.trim_end().ends_with("dest_crypt:p/one.tar"), "{upload}");
     assert!(!upload.contains("horse"), "the passphrase must be obscured");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_failed_directory_swap_removes_the_staging_directory_and_restores_the_old_one(_app: Application) {
+    let directory = data_dir(1);
+    let failing = format!("mv -f {directory}.restore");
+    let failing: &'static str = Box::leak(failing.into_boxed_str());
+    let (ok, commands) = recorded(BackupOperation::Restore, &directory, Some(failing)).await;
+
+    assert!(!ok);
+    let swap = commands.iter().position(|line| line.starts_with(failing)).unwrap();
+    assert!(
+        commands[swap..]
+            .iter()
+            .any(|line| line.contains(".restore") && line.starts_with("rm "))
+    );
+    assert!(
+        commands[swap..]
+            .iter()
+            .any(|line| line.starts_with("mv -f ") && line.contains(".previous"))
+    );
+}
+
+#[laravel::test]
+async fn containers_a_dead_worker_stopped_are_started_from_the_journal(_app: Application) -> laravel::Result<()> {
+    #[derive(Debug)]
+    struct Hangs(Recorder);
+    #[async_trait]
+    impl AgentTransport for Hangs {
+        async fn execute(
+            &self,
+            request: AgentCommandRequest,
+            output: mpsc::Sender<ExecStreamEvent>,
+        ) -> ExecResult<i32> {
+            if request.program == "docker" && request.args.iter().any(|arg| arg == "stop") {
+                let _ = output.send(ExecStreamEvent::Stdout(Vec::new())).await;
+            }
+            if request.args.iter().any(|arg| arg.contains("rclone")) || request.program == "rclone" {
+                if request.args.first().is_some_and(|arg| arg == "version") {
+                    return self.0.execute(request, output).await;
+                }
+                std::future::pending::<()>().await;
+            }
+            self.0.execute(request, output).await
+        }
+    }
+
+    let hanging = Arc::new(Hangs(Recorder::default()));
+    let executor = CommandExecutor::Agent(AgentExecutor::new(hanging.clone()));
+    // Dropping the transfer is what a dead worker does: nothing after the stop runs.
+    let abandoned = tokio::time::timeout(
+        std::time::Duration::from_millis(500),
+        transfer(
+            &executor,
+            BackupOperation::Backup,
+            7,
+            "web_data",
+            &destination(),
+            "p/one.tar",
+            true,
+        ),
+    )
+    .await;
+    assert!(abandoned.is_err());
+    assert!(
+        hanging
+            .0
+            .commands
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|line| line.contains("stop"))
+    );
+    assert!(
+        !hanging
+            .0
+            .commands
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|line| line.starts_with("docker container start"))
+    );
+
+    let recorder = Arc::new(Recorder::default());
+    let fresh = CommandExecutor::Agent(AgentExecutor::new(recorder.clone()));
+    restart_stopped(&fresh, 7, "web_data")
+        .await
+        .map_err(laravel::Error::msg)?;
+    let commands = recorder.commands.lock().unwrap().clone();
+    assert!(
+        commands
+            .iter()
+            .any(|line| line.starts_with("docker container start") && line.contains("abc123")),
+        "{commands:?}"
+    );
+
+    restart_stopped(&fresh, 7, "web_data")
+        .await
+        .map_err(laravel::Error::msg)?;
+    assert_eq!(
+        recorder
+            .commands
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|line| line.starts_with("docker container start"))
+            .count(),
+        1
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_dead_backup_releases_the_service_lock_it_held(_app: Application) -> laravel::Result<()> {
+    let (_, mut backup) = fixture().await?;
+    update!(backup {
+        last_status: Some(ScheduleStatus::Running),
+        run_id: Some("run-1"),
+    })
+    .await?;
+    let name = operation_lock(backup.service_id);
+    let held = laravel::cache::lock(&name, 35.minutes())?;
+    assert!(held.acquire().await?);
+    laravel::cache::put(&lock_owner_key("run-1"), held.owner(), 1.day()).await?;
+
+    RunServiceBackup {
+        backup_id: backup.id,
+        run_id: "run-1".into(),
+        operation: BackupOperation::Backup,
+    }
+    .failed(&laravel::Error::msg("attempted more than its 1 `tries` allow"))
+    .await?;
+
+    let next = laravel::cache::lock(&name, 30.seconds())?;
+    assert!(next.acquire().await?, "the dead run's lock is still held");
+    let backup = ServiceBackup::find_or_fail(backup.id).await?;
+    assert_eq!(backup.last_status, Some(ScheduleStatus::Failed));
 
     Ok(())
 }

@@ -26,11 +26,8 @@ pub enum Target {
         database: PathBuf,
         current_image: String,
     },
-    /// The panel runs as the `openoxide-panel` Swarm stack; no `database` means Postgres.
-    Swarm {
-        database: Option<PathBuf>,
-        current_image: String,
-    },
+    /// The panel runs as the `openoxide-panel` Swarm stack; `database` is the SQLite file on its storage volume.
+    Swarm { database: PathBuf, current_image: String },
 }
 
 impl Plan {

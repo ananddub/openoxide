@@ -187,6 +187,15 @@ impl Service {
         self.deploy_mode == DeployMode::Swarm
     }
 
+    /// A compose service deployed with `docker stack deploy`, so its services run as Swarm tasks.
+    pub fn is_stack(&self) -> bool {
+        self.kind == ServiceKind::Compose
+            && self
+                .compose_type
+                .as_deref()
+                .is_some_and(|kind| kind.eq_ignore_ascii_case("stack"))
+    }
+
     /// The stored Swarm settings; empty when none were saved.
     pub fn swarm(&self) -> Result<SwarmSettings, String> {
         match self

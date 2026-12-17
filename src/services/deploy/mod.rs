@@ -36,6 +36,7 @@ pub use stack::{
     is_stale_network_error, replica_lines, restart_stack, service_logs, stack_containers, stack_env, stack_logs,
     stack_services,
 };
+pub use stream::follow_until_idle;
 
 pub(crate) use execute::{docker_login, execute, execute_swarm, registry_sign_in, released};
 pub(crate) use rollout::{Swap, abandon_rollout, abandon_swarm};

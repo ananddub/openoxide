@@ -7,18 +7,18 @@
 # Modes:
 #   (default)  Docker Swarm, same as --swarm. Installs Docker if missing (get.docker.com), initializes Swarm when this
 #              host is not in one, creates the `openoxide-swarm` and `openoxide-internal` overlay networks and the
-#              Docker secrets, and deploys the `openoxide-panel` stack: Postgres 16 plus the panel (zero-downtime
-#              updates). Also sets up the local "Host": installs sshd, creates an ed25519 key in <dir>/local-ssh,
+#              Docker secrets, and deploys the `openoxide-panel` stack: one panel service on a manager node,
+#              with SQLite (WAL) on the `openoxide-storage` volume and stop-first updates. Also sets up the local "Host": installs sshd, creates an ed25519 key in <dir>/local-ssh,
 #              trusts it for root (or for the sudo user when sshd refuses root) and wires OPENOXIDE_CURRENT_HOST*
 #              into .env (skip with OPENOXIDE_LOCAL_HOST=0; pick the account with OPENOXIDE_CURRENT_HOST_USER).
 #              OPENOXIDE_DOMAIN=panel.example.com routes the panel through Traefik.
 #              Existing installs are never switched silently: without an explicit mode flag, a machine that already
 #              runs the Compose install or the systemd binary install is upgraded in place in that same mode.
 #   --swarm    Explicit form of the default.
-#   --sqlite   Swarm only: keep SQLite on the panel volume instead of Postgres (updates then stop the old task first).
+#   --sqlite   Accepted for compatibility; Swarm installs always use SQLite.
 #   --migrate-from-compose
 #              Swarm only: move an existing Compose install to Swarm by copying its SQLite data into the Swarm
-#              volume (needs --sqlite). Without it, an explicit --swarm next to a Compose install refuses to run.
+#              volume. Without it, an explicit --swarm next to a Compose install refuses to run.
 #   --docker   Opt in to plain Docker Compose. Pulls the prebuilt dubeyanand/openoxide image (never builds from
 #              source) into ~/openoxide and starts it with `docker compose up -d --no-build --wait`.
 #   --binary   Opt in to the release tarball: verifies its sha256, installs to /opt/openoxide and runs it as the
@@ -38,7 +38,6 @@ trap 'rc=$?; echo "error: install.sh failed (exit $rc) at line $LINENO: $BASH_CO
 repo="ananddub/openoxide"
 raw="https://raw.githubusercontent.com/${repo}/master"
 mode="${OPENOXIDE_INSTALL_MODE:-}"
-swarm_sqlite=0
 migrate_compose=0
 
 for arg in "$@"; do
@@ -46,7 +45,7 @@ for arg in "$@"; do
         --docker) mode=docker ;;
         --binary) mode=binary ;;
         --swarm) mode=swarm ;;
-        --sqlite) swarm_sqlite=1 ;;
+        --sqlite) ;;
         --migrate-from-compose) migrate_compose=1 ;;
         -h|--help) sed -n '2,31p' "${BASH_SOURCE[0]:-$0}" 2>/dev/null || true; exit 0 ;;
         *) echo "unknown argument: $arg (use --swarm, --docker or --binary)" >&2; exit 2 ;;
@@ -618,10 +617,7 @@ install_swarm() {
     local compose_panel
     compose_panel="$("${d[@]}" ps -aq --filter label=com.docker.compose.project=openoxide --filter label=com.docker.compose.service=panel | head -n1)"
     if [ -n "$compose_panel" ] && [ "$migrate_compose" != 1 ]; then
-        die "a Compose-based OpenOxide is installed on this machine; re-run with --migrate-from-compose --sqlite to move it to Swarm, or remove it first"
-    fi
-    if [ -n "$compose_panel" ] && [ "$swarm_sqlite" != 1 ]; then
-        die "--migrate-from-compose copies SQLite data, so it needs --sqlite; moving to Postgres is not automated"
+        die "a Compose-based OpenOxide is installed on this machine; re-run with --migrate-from-compose to move it to Swarm, or remove it first"
     fi
 
     local dir="${OPENOXIDE_DIR:-$HOME/openoxide}"
@@ -655,7 +651,6 @@ install_swarm() {
 
     echo "==> Creating the Docker secrets"
     ensure_secret openoxide_reverb_secret < <(random 16)
-    [ "$swarm_sqlite" = 1 ] || ensure_secret openoxide_pg_password < <(random 24)
     if ! "${d[@]}" secret inspect openoxide_app_key >/dev/null 2>&1; then
         "${d[@]}" run --rm "$image" key:generate --show | tr -d '\n' | "${d[@]}" secret create openoxide_app_key - >/dev/null
     fi
@@ -686,7 +681,6 @@ ENV
 
     local flags=(--image "$image")
     [ -z "${OPENOXIDE_DOMAIN:-}" ] || flags+=(--domain "$OPENOXIDE_DOMAIN" --https)
-    [ "$swarm_sqlite" != 1 ] || flags+=(--sqlite)
     "${d[@]}" run --rm "$image" swarm:stack "${flags[@]}" > swarm-stack.yml.new
     mv swarm-stack.yml.new swarm-stack.yml
 

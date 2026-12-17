@@ -390,7 +390,9 @@ async fn redeploying_an_app_follows_the_configured_remote(_app: Application) -> 
 
     let commands = payloads(f.server.id).await?;
     let has = |needle: &str| commands.iter().any(|payload| payload.contains(needle));
-    assert!(has(r#""fetch","--","https://example.com/new-remote.git","main""#));
+    assert!(has(
+        r#""fetch","--progress","--","https://example.com/new-remote.git","main""#
+    ));
     assert!(has(r#""checkout","--force","-B","main","FETCH_HEAD""#));
     assert!(has(&format!("openoxide-svc-{}:{}", f.service.id, f.deployment.id)));
     assert!(has(&format!("openoxide.service_id={}", f.service.id)));

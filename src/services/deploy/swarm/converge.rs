@@ -229,6 +229,16 @@ impl Tracker {
         timeout_message(self.timeout_ms, &self.last_state)
     }
 
+    /// [`timeout_message`](Self::timeout_message) plus why the tasks kept failing, such as an image
+    /// that does not exist, which Swarm retries until the deadline.
+    pub fn timeout_message_with(&self, task_failure: Option<&str>) -> String {
+        let mut out = self.timeout_message();
+        if let Some(failure) = task_failure.filter(|f| !f.is_empty()) {
+            out.push_str(&format!(". Latest task failure: {failure}"));
+        }
+        out
+    }
+
     pub fn observe(&mut self, snapshot: &ServiceSnapshot) -> Result<Observation, &'static str> {
         if snapshot.version_index <= self.previous_version {
             return Ok(Observation::Waiting);

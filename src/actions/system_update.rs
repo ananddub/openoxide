@@ -25,7 +25,7 @@ use crate::services::update::database::sqlite_path;
 use crate::services::update::docker::DockerHost;
 use crate::services::update::plan::{Plan, Target};
 use crate::services::update::release::{self, Manifest};
-use crate::services::update::swarm::{SwarmDatabase, SwarmHost, SwarmHostSettings};
+use crate::services::update::swarm::{SwarmHost, SwarmHostSettings};
 use crate::services::update::{AgentOutcome, AgentState, Phase, Run, Store, current_version, runner, store};
 
 const UPDATER: &str = "openoxide-update";
@@ -268,8 +268,7 @@ async fn launch_swarm_container(
         .and_then(|mounts| mounts.iter().find(|mount| mount["Destination"] == PANEL_STORAGE))
         .and_then(|mount| text(&mount["Name"]))
         .ok_or("The panel has no storage volume.")?;
-    // Postgres installs have no database file; the updater dumps it through the database service.
-    let database = database_path().ok();
+    let database = database_path()?;
     let plan = Plan {
         token,
         target: Target::Swarm {
@@ -481,7 +480,7 @@ async fn drive_host(store: &Store, run: &mut Run) -> Result<std::io::Result<()>,
                 docker: DockerCli::new_local(),
                 store: store.clone(),
                 run_dir,
-                database: database.map_or(SwarmDatabase::Postgres, SwarmDatabase::Sqlite),
+                database: database,
                 image: manifest.image.ok_or("The release has no panel image.")?,
                 current_image,
                 from_version: run.from_version.clone(),

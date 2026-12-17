@@ -11,7 +11,6 @@ interface PanelSwarmStatus {
     replicas_running: number;
     update_state: string | null;
     update_message: string | null;
-    database: 'postgres' | 'sqlite';
 }
 
 interface PanelSwarmResponse {
@@ -72,9 +71,7 @@ export function PanelSwarmCard({ enabled }: { enabled: boolean }) {
             ) : (
                 <dl className="mt-2 divide-y divide-border">
                     <Row label="Service">{status.service}</Row>
-                    <Row label="Database">
-                        {status.database === 'postgres' ? 'Postgres 16' : 'SQLite (stop-first updates)'}
-                    </Row>
+                    <Row label="Database">SQLite (WAL, stop-first updates)</Row>
                     <Row label="Image">{status.image ?? '—'}</Row>
                     <Row label="Digest">{status.image_digest ? status.image_digest.slice(0, 19) : '—'}</Row>
                     <Row label="Update">

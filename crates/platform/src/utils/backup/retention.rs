@@ -74,7 +74,7 @@ async fn listed(
         "" => String::new(),
         directory => format!("{directory}/"),
     };
-    let mut listing = RcloneBuilder::new(RcloneCommand::Lsf)
+    let mut listing = bounded(RcloneBuilder::new(RcloneCommand::Lsf))
         .files_only()
         .list_format(RcloneListFormat::PathSizeModified)
         .separator(RcloneSeparator::Tab)
@@ -99,13 +99,23 @@ async fn listed(
         .collect())
 }
 
+/// An unreachable bucket must fail a transfer or its housekeeping in seconds: rclone's own retry schedule keeps a
+/// dead endpoint busy for minutes, and a backup that stopped a container for the transfer holds it down meanwhile.
+pub fn bounded(rclone: RcloneBuilder) -> RcloneBuilder {
+    rclone
+        .retries(2)
+        .low_level_retries(3)
+        .connect_timeout("10s")
+        .timeout("60s")
+}
+
 fn plain(key: &str) -> &str {
     key.strip_suffix(ENCRYPTED_SUFFIX).unwrap_or(key)
 }
 
 pub async fn delete(executor: &CommandExecutor, destination: &S3Destination, object_key: &str) -> ExecResult<()> {
     succeeded(
-        RcloneBuilder::new(RcloneCommand::Delete)
+        bounded(RcloneBuilder::new(RcloneCommand::Delete))
             .source(destination.to_rclone_target(object_key))
             .execute(executor)
             .await?,

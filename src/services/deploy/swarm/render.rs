@@ -167,6 +167,7 @@ pub fn render(input: &RenderInput, settings: &SwarmSettings) -> Result<Rendered,
     let mut volumes = Vec::new();
     let mut configs = Vec::new();
     let mut top_configs = BTreeMap::new();
+    let mut top_volumes = BTreeMap::new();
     for mount in &input.mounts {
         match mount {
             Mount::Bind {
@@ -183,12 +184,17 @@ pub fn render(input: &RenderInput, settings: &SwarmSettings) -> Result<Rendered,
                 name,
                 target,
                 read_only,
-            } => volumes.push(VolumeOut {
-                kind: "volume",
-                source: name.clone(),
-                target: target.clone(),
-                read_only: *read_only,
-            }),
+            } => {
+                // `stack deploy` rejects an undeclared named volume. Pinning `name` keeps the
+                // exact Docker volume (created on first use) instead of a stack-prefixed one.
+                top_volumes.insert(name.clone(), NamedVolume { name: name.clone() });
+                volumes.push(VolumeOut {
+                    kind: "volume",
+                    source: name.clone(),
+                    target: target.clone(),
+                    read_only: *read_only,
+                });
+            }
             Mount::Config { docker_name, target } => {
                 configs.push(ConfigOut {
                     source: docker_name.clone(),
@@ -315,6 +321,7 @@ pub fn render(input: &RenderInput, settings: &SwarmSettings) -> Result<Rendered,
         version: "3.8",
         services: BTreeMap::from([("app".to_owned(), service)]),
         networks: top_networks,
+        volumes: top_volumes,
         configs: top_configs,
         secrets: top_secrets,
     };
@@ -540,9 +547,16 @@ struct Compose {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     networks: BTreeMap<String, ExternalNetwork>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    volumes: BTreeMap<String, NamedVolume>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     configs: BTreeMap<String, ExternalRef>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     secrets: BTreeMap<String, ExternalRef>,
+}
+
+#[derive(Serialize)]
+struct NamedVolume {
+    name: String,
 }
 
 #[derive(Serialize)]

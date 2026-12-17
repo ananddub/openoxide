@@ -174,6 +174,66 @@ async fn all_replicas_runs_in_every_container_on_the_node(_app: Application) -> 
 }
 
 #[laravel::test]
+async fn a_stack_schedule_targets_every_replica_of_its_swarm_service(_app: Application) -> laravel::Result<()> {
+    let owner = create!(User {
+        name: "Stack User",
+        email: "stack-cron@example.com",
+        password: "password123",
+    })
+    .await?;
+    let server = create!(Server {
+        user_id: owner.id,
+        name: "node",
+        host: "10.0.0.4",
+    })
+    .await?;
+    let project = create!(Project {
+        user_id: owner.id,
+        name: "stacks",
+        slug: format!("stacks-{}", owner.id),
+    })
+    .await?;
+    let stack = create!(Service {
+        project_id: project.id,
+        server_id: Some(server.id),
+        name: "web-stack",
+        kind: ServiceKind::Compose,
+        compose_type: Some("stack"),
+    })
+    .await?;
+    let compose = create!(Service {
+        project_id: project.id,
+        server_id: Some(server.id),
+        name: "web-compose",
+        kind: ServiceKind::Compose,
+        compose_type: Some("DOCKER-COMPOSE"),
+    })
+    .await?;
+    assert!(stack.is_stack());
+    assert!(!compose.is_stack());
+
+    let schedule = create!(Schedule {
+        user_id: owner.id,
+        service_id: Some(stack.id),
+        name: "tick",
+        cron_expression: "0 0 * * *",
+        command: "true",
+        service_name: Some("web"),
+        all_replicas: true,
+    })
+    .await?;
+    let docker = Arc::new(TwoReplicas::default());
+    let executor = CommandExecutor::Agent(AgentExecutor::new(docker.clone()));
+    let finished = run_in_containers(&executor, &stack, "web", &schedule, "run1", true).await;
+    let commands = docker.commands.lock().unwrap().clone();
+
+    assert_eq!(finished.status, ScheduleStatus::Succeeded);
+    assert!(commands[0].contains(&format!("com.docker.swarm.service.name={}_web", stack.id)));
+    assert_eq!(commands.iter().filter(|line| line.contains(" exec ")).count(), 2);
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_service_schedule_stores_and_keeps_all_replicas(app: Application) -> laravel::Result<()> {
     let owner = create!(User {
         name: "Cron User",

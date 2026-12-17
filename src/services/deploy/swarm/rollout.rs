@@ -183,7 +183,9 @@ pub async fn wait(
         }
 
         if tracker.expired(started.elapsed().as_millis() as u64) {
-            return Err(tracker.timeout_message());
+            let every: Vec<TaskInfo> = rows.iter().map(|row| task_info(row, before.force_update)).collect();
+            let failure = latest_task_failure(&every, before.force_update);
+            return Err(tracker.timeout_message_with(failure.as_deref()));
         }
         tokio::time::sleep(poll_interval()).await;
     }

@@ -111,12 +111,7 @@ async fn deploy(
         None => None,
     };
     let prepared = async {
-        let compose_file = service.kind == ServiceKind::Compose
-            && !service
-                .compose_type
-                .as_deref()
-                .is_some_and(|kind| kind.eq_ignore_ascii_case("stack"));
-        let (env_text, vault_secrets) = vault::resolve_references(owner, env_text, compose_file).await?;
+        let (env_text, vault_secrets) = vault::resolve_references(owner, env_text).await?;
         let mut plan = plan_deploy(service, &env_text, deployment_id)?;
         let registry = registry_login(service, owner).await?;
         if let (Some(registry), DeployPlan::Image { container }) = (&registry, &mut plan) {

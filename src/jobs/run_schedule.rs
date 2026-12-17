@@ -211,9 +211,9 @@ async fn run(schedule: &Schedule, run_id: &str) -> laravel::Result<Option<Finish
     if let (Some(target), Some(service_id)) = (&schedule.service_name, schedule.service_id) {
         let service = Service::query().find_or_fail(service_id).await?;
         // A Swarm task runs on one node, which may not be the server the schedule names.
-        let swarm = service.on_swarm() && service.kind != ServiceKind::Compose;
+        let swarm = service.is_stack() || (service.on_swarm() && service.kind != ServiceKind::Compose);
         let targets = if swarm {
-            match swarm_task_executors(&service, &server, schedule.all_replicas).await {
+            match swarm_task_executors(&service, target, &server, schedule.all_replicas).await {
                 Ok(targets) => targets,
                 Err(error) => return failed(error),
             }
@@ -280,12 +280,17 @@ pub fn running_task_nodes(tasks: &[Task], all_replicas: bool) -> Vec<String> {
 /// One executor per node running the service's task(s), labelled by node hostname.
 async fn swarm_task_executors(
     service: &Service,
+    target: &str,
     server: &Server,
     all_replicas: bool,
 ) -> Result<Vec<(String, CommandExecutor)>, String> {
     let control = server.control_server().await?;
     let docker = crate::services::swarm::docker(&control)?;
-    let name = format!("{}_app", crate::services::deploy::swarm::stack_name(service.id as i64));
+    let name = if service.is_stack() {
+        format!("{}_{target}", service.id)
+    } else {
+        format!("{}_app", crate::services::deploy::swarm::stack_name(service.id as i64))
+    };
     let tasks = crate::services::deploy::swarm::rollout::tasks(&docker, &name).await?;
     let nodes = running_task_nodes(&tasks, all_replicas);
     if nodes.is_empty() {
@@ -383,12 +388,8 @@ pub async fn run_in_containers(
     let query = containers
         .ps()
         .filter(ContainerFilter::Status(ContainerStatus::Running));
-    let stack = service
-        .compose_type
-        .as_deref()
-        .is_some_and(|kind| kind.eq_ignore_ascii_case("stack"));
     let query = match service.kind {
-        ServiceKind::Compose if stack => query.filter(label(
+        ServiceKind::Compose if service.is_stack() => query.filter(label(
             "com.docker.swarm.service.name",
             format!("{}_{target}", service.id),
         )),
