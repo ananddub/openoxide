@@ -25,9 +25,17 @@ pub struct ServerSetup {
     pub user_id: u64,
     #[default]
     pub status: ServerSetupStatus,
-    pub output: Option<String>,
+    #[serde(skip)]
+    pub log_path: Option<String>,
     pub message: Option<String>,
     pub finished_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+}
+
+impl ServerSetup {
+    /// The setup output read from its file.
+    pub async fn output(&self) -> String {
+        crate::services::log_files::read(self.log_path.as_deref()).await
+    }
 }

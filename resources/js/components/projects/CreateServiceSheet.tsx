@@ -254,14 +254,16 @@ function CreateSimpleForm({
                             onChange={(e) => setData('name', e.target.value)}
                         />
                     </WizardField>
-                    <ServerSelect
-                        servers={servers}
-                        value={data.server_id}
-                        onValueChange={(v) => setData('server_id', v)}
-                    />
-                    {kind === 'compose' && (
-                        <ComposeTypePicker value={data.compose_type} onChange={(v) => setData('compose_type', v)} />
-                    )}
+                    <div className={cn(kind === 'compose' && 'grid grid-cols-1 gap-4 sm:grid-cols-2')}>
+                        <ServerSelect
+                            servers={servers}
+                            value={data.server_id}
+                            onValueChange={(v) => setData('server_id', v)}
+                        />
+                        {kind === 'compose' && (
+                            <ComposeTypePicker value={data.compose_type} onChange={(v) => setData('compose_type', v)} />
+                        )}
+                    </div>
                     <WizardField label="Description" htmlFor="service-description" optional>
                         <textarea
                             id="service-description"

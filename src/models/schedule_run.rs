@@ -13,10 +13,18 @@ pub struct ScheduleRunRecord {
     pub started_at: Option<Timestamp>,
     pub finished_at: Option<Timestamp>,
     pub exit_code: Option<i32>,
-    pub output: Option<String>,
+    #[serde(skip)]
+    pub log_path: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 
     #[belongs_to]
     pub schedule: BelongsTo<Schedule>,
+}
+
+impl ScheduleRunRecord {
+    /// The run output read from its file.
+    pub async fn output(&self) -> String {
+        crate::services::log_files::read(self.log_path.as_deref()).await
+    }
 }

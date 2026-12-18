@@ -1,6 +1,7 @@
 use serde::Serialize;
 
 use crate::models::{Deployment, DeploymentStatus, ServiceKind};
+use crate::services::log_files;
 
 #[derive(Serialize)]
 pub struct DeploymentSummary {
@@ -41,9 +42,10 @@ pub struct DeploymentError {
     pub message: String,
 }
 
-impl From<Deployment> for DeploymentOperation {
-    fn from(mut d: Deployment) -> Self {
-        let logs = d.logs.take();
+impl DeploymentOperation {
+    pub async fn load(d: Deployment) -> Self {
+        let text = log_files::read(d.log_path.as_deref()).await;
+        let logs = (!text.is_empty()).then_some(text);
         let error = (d.status == DeploymentStatus::Failed).then(|| DeploymentError {
             code: "deployment_failed",
             message: logs

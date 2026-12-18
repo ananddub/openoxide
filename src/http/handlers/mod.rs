@@ -7,6 +7,8 @@ pub mod certificates;
 pub mod deployment_rollbacks;
 pub mod deployments;
 pub mod destinations;
+#[cfg(debug_assertions)]
+pub mod dev_db;
 pub mod dns_providers;
 pub mod dns_record_batches;
 pub mod dns_record_syncs;

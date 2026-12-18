@@ -858,7 +858,9 @@ pub async fn destroy_backup(
     load_service_for_update(&user, backup.service_id).await?;
     let service_id = backup.service_id;
     let backup_name = backup.name.clone();
+    let logs = actions::log_cleanup::backup_runs(vec![backup.id]).await?;
     backup.delete().await?;
+    actions::log_cleanup::remove(logs).await;
 
     AuditRecorded::emit(
         &user,
@@ -990,7 +992,9 @@ pub async fn destroy_schedule(
     ensure_belongs_to(&schedule, &service)?;
     user.authorize(SchedulePolicy::delete, &schedule).await?;
     let name = schedule.name.clone();
+    let logs = actions::log_cleanup::schedule_runs(vec![schedule.id]).await?;
     schedule.delete().await?;
+    actions::log_cleanup::remove(logs).await;
 
     AuditRecorded::emit(&user, "schedule.deleted", "deployments", "schedule", Some(&name), None).await;
 

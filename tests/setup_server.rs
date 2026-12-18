@@ -5,6 +5,7 @@ use app::models::{
 };
 use app::services::agent::types::{render_legacy_traefik_config, render_traefik_config};
 use app::services::analytics::collector;
+use app::services::log_files::{self, LogKind};
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 use std::time::Duration;
@@ -50,10 +51,12 @@ async fn host(server_id: u64, reply: impl Fn(&str) -> (i32, &'static str)) {
             .unwrap();
         if let Some(mut command) = pending {
             let (code, output) = reply(&command.payload);
+            let log_path = LogKind::AgentCommand.path(command.id);
+            log_files::write(&log_path, &output).await.unwrap();
             update!(command {
                 status: AgentCommandStatus::Succeeded,
                 exit_code: Some(code),
-                output: Some(output),
+                log_path: Some(log_path.as_str()),
                 finished_at: Some(laravel::now()),
             })
             .await
@@ -173,7 +176,7 @@ async fn setup_installs_a_missing_traefik(_app: Application) -> laravel::Result<
     assert!(output.starts_with("==> Setting up Traefik...\n"));
     assert!(commands.iter().any(|c| c.contains(r#""network","create","openoxide""#)));
     assert!(started_container(&commands));
-    assert_eq!(setup.output.as_deref(), Some(output.as_str()));
+    assert_eq!(setup.output().await, output);
     assert_eq!(server.proxy_status, ProxyStatus::Running);
 
     Ok(())

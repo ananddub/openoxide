@@ -39,7 +39,8 @@ pub struct AgentCommand {
     #[default]
     pub status: AgentCommandStatus,
     pub exit_code: Option<i32>,
-    pub output: Option<String>,
+    #[serde(skip)]
+    pub log_path: Option<String>,
     pub sent_at: Option<Timestamp>,
     #[serde(skip)]
     pub owner: Option<String>,
@@ -51,4 +52,11 @@ pub struct AgentCommand {
 
     #[belongs_to]
     pub server: BelongsTo<Server>,
+}
+
+impl AgentCommand {
+    /// The command output read from its file.
+    pub async fn output(&self) -> String {
+        crate::services::log_files::read(self.log_path.as_deref()).await
+    }
 }

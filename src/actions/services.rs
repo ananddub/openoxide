@@ -2,6 +2,7 @@ use laravel::cache;
 use laravel::prelude::*;
 
 use crate::actions::deployments::operation_lock;
+use crate::actions::log_cleanup;
 use crate::jobs::SyncRoutes;
 use crate::models::{Deployment, DeploymentStatus, Server, Service, ServiceDomain, ServiceStatus};
 use crate::services::deploy::archive::forget;
@@ -61,7 +62,9 @@ pub async fn delete(service: Service, remove_volumes: bool) -> laravel::Result<R
                 service_id: service.id,
                 server_id: server.id,
             });
+            let logs = log_cleanup::service(service.id).await?;
             service.clone().delete().await?;
+            log_cleanup::remove(logs).await;
             if let Some(archive) = &service.drop_archive_path {
                 forget(archive).await;
             }

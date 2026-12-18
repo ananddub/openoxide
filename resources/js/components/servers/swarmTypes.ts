@@ -22,6 +22,8 @@ export interface SwarmNode {
     engine_version: string;
     labels: Record<string, string>;
     current: boolean;
+    /** The manager server that answers for this node's cluster; set when several clusters are listed together. */
+    server_id?: number;
 }
 
 export interface SwarmOverview {
@@ -30,6 +32,8 @@ export interface SwarmOverview {
     /** Why the node list is empty although the Swarm is active. */
     nodes_error?: string | null;
     control_server_id?: number | null;
+    /** How many clusters were merged into this overview ("All" mode). */
+    clusters?: number;
 }
 
 /** What `PATCH /servers/{id}/swarm/nodes/{node}` accepts; labels apply together with role and availability. */

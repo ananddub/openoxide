@@ -24,7 +24,9 @@ pub use analytics::{PruneServiceAnalytics, SyncAccessLogs};
 pub use deploy_service::DeployService;
 pub use install_certificate::{InstallCertificate, RemoveCertificate};
 pub use panel_backup::RunPanelBackup;
-pub use retention::{OptimizeDatabase, PruneAuditLogs, PruneDeployments, PruneQueueTables, PruneScheduleRuns};
+pub use retention::{
+    OptimizeDatabase, PruneAuditLogs, PruneDeployments, PruneOrphanLogs, PruneQueueTables, PruneScheduleRuns,
+};
 pub use run_schedule::RunSchedule;
 pub use service_backup::{BackupOperation, RunServiceBackup};
 pub use setup_server::SetupServer;

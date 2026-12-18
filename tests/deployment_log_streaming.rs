@@ -44,7 +44,7 @@ async fn live_output_is_saved_and_broadcast_as_deltas(_app: Application) -> lara
     log.flush().await;
 
     let saved = Deployment::query().find_or_fail(deployment.id).await?;
-    assert_eq!(saved.logs.as_deref(), Some("==> Building\ntoken ******** done\nnext\n"));
+    assert_eq!(saved.logs().await, "==> Building\ntoken ******** done\nnext\n");
 
     let records = broadcasts.broadcast_named("deployment.log");
     assert!(!records.is_empty());

@@ -3,6 +3,7 @@ use app::models::{
     AgentCommand, AgentCommandStatus, AgentStatus, Deployment, DeploymentStatus, Environment, Project, Server,
     ServerTransport, Service, ServiceKind, ServiceStatus, User,
 };
+use app::services::log_files::{self, LogKind};
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 
@@ -88,10 +89,12 @@ async fn answer_commands_with(
                 0 => AgentCommandStatus::Succeeded,
                 _ => AgentCommandStatus::Failed,
             };
+            let log_path = LogKind::AgentCommand.path(command.id);
+            log_files::write(&log_path, &output).await?;
             update!(command {
                 status: status,
                 exit_code: Some(exit_code),
-                output: Some(output.as_str()),
+                log_path: Some(log_path.as_str()),
                 finished_at: Some(laravel::now()),
             })
             .await?;
@@ -130,7 +133,7 @@ async fn deploys_through_the_live_agent(_app: Application) -> laravel::Result<()
 
     let deployment = Deployment::query().find_or_fail(f.deployment.id).await?;
     assert_eq!(deployment.status, DeploymentStatus::Succeeded);
-    assert!(deployment.logs.unwrap_or_default().contains("Deployed via gRPC host"));
+    assert!(deployment.logs().await.contains("Deployed via gRPC host"));
 
     let commands = AgentCommand::query()
         .filter(AgentCommand::server_id.eq(f.server.id))
@@ -160,12 +163,7 @@ async fn falls_back_to_ssh_when_the_agent_is_offline(_app: Application) -> larav
 
     let deployment = Deployment::query().find_or_fail(f.deployment.id).await?;
     assert_eq!(deployment.status, DeploymentStatus::Failed);
-    assert!(
-        deployment
-            .logs
-            .unwrap_or_default()
-            .contains("no SSH key attached for fallback")
-    );
+    assert!(deployment.logs().await.contains("no SSH key attached for fallback"));
 
     let queued = AgentCommand::query()
         .filter(AgentCommand::server_id.eq(f.server.id))
@@ -207,7 +205,7 @@ async fn agent_only_servers_never_fall_back(_app: Application) -> laravel::Resul
 
     let deployment = Deployment::query().find_or_fail(f.deployment.id).await?;
     assert_eq!(deployment.status, DeploymentStatus::Failed);
-    assert!(deployment.logs.unwrap_or_default().contains("Agent is not connected"));
+    assert!(deployment.logs().await.contains("Agent is not connected"));
     Ok(())
 }
 
@@ -223,7 +221,7 @@ async fn ssh_pinned_servers_skip_a_live_agent(_app: Application) -> laravel::Res
 
     let deployment = Deployment::query().find_or_fail(f.deployment.id).await?;
     assert_eq!(deployment.status, DeploymentStatus::Failed);
-    assert!(deployment.logs.unwrap_or_default().contains("no SSH key"));
+    assert!(deployment.logs().await.contains("no SSH key"));
     let queued = AgentCommand::query()
         .filter(AgentCommand::server_id.eq(f.server.id))
         .get()
@@ -347,7 +345,7 @@ async fn a_database_that_fails_to_boot_reports_its_container_logs(_app: Applicat
     answered?;
 
     let deployment = Deployment::query().find_or_fail(f.deployment.id).await?;
-    let logs = deployment.logs.unwrap_or_default();
+    let logs = deployment.logs().await;
     assert!(logs.contains("initdb: could not change permissions"), "{logs}");
     assert!(logs.contains("Container failed to start"), "{logs}");
     Ok(())
@@ -437,7 +435,7 @@ async fn a_service_without_a_server_never_runs_on_the_panel(_app: Application) -
 
     let deployment = Deployment::query().find_or_fail(f.deployment.id).await?;
     assert_eq!(deployment.status, DeploymentStatus::Failed);
-    assert!(deployment.logs.unwrap_or_default().contains("no server assigned"));
+    assert!(deployment.logs().await.contains("no server assigned"));
     Ok(())
 }
 
@@ -467,11 +465,7 @@ async fn a_successful_deploy_logs_each_step_without_secrets(_app: Application) -
     result?;
     answered?;
 
-    let logs = Deployment::query()
-        .find_or_fail(f.deployment.id)
-        .await?
-        .logs
-        .unwrap_or_default();
+    let logs = Deployment::query().find_or_fail(f.deployment.id).await?.logs().await;
     for expected in [
         "==> Preparing data directory",
         "==> Pulling image postgres:17-alpine",
@@ -520,7 +514,7 @@ async fn railpack_build_failure_keeps_prepare_output_without_blank_line(_app: Ap
 
     let deployment = Deployment::query().find_or_fail(f.deployment.id).await?;
     assert_eq!(deployment.status, DeploymentStatus::Failed);
-    let logs = deployment.logs.unwrap_or_default();
+    let logs = deployment.logs().await;
     assert!(logs.contains("railpack plan prepared"), "{logs}");
     assert!(logs.contains("Railpack build failed:"), "{logs}");
     assert!(logs.contains("buildkit frontend failed to pull"), "{logs}");
@@ -531,9 +525,15 @@ async fn railpack_build_failure_keeps_prepare_output_without_blank_line(_app: Ap
 #[laravel::test]
 async fn failed_hook_explains_lost_worker_without_blank_line(_app: Application) -> laravel::Result<()> {
     let mut f = fixture("lost-worker", true, ServerTransport::Auto).await?;
+    let log_path = LogKind::Deployment.path(f.deployment.id);
+    log_files::write(
+        &log_path,
+        "==> Deploying via gRPC host\n==> Building image openoxide-svc-19:43 with Railpack\n",
+    )
+    .await?;
     update!(f.deployment {
         status: DeploymentStatus::Running,
-        logs: Some("==> Deploying via gRPC host\n==> Building image openoxide-svc-19:43 with Railpack\n"),
+        log_path: Some(log_path.as_str()),
     })
     .await?;
 
@@ -548,7 +548,7 @@ async fn failed_hook_explains_lost_worker_without_blank_line(_app: Application) 
 
     let deployment = Deployment::query().find_or_fail(f.deployment.id).await?;
     assert_eq!(deployment.status, DeploymentStatus::Failed);
-    let logs = deployment.logs.unwrap_or_default();
+    let logs = deployment.logs().await;
     assert!(
         logs.contains("==> Building image openoxide-svc-19:43 with Railpack\nDeployment failed:"),
         "{logs}"
@@ -587,10 +587,12 @@ async fn answer_until_settled(
                 0 => AgentCommandStatus::Succeeded,
                 _ => AgentCommandStatus::Failed,
             };
+            let log_path = LogKind::AgentCommand.path(command.id);
+            log_files::write(&log_path, &output).await?;
             update!(command {
                 status: status,
                 exit_code: Some(exit_code),
-                output: Some(output.as_str()),
+                log_path: Some(log_path.as_str()),
                 finished_at: Some(laravel::now()),
             })
             .await?;
@@ -676,7 +678,7 @@ async fn cancel_mid_rollout(
 
     let deployment = Deployment::query().find_or_fail(f.deployment.id).await?;
     assert_eq!(deployment.status, DeploymentStatus::Cancelled);
-    Ok(deployment.logs.unwrap_or_default())
+    Ok(deployment.logs().await)
 }
 
 #[laravel::test]
@@ -753,7 +755,7 @@ async fn a_deploy_that_times_out_mid_swap_restores_the_previous_container(_app: 
 
     let deployment = Deployment::query().find_or_fail(f.deployment.id).await?;
     assert_eq!(deployment.status, DeploymentStatus::Failed);
-    let logs = deployment.logs.unwrap_or_default();
+    let logs = deployment.logs().await;
     assert!(logs.contains("Restored the previous container"), "{logs}");
     assert!(logs.contains("Deployment timed out after 10s."), "{logs}");
     let commands = payloads(f.server.id).await?;

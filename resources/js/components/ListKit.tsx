@@ -631,6 +631,7 @@ export function ConfirmDialog({
     description,
     confirmLabel = 'Delete',
     typeToConfirm,
+    tone = 'destructive',
 }: {
     open: boolean;
     onClose: () => void;
@@ -640,6 +641,7 @@ export function ConfirmDialog({
     confirmLabel?: string;
     /** When set, the confirm button stays disabled until this exact text is typed. */
     typeToConfirm?: string;
+    tone?: 'destructive' | 'default';
 }) {
     const [typed, setTyped] = useState('');
     useEffect(() => {
@@ -687,7 +689,12 @@ export function ConfirmDialog({
                             type="button"
                             disabled={blocked}
                             onClick={onConfirm}
-                            className="h-8 rounded-md bg-destructive px-3 text-xs font-medium text-destructive-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+                            className={cn(
+                                'h-8 rounded-md px-3 text-xs font-medium transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50',
+                                tone === 'destructive'
+                                    ? 'bg-destructive text-destructive-foreground'
+                                    : 'bg-primary text-primary-foreground',
+                            )}
                         >
                             {confirmLabel}
                         </button>

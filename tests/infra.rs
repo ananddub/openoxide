@@ -2,6 +2,7 @@ use app::models::{
     AgentCommand, AgentCommandStatus, AgentStatus, AuditLog, ProxyStatus, Server, ServerTransport, User,
 };
 use app::services::agent::types::render_traefik_config;
+use app::services::log_files::{self, LogKind};
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 
@@ -353,10 +354,12 @@ async fn answer_next_command(server_id: u64) {
             .await
             .unwrap();
         if let Some(mut command) = pending {
+            let log_path = LogKind::AgentCommand.path(command.id);
+            log_files::write(&log_path, "log line\n").await.unwrap();
             update!(command {
                 status: AgentCommandStatus::Succeeded,
                 exit_code: Some(0),
-                output: Some("log line\n"),
+                log_path: Some(log_path.as_str()),
                 finished_at: Some(laravel::now()),
             })
             .await

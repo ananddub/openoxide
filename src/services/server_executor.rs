@@ -30,7 +30,7 @@ use crate::models::{AgentCommand, AgentCommandStatus, Server, ServerTransport, S
 use crate::services::agent::commands::CommandKind;
 use crate::services::agent::session::MAX_OUTPUT_BYTES;
 use crate::services::agent::{self, AgentRegistry, grpc::shell_join};
-use crate::services::{local_server, ssh, ssh_agent};
+use crate::services::{local_server, log_files, ssh, ssh_agent};
 
 const POLL_EVERY: Duration = Duration::from_millis(200);
 /// How long a queued command may wait for an agent that is not connected before it is given up on,
@@ -512,7 +512,8 @@ async fn exec_over_mailbox(
             let exit = current
                 .exit_code
                 .unwrap_or(i32::from(current.status != AgentCommandStatus::Succeeded));
-            let text = new_output(current.output.as_deref(), &mut sent);
+            let stored = log_files::read(current.log_path.as_deref()).await;
+            let text = new_output(Some(&stored), &mut sent);
             let event = if exit == 0 {
                 ExecStreamEvent::Stdout(text)
             } else {
@@ -521,7 +522,8 @@ async fn exec_over_mailbox(
             let _ = output.send(event).await;
             return Ok(exit);
         }
-        let fresh = new_output(current.output.as_deref(), &mut sent);
+        let stored = log_files::read(current.log_path.as_deref()).await;
+        let fresh = new_output(Some(&stored), &mut sent);
         if !fresh.is_empty() {
             let _ = output.send(ExecStreamEvent::Stdout(fresh)).await;
         }
@@ -604,9 +606,11 @@ impl Drop for CancelOnDrop {
 
 /// An unclaimed command is dropped outright; a claimed one is left for its owner to stop.
 async fn cancel_command(id: u64) -> laravel::Result<()> {
+    let log_path = log_files::LogKind::AgentCommand.path(id);
+    log_files::write(&log_path, "Cancelled.").await?;
     update!(AgentCommand::query().filter(AgentCommand::id.eq(id) & AgentCommand::status.eq(AgentCommandStatus::Pending)) {
         status: AgentCommandStatus::Failed,
-        output: Some("Cancelled."),
+        log_path: Some(log_path.as_str()),
         finished_at: Some(laravel::now()),
         updated_at: laravel::now(),
     })

@@ -5,6 +5,7 @@ use app::models::{
     ServiceDomain, ServiceKind, User,
 };
 use app::services::deploy::{RepositoryAuth, app_auth, repository_auth};
+use app::services::log_files::{self, LogKind};
 use app::services::routing;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -90,10 +91,12 @@ async fn agent_answering<T>(
                 .await?;
             for mut command in pending {
                 let output = respond(&command.payload);
+                let log_path = LogKind::AgentCommand.path(command.id);
+                log_files::write(&log_path, &output).await?;
                 update!(command {
                     status: AgentCommandStatus::Succeeded,
                     exit_code: Some(0),
-                    output: Some(output),
+                    log_path: Some(log_path.as_str()),
                     finished_at: Some(laravel::now()),
                 })
                 .await?;
@@ -270,7 +273,12 @@ async fn deploying_a_compose_stack_from_git_routes_its_domain(_app: Application)
     result?;
 
     let deployment = Deployment::query().find_or_fail(deployment.id).await?;
-    assert_eq!(deployment.status, DeploymentStatus::Succeeded, "{:?}", deployment.logs);
+    assert_eq!(
+        deployment.status,
+        DeploymentStatus::Succeeded,
+        "{:?}",
+        deployment.logs().await
+    );
     let file = format!("/opt/openoxide/compose/{}/repo/deploy/compose.yml", service.id);
     find(&commands, &[r#""up""#, "--project-name", "--build", &file]);
     find(&commands, &[r#""network""#, r#""connect""#, "1-web-1"]);

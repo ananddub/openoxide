@@ -144,39 +144,52 @@ function buildGraph(
     nodes: SwarmNode[],
     osInfo: (node: SwarmNode) => string | null | undefined,
 ): { nodes: Node[]; edges: Edge[] } {
-    const managers = nodes.filter((node) => node.role === 'manager');
-    const workers = nodes.filter((node) => node.role !== 'manager');
-    const reachable = managers.filter((node) => node.status === 'ready').length;
-    const root: Node<ClusterData> = {
-        id: 'cluster',
-        type: 'cluster',
-        position: { x: 0, y: 0 },
-        data: {
-            overlay: 'openoxide-swarm',
-            managers: overview.status.managers || managers.length,
-            quorum: Math.floor(managers.length / 2) + 1,
-            total: overview.status.nodes || nodes.length,
-            reachable,
-        },
-    };
-    const members: Node<MemberData>[] = [...managers, ...workers].map((node) => ({
-        id: node.id,
-        type: 'member',
-        position: { x: 0, y: 0 },
-        data: { node, osInfo: osInfo(node) },
-    }));
-    const edges: Edge[] = [
-        ...managers.map((node) => ({
-            id: `cluster-${node.id}`,
-            source: 'cluster',
-            target: node.id,
-        })),
-        ...workers.map((node) => ({
-            id: `${(managers.find((m) => m.leader) ?? managers[0])?.id ?? 'cluster'}-${node.id}`,
-            source: (managers.find((m) => m.leader) ?? managers[0])?.id ?? 'cluster',
-            target: node.id,
-        })),
-    ].map((edge) => ({
+    // Nodes of one cluster share the manager server that answers for them; "All" lists several clusters.
+    const groups = new Map<string, SwarmNode[]>();
+    for (const node of nodes) {
+        const key = String(node.server_id ?? 'cluster');
+        groups.set(key, [...(groups.get(key) ?? []), node]);
+    }
+    const multiple = groups.size > 1;
+    const roots: Node<ClusterData>[] = [];
+    const members: Node<MemberData>[] = [];
+    const links: Pick<Edge, 'id' | 'source' | 'target'>[] = [];
+
+    for (const [key, group] of groups) {
+        const managers = group.filter((node) => node.role === 'manager');
+        const workers = group.filter((node) => node.role !== 'manager');
+        const rootId = multiple ? `cluster-${key}` : 'cluster';
+        const leader = managers.find((m) => m.leader) ?? managers[0];
+        roots.push({
+            id: rootId,
+            type: 'cluster',
+            position: { x: 0, y: 0 },
+            data: {
+                overlay: 'openoxide-swarm',
+                managers: multiple ? managers.length : overview.status.managers || managers.length,
+                quorum: Math.floor(managers.length / 2) + 1,
+                total: multiple ? group.length : overview.status.nodes || group.length,
+                reachable: managers.filter((node) => node.status === 'ready').length,
+            },
+        });
+        for (const node of [...managers, ...workers]) {
+            members.push({
+                id: node.id,
+                type: 'member',
+                position: { x: 0, y: 0 },
+                data: { node, osInfo: osInfo(node) },
+            });
+        }
+        links.push(
+            ...managers.map((node) => ({ id: `${rootId}-${node.id}`, source: rootId, target: node.id })),
+            ...workers.map((node) => ({
+                id: `${leader?.id ?? rootId}-${node.id}`,
+                source: leader?.id ?? rootId,
+                target: node.id,
+            })),
+        );
+    }
+    const edges: Edge[] = links.map((edge) => ({
         ...edge,
         type: 'smoothstep',
         markerEnd: {
@@ -187,11 +200,12 @@ function buildGraph(
         },
         style: { stroke: EDGE_COLOR, strokeWidth: 1.75 },
     }));
+    const root = roots;
 
     const graph = new dagre.graphlib.Graph();
     graph.setGraph({ rankdir: 'TB', nodesep: 40, ranksep: 110 });
     graph.setDefaultEdgeLabel(() => ({}));
-    for (const node of [root, ...members]) {
+    for (const node of [...root, ...members]) {
         const size = node.type === 'cluster' ? SIZE.cluster : SIZE.member;
         graph.setNode(node.id, { width: size.w, height: size.h });
     }
@@ -199,7 +213,7 @@ function buildGraph(
     dagre.layout(graph);
 
     return {
-        nodes: [root, ...members].map((node) => {
+        nodes: [...root, ...members].map((node) => {
             const size = node.type === 'cluster' ? SIZE.cluster : SIZE.member;
             const { x, y } = graph.node(node.id);
             return { ...node, position: { x: x - size.w / 2, y: y - size.h / 2 } };

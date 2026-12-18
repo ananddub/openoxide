@@ -19,6 +19,7 @@ use laravel::model::{create, update};
 use laravel::prelude::*;
 use serde_json::json;
 
+use crate::actions;
 use crate::events::AuditRecorded;
 use crate::http::dto::connection_test::ConnectionTest;
 use crate::http::dto::errors::ApiError;
@@ -327,12 +328,14 @@ pub async fn destroy(Authenticated(user): Authenticated<User>, server: Server) -
         let message = format!("Delete failed: {services} service(s) still run on this server. Delete them first.");
         return Ok(redirect!(index).with("status", message));
     }
+    let logs = actions::log_cleanup::server(server.id).await?;
     Schedule::query()
         .filter(Schedule::server_id.eq(Some(server.id)))
         .delete()
         .await?;
     let name = server.name.clone();
     server.delete().await?;
+    actions::log_cleanup::remove(logs).await;
 
     AuditRecorded::emit(&user, "server.deleted", "infrastructure", "server", Some(&name), None).await;
 

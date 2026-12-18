@@ -26,9 +26,8 @@ import { LogViewer } from '../components/services/LogViewer';
 import { TONE_STYLE } from '../lib/deployment-format';
 import { cn } from '../lib/utils';
 import { OsLogo } from '../components/OsLogo';
-import { AgentPanel } from '../components/servers/AgentPanel';
-import { SwarmPanel } from '../components/servers/SwarmPanel';
 import { dockerLabel, ServerCard } from '../components/servers/ServerCard';
+import { SshKeySteps } from '../components/servers/SshKeyInstall';
 import { ServerDetailSheet } from '../components/servers/ServerDetailSheet';
 import { ServerTerminalModal } from '../components/lazy';
 import type { AgentStatus } from '../types/agent';
@@ -80,6 +79,7 @@ function Meter({ percent }: { percent: number | null }) {
 interface SshKey {
     id: number;
     name: string;
+    public_key: string;
 }
 
 interface Server {
@@ -137,9 +137,8 @@ export default function Servers({ servers: listed, sshKeys }: { servers: Server[
     const [editing, setEditing] = useState<Server | null>(null);
     const [deleteTarget, setDeleteTarget] = useState<Server | null>(null);
     const [terminalServer, setTerminalServer] = useState<Server | null>(null);
-    const [agentServer, setAgentServer] = useState<Server | null>(null);
-    const [swarmServer, setSwarmServer] = useState<Server | null>(null);
     const [setupServer, setSetupServer] = useState<Server | null>(null);
+    const [setupTarget, setSetupTarget] = useState<Server | null>(null);
     const shownSetup = useRetained(setupServer);
     const [setupLogs, setSetupLogs] = useState<string>('');
     const [setupState, setSetupState] = useState<'idle' | 'running' | 'success' | 'failed'>('idle');
@@ -153,6 +152,11 @@ export default function Servers({ servers: listed, sshKeys }: { servers: Server[
             }[setupState] as 'queued' | 'running' | 'success' | 'failed'
         ];
     const [setupMessage, setSetupMessage] = useState<string | null>(null);
+    const [knownIds, setKnownIds] = useState<number[] | null>(null);
+    const [onboardId, setOnboardId] = useState<number | null>(null);
+    const [sshReady, setSshReady] = useState(false);
+    const onboarding = servers.find((s) => s.id === onboardId);
+    const onboardKey = sshKeys.find((k) => k.id === onboarding?.ssh_key_id);
     const [settingUpId, setSettingUpId] = useState<number | null>(null);
     const [contextMenu, setContextMenu] = useState<{
         x: number;
@@ -201,6 +205,7 @@ export default function Servers({ servers: listed, sshKeys }: { servers: Server[
             bootstrap_password: '',
         });
         setTestResult(null);
+        setOnboardId(null);
         setSheetOpen(true);
     };
 
@@ -215,6 +220,7 @@ export default function Servers({ servers: listed, sshKeys }: { servers: Server[
             bootstrap_password: '',
         });
         setTestResult(null);
+        setOnboardId(null);
         setSheetOpen(true);
     };
 
@@ -251,12 +257,58 @@ export default function Servers({ servers: listed, sshKeys }: { servers: Server[
             });
             return;
         }
+        setKnownIds(servers.map((s) => s.id));
         post('/servers', {
-            onSuccess: () => {
-                setSheetOpen(false);
-            },
+            onError: () => setKnownIds(null),
         });
     };
+
+    // The created server arrives with the refreshed props; continue into SSH onboarding.
+    useEffect(() => {
+        if (!knownIds) return;
+        const created = servers.find((s) => !knownIds.includes(s.id));
+        if (!created) return;
+        setKnownIds(null);
+        setOnboardId(created.id);
+        setSshReady(created.status === 'online');
+    }, [knownIds, servers]);
+
+    // Poll until the user has pasted the public key on the VPS.
+    useEffect(() => {
+        if (!sheetOpen || !onboarding || sshReady || !onboarding.ssh_key_id) return;
+        let stopped = false;
+        const attempt = async () => {
+            try {
+                const res = await fetch('/servers/test', {
+                    method: 'POST',
+                    headers: {
+                        Accept: 'application/json',
+                        'Content-Type': 'application/json',
+                        'X-XSRF-TOKEN': csrfToken(),
+                    },
+                    body: JSON.stringify({
+                        host: onboarding.host,
+                        port: onboarding.port,
+                        username: onboarding.username,
+                        ssh_key_id: onboarding.ssh_key_id,
+                    }),
+                });
+                const result = (await res.json()) as { ok?: boolean };
+                if (!stopped && result.ok) {
+                    setSshReady(true);
+                    router.post(`/servers/${onboarding.id}/test`, {}, { preserveScroll: true, preserveState: true });
+                }
+            } catch {
+                // keep polling
+            }
+        };
+        void attempt();
+        const timer = window.setInterval(() => void attempt(), 4000);
+        return () => {
+            stopped = true;
+            window.clearInterval(timer);
+        };
+    }, [sheetOpen, onboarding?.id, sshReady]); // eslint-disable-line react-hooks/exhaustive-deps
 
     useEffect(() => {
         if (!setupServer) return;
@@ -563,7 +615,7 @@ export default function Servers({ servers: listed, sshKeys }: { servers: Server[
                                 <Td align="right">
                                     <RowMenu
                                         label={server.name}
-                                        onEdit={() => openEdit(server)}
+                                        onEdit={server.is_local ? undefined : () => openEdit(server)}
                                         onDelete={server.is_local ? undefined : () => setDeleteTarget(server)}
                                     >
                                         <DropdownMenuItem
@@ -571,30 +623,6 @@ export default function Servers({ servers: listed, sshKeys }: { servers: Server[
                                             className="gap-2 text-xs"
                                         >
                                             <TestConnectionIcon testing={false} /> Test connection
-                                        </DropdownMenuItem>
-                                        <DropdownMenuItem
-                                            disabled={settingUpId === server.id}
-                                            onClick={() => runSetup(server)}
-                                            className="gap-2 text-xs"
-                                        >
-                                            {settingUpId === server.id ? (
-                                                <Loader2 className="size-3.5 animate-spin" />
-                                            ) : (
-                                                <Wrench className="size-3.5" />
-                                            )}{' '}
-                                            Setup server
-                                        </DropdownMenuItem>
-                                        <DropdownMenuItem
-                                            onClick={() => setAgentServer(server)}
-                                            className="gap-2 text-xs"
-                                        >
-                                            <Bot className="size-3.5" /> Agent
-                                        </DropdownMenuItem>
-                                        <DropdownMenuItem
-                                            onClick={() => setSwarmServer(server)}
-                                            className="gap-2 text-xs"
-                                        >
-                                            <Network className="size-3.5" /> Swarm
                                         </DropdownMenuItem>
                                         <DropdownMenuItem
                                             onClick={() => setTerminalServer(server)}
@@ -618,16 +646,75 @@ export default function Servers({ servers: listed, sshKeys }: { servers: Server[
                         reset('name', 'host', 'bootstrap_password');
                         setEditing(null);
                         setTestResult(null);
+                        setOnboardId(null);
                     }
                 }}
             >
                 <SheetContent side="right">
                     <SheetHeader>
-                        <SheetTitle>{editing ? `Edit ${editing.name}` : 'New Server'}</SheetTitle>
+                        <SheetTitle>
+                            {editing
+                                ? `Edit ${editing.name}`
+                                : onboarding
+                                  ? `Connect ${onboarding.name}`
+                                  : 'New Server'}
+                        </SheetTitle>
                         <SheetDescription>Connect any VPS or bare-metal node directly over SSH.</SheetDescription>
                     </SheetHeader>
 
-                    {sshKeys.length === 0 && !editing?.is_local ? (
+                    {onboarding ? (
+                        <>
+                            <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-6 py-6">
+                                <div className="text-xs text-muted-foreground">
+                                    <span className="font-mono text-foreground">
+                                        {onboarding.username}@{onboarding.host}:{onboarding.port}
+                                    </span>{' '}
+                                    was added.
+                                </div>
+                                {sshReady ? (
+                                    <div className="flex items-start gap-2 rounded-lg border border-success-border bg-success-bg px-3 py-2.5 text-xs text-success">
+                                        <CheckCircle2 className="mt-0.5 size-3.5 shrink-0" />
+                                        <span>SSH connected. Run Setup Server to install Docker, Swarm and tools?</span>
+                                    </div>
+                                ) : (
+                                    <>
+                                        {onboardKey ? (
+                                            <SshKeySteps
+                                                username={onboarding.username}
+                                                host={onboarding.host}
+                                                port={onboarding.port}
+                                                keyName={onboardKey.name}
+                                                publicKey={onboardKey.public_key}
+                                            />
+                                        ) : (
+                                            <p className="text-xs text-danger">SSH key not found.</p>
+                                        )}
+                                        <div className="flex items-center gap-2 rounded-lg border border-border bg-secondary/40 px-3 py-2.5 text-xs text-muted-foreground">
+                                            <Loader2 className="size-3.5 shrink-0 animate-spin" />
+                                            Waiting for SSH to connect… this updates automatically.
+                                        </div>
+                                    </>
+                                )}
+                            </div>
+                            <SheetFooter className="justify-between">
+                                <Button type="button" variant="ghost" onClick={() => setSheetOpen(false)}>
+                                    {sshReady ? 'Skip for now' : 'Close'}
+                                </Button>
+                                {sshReady && (
+                                    <Button
+                                        type="button"
+                                        className="h-10 px-5"
+                                        onClick={() => {
+                                            setSheetOpen(false);
+                                            runSetup(onboarding);
+                                        }}
+                                    >
+                                        <Wrench className="size-3.5" /> Setup Server
+                                    </Button>
+                                )}
+                            </SheetFooter>
+                        </>
+                    ) : sshKeys.length === 0 && !editing?.is_local ? (
                         <div className="p-6">
                             <div className="rounded-lg border border-border bg-secondary/40 p-4 text-xs text-muted-foreground">
                                 Create an{' '}
@@ -696,6 +783,9 @@ export default function Servers({ servers: listed, sshKeys }: { servers: Server[
                                             required
                                         />
                                     </div>
+                                    <p className="col-span-2 -mt-1 text-[11px] text-muted-foreground">
+                                        Use &quot;root&quot; or a non-root user with passwordless sudo access.
+                                    </p>
                                 </div>
 
                                 <div>
@@ -800,13 +890,27 @@ export default function Servers({ servers: listed, sshKeys }: { servers: Server[
                         onClick={() => {
                             const srv = shownMenu.server;
                             setContextMenu(null);
-                            openEdit(srv);
+                            testConnection(srv.id);
                         }}
                         className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-medium hover:bg-muted"
                     >
-                        <Pencil className="size-3.5" />
-                        Edit
+                        <TestConnectionIcon testing={false} />
+                        Test connection
                     </button>
+                    {!shownMenu.server.is_local && (
+                        <button
+                            type="button"
+                            onClick={() => {
+                                const srv = shownMenu.server;
+                                setContextMenu(null);
+                                openEdit(srv);
+                            }}
+                            className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-medium hover:bg-muted"
+                        >
+                            <Pencil className="size-3.5" />
+                            Edit
+                        </button>
+                    )}
                     <button
                         type="button"
                         onClick={() => {
@@ -818,54 +922,6 @@ export default function Servers({ servers: listed, sshKeys }: { servers: Server[
                     >
                         <Terminal className="size-3.5" />
                         Terminal
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => {
-                            const srv = shownMenu.server;
-                            setContextMenu(null);
-                            runSetup(srv);
-                        }}
-                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-medium hover:bg-muted"
-                    >
-                        <Wrench className="size-3.5" />
-                        Setup Server
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => {
-                            const srv = shownMenu.server;
-                            setContextMenu(null);
-                            testConnection(srv.id);
-                        }}
-                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-medium hover:bg-muted"
-                    >
-                        <TestConnectionIcon testing={false} />
-                        Test connection
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => {
-                            const srv = shownMenu.server;
-                            setContextMenu(null);
-                            setAgentServer(srv);
-                        }}
-                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-medium hover:bg-muted"
-                    >
-                        <Bot className="size-3.5" />
-                        Agent
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => {
-                            const srv = shownMenu.server;
-                            setContextMenu(null);
-                            setSwarmServer(srv);
-                        }}
-                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-medium hover:bg-muted"
-                    >
-                        <Network className="size-3.5" />
-                        Swarm
                     </button>
                     {!shownMenu.server.is_local && (
                         <>
@@ -929,7 +985,7 @@ export default function Servers({ servers: listed, sshKeys }: { servers: Server[
                             {setupMessage && (
                                 <div
                                     className={cn(
-                                        'mx-5 mb-3 rounded-lg border px-3 py-2 text-xs',
+                                        'mx-5 my-3 rounded-lg border px-3 py-2 text-xs',
                                         setupState === 'success'
                                             ? 'border-success-border bg-success-bg text-success'
                                             : 'border-danger-border bg-danger-bg text-danger',
@@ -960,17 +1016,23 @@ export default function Servers({ servers: listed, sshKeys }: { servers: Server[
                 open={detailOpen}
                 onClose={() => setDetailOpen(false)}
                 onDelete={leaveDetail(setDeleteTarget)}
+                onSetup={leaveDetail(setSetupTarget)}
+            />
+
+            <ConfirmDialog
+                open={!!setupTarget}
+                onClose={() => setSetupTarget(null)}
+                onConfirm={() => {
+                    if (setupTarget) runSetup(setupTarget);
+                    setSetupTarget(null);
+                }}
+                title="Setup Server?"
+                description={`This installs Docker, Swarm and the tools OpenOxide needs on "${setupTarget?.name}" over SSH.`}
+                confirmLabel="Setup Server"
+                tone="default"
             />
 
             <ServerTerminalModal server={terminalServer} onClose={() => setTerminalServer(null)} />
-            <AgentPanel server={agentServer} onClose={() => setAgentServer(null)} />
-            <SwarmPanel
-                server={swarmServer}
-                managers={servers.filter(
-                    (candidate) => candidate.swarm_role === 'manager' && candidate.id !== swarmServer?.id,
-                )}
-                onClose={() => setSwarmServer(null)}
-            />
         </>
     );
 }

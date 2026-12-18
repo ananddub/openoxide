@@ -1,5 +1,6 @@
 import { yaml } from '@codemirror/lang-yaml';
 import { HighlightStyle, indentUnit, StreamLanguage, syntaxHighlighting } from '@codemirror/language';
+import { sqlite } from '@codemirror/legacy-modes/mode/sql';
 import { toml } from '@codemirror/legacy-modes/mode/toml';
 import { type Diagnostic, linter, lintGutter } from '@codemirror/lint';
 import { type Extension, Prec, RangeSetBuilder } from '@codemirror/state';
@@ -14,7 +15,7 @@ import {
 import { tags } from '@lezer/highlight';
 import { load, YAMLException } from 'js-yaml';
 
-export type CodeLanguage = 'yaml' | 'toml';
+export type CodeLanguage = 'yaml' | 'toml' | 'sql';
 
 // Colours follow the app's card surface; the app marks dark mode with `.dark` on the root element.
 const theme = EditorView.theme({
@@ -236,7 +237,7 @@ function yamlDiagnostics(view: EditorView): Diagnostic[] {
 
 export function codeExtensions(language: CodeLanguage): Extension[] {
     return [
-        language === 'toml' ? StreamLanguage.define(toml) : yaml(),
+        language === 'toml' ? StreamLanguage.define(toml) : language === 'sql' ? StreamLanguage.define(sqlite) : yaml(),
         indentUnit.of('  '),
         theme,
         syntaxHighlighting(highlight),

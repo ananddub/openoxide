@@ -1,5 +1,5 @@
 import { Head, router } from '@inertiajs/react';
-import { KeyRound, Layers, Loader2, LogIn, LogOut, RefreshCw, Server as ServerIcon, Shield } from 'lucide-react';
+import { Box, Globe, KeyRound, Layers, Loader2, LogIn, LogOut, RefreshCw, ShieldCheck, Users } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import {
     ClearFilters,
@@ -19,7 +19,7 @@ import {
     CardHeader,
     useViewMode,
 } from '../components/ListKit';
-import { OsLogo } from '../components/OsLogo';
+import { OsLogo, ServerOptionIcon } from '../components/OsLogo';
 import { JoinSwarmSheet } from '../components/servers/JoinSwarmSheet';
 import { SwarmArchitecture } from '../components/servers/SwarmArchitecture';
 import { NodeSheet } from '../components/servers/NodeSheet';
@@ -34,9 +34,10 @@ import {
     PENDING_COPY,
     labelText,
     useSwarmCluster,
+    type SwarmClusterRef,
 } from '../components/servers/swarmShared';
 import type { SwarmManagerServer, SwarmNode } from '../components/servers/swarmTypes';
-import { allOption, dotOption } from '../components/shared/OptionIcons';
+import { allOption, dotOption, iconOption } from '../components/shared/OptionIcons';
 import { Button } from '../components/ui/button';
 import { SearchSelect } from '../components/ui/search-select';
 import { CellTitle, DataTable, PaginationFooter, TableEmpty, Td, Th, Tr, usePagination } from '../components/ui/table';
@@ -45,6 +46,7 @@ interface ServerItem {
     id: number;
     name: string;
     host: string;
+    public_ip?: string | null;
     os_info?: string | null;
     swarm_role?: 'manager' | 'worker' | null;
     swarm_state?: string | null;
@@ -59,16 +61,16 @@ const OUTLINE_ACTION = `${ACTION} border border-border bg-card text-foreground h
 const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 const ROLE_OPTIONS = [
-    allOption('all', 'Any role', Shield),
-    dotOption('manager', 'Manager', 'info'),
-    dotOption('worker', 'Worker', 'muted'),
+    allOption('all', 'Any role', Users),
+    iconOption('manager', 'Manager', ShieldCheck),
+    iconOption('worker', 'Worker', Box),
 ];
 
 const AVAILABILITY_OPTIONS = [
     allOption('all', 'Any availability', Layers),
     dotOption('active', 'Active', 'success'),
-    dotOption('pause', 'Paused', 'warning'),
-    dotOption('drain', 'Draining', 'info'),
+    dotOption('pause', 'Pause', 'warning'),
+    dotOption('drain', 'Drain', 'danger'),
 ];
 
 function serverDetail(server: ServerItem): string {
@@ -77,15 +79,31 @@ function serverDetail(server: ServerItem): string {
     return `${server.host} · ${server.swarm_role}${cluster}`;
 }
 
+/** Match a Swarm node to a registered server by id, host, public IP or hostname (os_info holds only the distro, so the registered name stands in for the hostname). */
+export function findNodeServer(servers: ServerItem[], node: SwarmNode, selectedServerId: number | null) {
+    const addr = node.addr.split(':')[0];
+    const hostname = node.hostname.toLowerCase();
+    return (
+        (node.current ? servers.find((item) => item.id === (node.server_id ?? selectedServerId)) : undefined) ??
+        servers.find((item) => item.host === addr) ??
+        servers.find((item) => item.public_ip === addr) ??
+        servers.find((item) => item.name.toLowerCase() === hostname)
+    );
+}
+
 export default function Swarm({
     servers,
     selectedServerId,
+    allServers = false,
+    clusters = [],
 }: {
     servers: ServerItem[];
     selectedServerId: number | null;
+    allServers?: boolean;
+    clusters?: SwarmClusterRef[];
 }) {
-    const server = servers.find((item) => item.id === selectedServerId) ?? null;
-    const cluster = useSwarmCluster(server?.id);
+    const server = allServers ? null : (servers.find((item) => item.id === selectedServerId) ?? null);
+    const cluster = useSwarmCluster(server?.id, allServers ? clusters : undefined);
     const { overview, error, loading, busy, pending, setPending, refresh, updateNode, working, lastManager } = cluster;
     const [view, setView] = useViewMode<ArchitectureViewMode>('swarm-nodes', 'grid', ['grid', 'list', 'architecture']);
     const [search, setSearch] = useState('');
@@ -112,23 +130,29 @@ export default function Swarm({
     const managers: SwarmManagerServer[] = servers
         .filter((item) => item.swarm_role === 'manager' && item.id !== server?.id)
         .map(({ id, name, host }) => ({ id, name, host }));
-    const serverOptions = servers.map((item) => ({
-        value: String(item.id),
-        label: item.name,
-        detail: serverDetail(item),
-        icon: <ServerIcon className="text-muted-foreground" />,
-    }));
+    const serverOptions = [
+        allOption('all', 'All servers', Globe),
+        ...servers.map((item) => ({
+            value: String(item.id),
+            label: item.name,
+            detail: serverDetail(item),
+            icon: <ServerOptionIcon server={item} />,
+        })),
+    ];
 
-    const nodeOsInfo = (node: SwarmNode) =>
-        (node.current ? server : servers.find((item) => item.host === node.addr.split(':')[0]))?.os_info;
+    const nodeOsInfo = (node: SwarmNode) => findNodeServer(servers, node, selectedServerId)?.os_info;
 
     const select = (id: string) =>
         router.get('/swarm', { server: id }, { preserveState: true, preserveScroll: true, replace: true });
 
     const hostname = pending?.kind === 'remove' ? pending.node.hostname : server?.name;
-    const summary = status?.active
-        ? `${status.nodes || nodes.length} nodes · ${status.managers} managers${status.node_addr ? ` · ${status.node_addr}` : ''}`
-        : 'Cluster nodes, join tokens and availability across your servers.';
+    const summary = allServers
+        ? status?.active
+            ? `${overview?.clusters ?? clusters.length} ${overview?.clusters === 1 ? 'cluster' : 'clusters'} · ${status.nodes || nodes.length} nodes · ${status.managers} managers`
+            : 'Cluster nodes, join tokens and availability across your servers.'
+        : status?.active
+          ? `${status.nodes || nodes.length} nodes · ${status.managers} managers${status.node_addr ? ` · ${status.node_addr}` : ''}`
+          : 'Cluster nodes, join tokens and availability across your servers.';
 
     const actions = server && (
         <>
@@ -200,7 +224,7 @@ export default function Swarm({
                                 variant="toolbar"
                                 aria-label="Server"
                                 searchPlaceholder="Search servers…"
-                                value={server ? String(server.id) : ''}
+                                value={allServers ? 'all' : server ? String(server.id) : ''}
                                 options={serverOptions}
                                 onValueChange={select}
                             />
@@ -232,7 +256,9 @@ export default function Swarm({
                         ) : !status.active ? (
                             <TableEmpty
                                 icon={<Layers className="size-8" />}
-                                title={`${server?.name} is a standalone Docker host`}
+                                title={
+                                    allServers ? 'No Swarm clusters yet' : `${server?.name} is a standalone Docker host`
+                                }
                                 hint="Initialize a Swarm or join an existing cluster to manage nodes and deploy stacks across servers."
                             />
                         ) : nodes.length === 0 ? (

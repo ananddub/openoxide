@@ -69,5 +69,6 @@ pub struct StoreProxyMode {
 
 #[laravel::query]
 pub struct SwarmPageQuery {
-    pub server: Option<u64>,
+    /// A server id, or `all` for every Swarm cluster.
+    pub server: Option<String>,
 }

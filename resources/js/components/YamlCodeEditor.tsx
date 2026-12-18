@@ -121,7 +121,7 @@ export function YamlCodeEditor({
             Prec.high(
                 keymap.of([
                     {
-                        key: 'Mod-s',
+                        key: language === 'sql' ? 'Mod-Enter' : 'Mod-s',
                         preventDefault: true,
                         run: () => {
                             save.current?.();

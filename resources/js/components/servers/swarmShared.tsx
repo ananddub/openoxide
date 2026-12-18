@@ -314,7 +314,37 @@ export function labelText(node: SwarmNode): string {
 }
 
 /** Cluster state and node commands for one server, shared by the Servers sheet and the /swarm page. */
-export function useSwarmCluster(serverId: number | undefined) {
+/** One cluster's manager server, as the page lists them under "All". */
+export interface SwarmClusterRef {
+    cluster_id: string | null;
+    server_id: number;
+}
+
+function mergeOverviews(parts: { serverId: number; overview: SwarmOverview }[]): SwarmOverview {
+    const active = parts.filter((part) => part.overview.status.active);
+    const nodes = active.flatMap(({ serverId, overview }) =>
+        overview.nodes.map((node) => ({ ...node, server_id: serverId })),
+    );
+    const first = parts[0]?.overview.status;
+    return {
+        status: {
+            state: active.length > 0 ? 'active' : (first?.state ?? 'inactive'),
+            active: active.length > 0,
+            manager: false,
+            node_id: null,
+            node_addr: null,
+            nodes: active.reduce((sum, part) => sum + (part.overview.status.nodes || part.overview.nodes.length), 0),
+            managers: active.reduce((sum, part) => sum + part.overview.status.managers, 0),
+            cluster_id: null,
+            error: null,
+        },
+        nodes,
+        nodes_error: parts.find((part) => part.overview.nodes_error)?.overview.nodes_error ?? null,
+        clusters: active.length,
+    };
+}
+
+export function useSwarmCluster(serverId: number | undefined, clusters?: SwarmClusterRef[]) {
     const load = useHttp<Record<string, never>, SwarmOverview>({});
     const act = useHttp<Record<string, string>, unknown>({});
     const [overview, setOverview] = useState<SwarmOverview | null>(null);
@@ -327,7 +357,34 @@ export function useSwarmCluster(serverId: number | undefined) {
         toast.error(errorMessage(response.data) ?? 'The Swarm command failed.');
     };
 
+    const clusterKey = clusters?.map((cluster) => cluster.server_id).join(',');
+
+    const refreshAll = useCallback(() => {
+        const ids = clusterKey ? clusterKey.split(',').map(Number) : [];
+        setLoading(true);
+        void Promise.all(
+            ids.map((id) =>
+                fetch(`/servers/${id}/swarm`, { headers: { Accept: 'application/json' }, credentials: 'same-origin' })
+                    .then(async (response) => {
+                        if (!response.ok) throw new Error(errorMessage(await response.json().catch(() => null)) ?? '');
+                        return { serverId: id, overview: (await response.json()) as SwarmOverview };
+                    })
+                    .catch(() => null),
+            ),
+        )
+            .then((parts) => {
+                const ok = parts.filter((part) => part !== null);
+                if (ids.length > 0 && ok.length === 0) setError('Could not read the Swarm state.');
+                else {
+                    setOverview(mergeOverviews(ok));
+                    setError(null);
+                }
+            })
+            .finally(() => setLoading(false));
+    }, [clusterKey]);
+
     const refresh = useCallback(() => {
+        if (clusters) return refreshAll();
         if (serverId === undefined) return;
         setLoading(true);
         load.get(`/servers/${serverId}/swarm`, {
@@ -339,7 +396,7 @@ export function useSwarmCluster(serverId: number | undefined) {
             onFinish: () => setLoading(false),
         }).catch(() => setLoading(false));
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [serverId]);
+    }, [serverId, clusters !== undefined, refreshAll]);
 
     useEffect(() => {
         setOverview(null);
@@ -351,7 +408,7 @@ export function useSwarmCluster(serverId: number | undefined) {
     const updateNode = (node: SwarmNode, change: NodeChange) => {
         setBusy(node.id);
         act.transform(() => change as unknown as Record<string, string>);
-        act.patch(`/servers/${serverId}/swarm/nodes/${node.id}`, {
+        act.patch(`/servers/${node.server_id ?? serverId}/swarm/nodes/${node.id}`, {
             onSuccess: () => {
                 toast.success(`${node.hostname || 'Node'} updated.`);
                 refresh();
@@ -364,7 +421,9 @@ export function useSwarmCluster(serverId: number | undefined) {
     const confirm = () => {
         const current = pending;
         setPending(null);
-        if (!current || serverId === undefined) return;
+        if (!current) return;
+        const nodeServer = 'node' in current ? current.node.server_id : undefined;
+        if (serverId === undefined && nodeServer === undefined) return;
         act.transform(() => ({}));
         const done = (message: string) => () => {
             toast.success(message);
@@ -400,9 +459,10 @@ export function useSwarmCluster(serverId: number | undefined) {
                 break;
             case 'remove':
                 setBusy(current.node.id);
-                act.delete(`/servers/${serverId}/swarm/nodes/${current.node.id}`, options('Node removed.')).catch(() =>
-                    setBusy(null),
-                );
+                act.delete(
+                    `/servers/${current.node.server_id ?? serverId}/swarm/nodes/${current.node.id}`,
+                    options('Node removed.'),
+                ).catch(() => setBusy(null));
                 break;
             case 'drain':
                 updateNode(current.node, { availability: 'drain' });

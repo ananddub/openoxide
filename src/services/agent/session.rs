@@ -11,6 +11,7 @@ use super::types::{ContainerStat, Metrics, ServiceStat};
 use crate::config::agent::Agent;
 use crate::events::{AgentRecovered, AgentStatusChanged, ServerMetricsUpdated};
 use crate::models::{AgentCommand, AgentCommandStatus, AgentStatus, Server, ServerMetric, ServerStatus, Service};
+use crate::services::log_files::{self, LogKind};
 
 /// Renewed on every heartbeat, so only a dead owner lets it lapse.
 const COMMAND_LEASE_SECONDS: i64 = 90;
@@ -265,7 +266,14 @@ impl Session {
             let Some(command) = self.owned_command(id).await else {
                 continue;
             };
-            let output = append_output(command.output.as_deref(), &chunk);
+            let output = append_output(Some(&log_files::read(command.log_path.as_deref()).await), &chunk);
+            let log_path = match store_output(id, &output).await {
+                Ok(path) => path,
+                Err(error) => {
+                    tracing::warn!(command_id = id, %error, "Could not store command output");
+                    continue;
+                }
+            };
             let status = match command.status {
                 AgentCommandStatus::Cancelling => AgentCommandStatus::Cancelling,
                 _ => AgentCommandStatus::Running,
@@ -277,7 +285,7 @@ impl Session {
                     & AgentCommand::status.eq(command.status)
             ) {
                 status: status,
-                output: Some(output),
+                log_path: Some(log_path),
                 updated_at: laravel::now(),
             })
             .await;
@@ -294,10 +302,17 @@ impl Session {
             return;
         };
 
-        let mut output = append_output(command.output.as_deref(), &tail);
+        let mut output = append_output(Some(&log_files::read(command.log_path.as_deref()).await), &tail);
         if let Some(error) = &error {
             output = append_output(Some(&output), &format!("\n{error}\n"));
         }
+        let log_path = match store_output(id, &output).await {
+            Ok(path) => Some(path),
+            Err(error) => {
+                tracing::warn!(command_id = id, %error, "Could not store command output");
+                command.log_path.clone()
+            }
+        };
         let status = if exit == 0 && error.is_none() {
             AgentCommandStatus::Succeeded
         } else {
@@ -311,7 +326,7 @@ impl Session {
         ) {
             status: status,
             exit_code: Some(exit),
-            output: Some(output),
+            log_path: log_path,
             finished_at: Some(laravel::now()),
             updated_at: laravel::now(),
         })
@@ -437,6 +452,13 @@ pub const METRIC_ROW_INTERVAL: Duration = METRIC_ROW_EVERY;
 
 fn clamp(value: u64) -> i64 {
     i64::try_from(value).unwrap_or(i64::MAX)
+}
+
+/// Writes a command's output file and returns the path to record on its row.
+async fn store_output(id: u64, output: &str) -> std::io::Result<String> {
+    let path = LogKind::AgentCommand.path(id);
+    log_files::write(&path, output).await?;
+    Ok(path)
 }
 
 pub fn append_output(existing: Option<&str>, chunk: &str) -> String {

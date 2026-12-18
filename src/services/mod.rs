@@ -10,6 +10,7 @@ pub mod git_listing;
 pub mod git_oauth;
 pub mod host_usage;
 pub mod local_server;
+pub mod log_files;
 pub mod mail;
 pub mod notification_providers;
 pub mod notifications;

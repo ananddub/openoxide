@@ -9,6 +9,7 @@ use crate::actions::server_leases;
 use crate::config::timeouts::Timeouts;
 use crate::events::AuditRecorded;
 use crate::models::{ProxyStatus, Server, ServerSetup, ServerSetupStatus, ServerStatus, SshKey, User};
+use crate::services::log_files::{self, LogKind};
 use crate::services::{agent, proxy, public_ip, ssh, swarm};
 
 const AGENT_CONNECT_WAIT: Duration = Duration::from_secs(25);
@@ -95,10 +96,7 @@ impl SetupServer {
                 while let Ok(event) = rx.try_recv() {
                     append(&mut output, event);
                 }
-                update!(setup {
-                    output: Some(output.as_str()),
-                })
-                .await?;
+                save_output(setup, &output).await?;
             }
             Ok::<(), laravel::Error>(())
         };
@@ -135,10 +133,7 @@ impl SetupServer {
         let connected = match probe.agent_version {
             Some(_) => {
                 output.push_str("==> Waiting for the agent to connect...\n");
-                update!(setup {
-                    output: Some(output.as_str()),
-                })
-                .await?;
+                save_output(setup, &output).await?;
                 agent::wait_until_connected(server.id, AGENT_CONNECT_WAIT).await
             }
             None => false,
@@ -191,10 +186,7 @@ pub async fn ensure_swarm(server: &Server, setup: &mut ServerSetup, output: &mut
             "==> Warning: Swarm setup failed: {error}\n==> The server stays a standalone Docker host; open its Swarm panel to retry.\n"
         )),
     }
-    update!(setup {
-        output: Some(output.as_str()),
-    })
-    .await?;
+    save_output(setup, &output).await?;
 
     Ok(())
 }
@@ -206,10 +198,7 @@ pub async fn ensure_traefik(
     output: &mut String,
 ) -> laravel::Result<bool> {
     output.push_str("==> Setting up Traefik...\n");
-    update!(setup {
-        output: Some(output.as_str()),
-    })
-    .await?;
+    save_output(setup, &output).await?;
 
     let outcome = tokio::time::timeout(TRAEFIK_WAIT, proxy::ensure(server))
         .await
@@ -229,10 +218,7 @@ pub async fn ensure_traefik(
     };
     output.push_str(&line);
     output.push('\n');
-    update!(setup {
-        output: Some(output.as_str()),
-    })
-    .await?;
+    save_output(setup, &output).await?;
     update!(server {
         proxy_status: status,
         proxy_last_checked_at: Some(laravel::now()),
@@ -240,6 +226,19 @@ pub async fn ensure_traefik(
     .await?;
 
     Ok(outcome.is_ok())
+}
+
+/// Writes the setup's log file and records its path the first time.
+pub async fn save_output(setup: &mut ServerSetup, output: &str) -> laravel::Result<()> {
+    let path = LogKind::ServerSetup.path(setup.id);
+    log_files::write(&path, output).await?;
+    if setup.log_path.is_none() {
+        update!(setup {
+            log_path: Some(path.as_str()),
+        })
+        .await?;
+    }
+    Ok(())
 }
 
 fn append(output: &mut String, event: ExecStreamEvent) {

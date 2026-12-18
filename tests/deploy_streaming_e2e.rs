@@ -7,6 +7,7 @@ use app::models::{
     AgentCommand, AgentCommandStatus, AgentStatus, Deployment, DeploymentStatus, Project, Server, Service, ServiceKind,
     User,
 };
+use app::services::log_files::{self, LogKind};
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 
@@ -27,9 +28,11 @@ async fn slow_agent(server_id: u64, deployment_id: u64, command_finished: Arc<At
             if command.payload.contains("pull") {
                 for n in 1..=CHUNKS {
                     output.push_str(&format!("layer {n} downloaded\n"));
+                    let log_path = LogKind::AgentCommand.path(command.id);
+                    log_files::write(&log_path, &output).await?;
                     update!(command {
                         status: AgentCommandStatus::Running,
-                        output: Some(output.as_str()),
+                        log_path: Some(log_path.as_str()),
                     })
                     .await?;
                     tokio::time::sleep(CHUNK_EVERY).await;
@@ -38,10 +41,12 @@ async fn slow_agent(server_id: u64, deployment_id: u64, command_finished: Arc<At
             } else {
                 output.push_str("running|0|");
             }
+            let log_path = LogKind::AgentCommand.path(command.id);
+            log_files::write(&log_path, &output).await?;
             update!(command {
                 status: AgentCommandStatus::Succeeded,
                 exit_code: Some(0),
-                output: Some(output.as_str()),
+                log_path: Some(log_path.as_str()),
                 finished_at: Some(laravel::now()),
             })
             .await?;
@@ -142,7 +147,7 @@ async fn a_slow_command_streams_into_the_log_before_it_finishes(app: Application
     let saved = Deployment::query().find_or_fail(deployment.id).await?;
     assert_eq!(saved.status, DeploymentStatus::Succeeded);
     // The final heading rewrite is the one change the page picks up from the saved copy.
-    let saved_logs = saved.logs.unwrap_or_default();
+    let saved_logs = saved.logs().await;
     assert_eq!(followed.replacen("Deploying via", "Deployed via", 1), saved_logs);
     assert!(followed.contains("layer 5 downloaded"));
 

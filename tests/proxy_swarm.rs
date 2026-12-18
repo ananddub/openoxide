@@ -1,6 +1,7 @@
 //! Moving Traefik between a container and a Swarm service, against a host that answers like Docker.
 
 use app::models::{AgentCommand, AgentCommandStatus, AgentStatus, Server, User};
+use app::services::log_files::{self, LogKind};
 use app::services::proxy;
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
@@ -52,10 +53,12 @@ async fn host<T>(
                     Some(failure) => (AgentCommandStatus::Failed, 1, failure),
                     None => (AgentCommandStatus::Succeeded, 0, answer),
                 };
+                let log_path = LogKind::AgentCommand.path(command.id);
+                log_files::write(&log_path, &output).await?;
                 update!(command {
                     status: status,
                     exit_code: Some(code),
-                    output: Some(output),
+                    log_path: Some(log_path.as_str()),
                     finished_at: Some(laravel::now()),
                 })
                 .await?;

@@ -13,7 +13,7 @@ use crate::http::dto::errors::ApiError;
 use crate::jobs::SetupServer;
 use crate::jobs::setup_server::expire_stale_setups;
 use crate::models::{Server, ServerPolicy, ServerSetup, ServerSetupStatus, SshKey, SshKeyPolicy, User};
-use crate::services::{agent, local_server};
+use crate::services::{agent, local_server, log_files};
 
 const POLL: Duration = Duration::from_millis(400);
 const MAX_STREAM: Duration = Duration::from_secs(900);
@@ -102,11 +102,11 @@ pub async fn show(Authenticated(user): Authenticated<User>, server: Server) -> l
 
         loop {
             let current = ServerSetup::query().find_or_fail(setup.id).await?;
-            let output = current.output.as_deref().unwrap_or_default();
+            let (text, size) = log_files::read_from(current.log_path.as_deref(), sent).await;
 
-            if output.len() > sent {
-                let body = json!({ "stream": "stdout", "text": &output[sent..] });
-                sent = output.len();
+            if size > sent {
+                let body = json!({ "stream": "stdout", "text": text });
+                sent = size;
                 if sender.send(Event::new("log", Json(body))).await.is_err() {
                     return Ok(());
                 }

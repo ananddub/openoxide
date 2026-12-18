@@ -11,6 +11,7 @@ use crate::models::{
     Destination, PanelBackup, Project, ScheduleStatus, Server, Service, ServiceBackup, ServiceBackupRun, ServiceKind,
 };
 use crate::services::deploy::{DatabaseDump, data_dir};
+use crate::services::log_files::{self, LogKind};
 use crate::services::server_executor::ServerExecutor;
 
 const LISTED_OBJECTS: usize = 500;
@@ -245,16 +246,24 @@ async fn claim(backup_id: u64, plan: Plan) -> laravel::Result<()> {
             ));
         }
 
-        update!(ServiceBackupRun::query().filter(
-            ServiceBackupRun::service_backup_id.eq(backup_id)
-                & ServiceBackupRun::status.is_in(ScheduleStatus::ACTIVE)
-        ) {
-            status: ScheduleStatus::Failed,
-            output: Some("The run was lost before it finished."),
-            finished_at: Some(laravel::now()),
-            updated_at: laravel::now(),
-        })
-        .await?;
+        let lost = ServiceBackupRun::query()
+            .filter(
+                ServiceBackupRun::service_backup_id.eq(backup_id)
+                    & ServiceBackupRun::status.is_in(ScheduleStatus::ACTIVE),
+            )
+            .get()
+            .await?;
+        for run in lost {
+            let log_path = LogKind::BackupRun.path(run.id);
+            log_files::write(&log_path, "The run was lost before it finished.").await?;
+            update!(ServiceBackupRun::query().filter(ServiceBackupRun::id.eq(run.id)) {
+                status: ScheduleStatus::Failed,
+                log_path: Some(log_path.as_str()),
+                finished_at: Some(laravel::now()),
+                updated_at: laravel::now(),
+            })
+            .await?;
+        }
         create!(ServiceBackupRun {
             service_backup_id: backup_id,
             run_id: run_id.as_str(),

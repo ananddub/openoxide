@@ -1,5 +1,6 @@
 use app::jobs::DeployService;
 use app::models::{AuditLog, Deployment, DeploymentStatus, Project, Server, Service, User};
+use app::services::log_files::{self, LogKind};
 use laravel::model::{create, update};
 use laravel::queue;
 use laravel::testing::prelude::*;
@@ -89,9 +90,11 @@ async fn deployments_are_paged_and_filtered(app: Application) -> laravel::Result
     let newer = create!(Deployment {
         service_id: older.service_id,
         status: DeploymentStatus::Failed,
-        logs: Some("git clone failed: denied".to_string()),
     })
     .await?;
+    let log_path = LogKind::Deployment.path(newer.id);
+    log_files::write(&log_path, "git clone failed: denied").await?;
+    update!(Deployment::query().filter(Deployment::id.eq(newer.id)) { log_path: Some(log_path.as_str()) }).await?;
 
     let first = app.get("/api/v1/deployments?max_page_size=1").acting_as(&owner).await;
     first.assert_ok().assert_json_path("results.0.id", newer.id);

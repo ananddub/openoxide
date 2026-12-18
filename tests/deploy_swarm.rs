@@ -11,6 +11,7 @@ use app::models::{
 use app::services::deploy::replica_lines;
 use app::services::deploy::swarm::distribute::{Distribution, decide, digest_for, spreads_across_nodes};
 use app::services::deploy::swarm::settings::{ModeSettings, SwarmSettings};
+use app::services::log_files::{self, LogKind};
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 use serde_json::json;
@@ -178,10 +179,12 @@ async fn run(f: &Fixture, outcome: Outcome) -> laravel::Result<Vec<String>> {
                 } else {
                     AgentCommandStatus::Failed
                 };
+                let log_path = LogKind::AgentCommand.path(command.id);
+                log_files::write(&log_path, &output).await?;
                 update!(command {
                     status: status,
                     exit_code: Some(exit_code),
-                    output: Some(output.as_str()),
+                    log_path: Some(log_path.as_str()),
                     finished_at: Some(laravel::now()),
                 })
                 .await?;
@@ -224,7 +227,7 @@ async fn a_swarm_image_service_deploys_one_stack_and_waits_for_the_update_to_con
     let commands = run(&f, Outcome::Converges).await?;
 
     let deployment = Deployment::query().find_or_fail(f.deployment.id).await?;
-    let logs = deployment.logs.clone().unwrap_or_default();
+    let logs = deployment.logs().await;
     assert_eq!(deployment.status, DeploymentStatus::Succeeded, "{logs}");
     assert!(logs.contains("converged (completed)"), "{logs}");
     assert!(logs.contains("Convergence"), "{logs}");
@@ -270,7 +273,7 @@ async fn a_rolled_back_update_fails_the_deployment_with_the_task_error(_app: App
     let commands = run(&f, Outcome::RollsBack).await?;
 
     let deployment = Deployment::query().find_or_fail(f.deployment.id).await?;
-    let logs = deployment.logs.clone().unwrap_or_default();
+    let logs = deployment.logs().await;
     assert_eq!(deployment.status, DeploymentStatus::Failed, "{logs}");
     assert!(logs.contains("Swarm service update rolled back"), "{logs}");
     assert!(logs.contains("non-zero exit (1)"), "{logs}");
@@ -299,7 +302,7 @@ async fn a_worker_is_never_sent_cluster_commands(_app: Application) -> laravel::
 
     let deployment = Deployment::query().find_or_fail(f.deployment.id).await?;
     assert_eq!(deployment.status, DeploymentStatus::Failed);
-    assert!(deployment.logs.unwrap_or_default().contains("Swarm worker"));
+    assert!(deployment.logs().await.contains("Swarm worker"));
     let sent = AgentCommand::query()
         .filter(AgentCommand::server_id.eq(f.server.id))
         .get()
@@ -378,7 +381,7 @@ async fn a_source_built_image_on_several_replicas_is_refused_before_anything_is_
     let commands = run(&f, Outcome::Converges).await?;
 
     let deployment = Deployment::query().find_or_fail(f.deployment.id).await?;
-    let logs = deployment.logs.unwrap_or_default();
+    let logs = deployment.logs().await;
     assert_eq!(deployment.status, DeploymentStatus::Failed, "{logs}");
     assert!(logs.contains("Select a registry"), "{logs}");
     assert!(

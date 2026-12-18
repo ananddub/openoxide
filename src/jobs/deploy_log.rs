@@ -1,11 +1,10 @@
 use std::time::{Duration, Instant};
 
-use laravel::db;
 use laravel::model::update;
 
-use crate::actions::deployments::lock_in;
 use crate::events::DeploymentLogAppended;
-use crate::models::DeploymentStatus;
+use crate::models::{Deployment, DeploymentStatus};
+use crate::services::log_files::{self, LogKind};
 
 const MASK: &str = "********";
 const FLUSH_EVERY: Duration = Duration::from_millis(250);
@@ -143,21 +142,33 @@ impl DeployLog {
     }
 
     async fn save(&self) {
-        let logs = self.contents();
-        let saved = db::transaction_with_attempts(3, async |_| {
-            // Cancelled too, so the user sees how undoing the rollout went...
-            let writable = [DeploymentStatus::Running, DeploymentStatus::Cancelled];
-            if let Some(mut deployment) = lock_in(self.deployment_id, &writable).await? {
-                update!(deployment {
-                    logs: Some(logs.clone())
-                })
-                .await?;
+        // Cancelled too, so the user sees how undoing the rollout went...
+        let writable = [DeploymentStatus::Running, DeploymentStatus::Cancelled];
+        let saved = async {
+            let Some(mut deployment) = Deployment::find(self.deployment_id).await? else {
+                return Ok(());
+            };
+            if writable.contains(&deployment.status) {
+                store(&mut deployment, &self.contents()).await?;
             }
-            Ok(())
-        })
+            Ok::<_, laravel::Error>(())
+        }
         .await;
         if let Err(error) = saved {
             tracing::warn!(deployment_id = self.deployment_id, %error, "could not save deployment progress");
         }
     }
+}
+
+/// Writes the deployment's log file and records its path the first time.
+pub async fn store(deployment: &mut Deployment, logs: &str) -> laravel::Result<()> {
+    let path = LogKind::Deployment.path(deployment.id);
+    log_files::write(&path, logs).await?;
+    if deployment.log_path.is_none() {
+        update!(deployment {
+            log_path: Some(path.as_str()),
+        })
+        .await?;
+    }
+    Ok(())
 }

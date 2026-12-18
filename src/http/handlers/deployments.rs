@@ -13,12 +13,22 @@ use crate::http::dto::deployments::{
 use crate::http::dto::errors::ApiError;
 use crate::http::dto::pagination::{ResultList, page_size};
 use crate::models::{Deployment, Project, Service, ServicePolicy, User};
+use crate::services::log_files;
 
 fn owned_by(user: &User) -> db::Builder<Deployment> {
     Deployment::query().has_where(
         Deployment::service,
         Service::project.exists_where(Project::user_id.eq(user.id)),
     )
+}
+
+/// The deployments as JSON with each log file's text under `logs`.
+pub async fn with_logs(deployments: Vec<Deployment>) -> Vec<serde_json::Value> {
+    let mut values = Vec::with_capacity(deployments.len());
+    for deployment in &deployments {
+        values.push(log_files::embed(deployment, "logs", deployment.log_path.as_deref()).await);
+    }
+    values
 }
 
 pub async fn index(
@@ -44,7 +54,7 @@ pub async fn index(
     Ok(inertia::render(
         "Deployments",
         props! {
-            deployments => page.into_items(),
+            deployments => with_logs(page.into_items()).await,
             nextPageToken => next_page_token,
             isFirstPage => q.page_token.is_none(),
             filters => props! { status => q.status, kind => q.kind },
@@ -69,7 +79,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, deployment: Deployme
     Ok(inertia::render(
         "DeploymentShow",
         props! {
-            deployment => deployment,
+            deployment => log_files::embed(&deployment, "logs", deployment.log_path.as_deref()).await,
             done => done,
         },
     ))
@@ -88,14 +98,10 @@ pub async fn logs(
     user.authorize(ServicePolicy::view, &service).await?;
 
     let deployment = Deployment::query().find_or_fail(deployment.id).await?;
-    let logs = deployment.logs.unwrap_or_default();
-    let mut from = q.from.unwrap_or(0).min(logs.len());
-    while !logs.is_char_boundary(from) {
-        from += 1;
-    }
+    let (text, offset) = log_files::read_from(deployment.log_path.as_deref(), q.from.unwrap_or(0)).await;
     Ok(Json(serde_json::json!({
-        "text": &logs[from..],
-        "offset": logs.len(),
+        "text": text,
+        "offset": offset,
         "done": deployment.status.is_finished(),
     })))
 }
@@ -148,7 +154,9 @@ pub async fn destroy(
         }
         actions::deployments::cancel(&user, &service, deployment.id).await?;
     }
+    let log_path = deployment.log_path.clone();
     deployment.delete().await?;
+    log_files::delete(log_path.as_deref()).await;
 
     record_deleted(&user, 1, 0, Some(&service)).await;
 
@@ -180,7 +188,9 @@ pub async fn destroy_many(
             }
             actions::deployments::cancel(&user, &deployment.service, deployment.id).await?;
         }
+        let log_path = deployment.log_path.clone();
         deployment.delete().await?;
+        log_files::delete(log_path.as_deref()).await;
         deleted += 1;
     }
 
@@ -224,7 +234,7 @@ pub async fn api_cancel(
 
     let deployment = actions::deployments::cancel(&user, &service, deployment.id).await?;
 
-    Ok(Json(DeploymentOperation::from(deployment)))
+    Ok(Json(DeploymentOperation::load(deployment).await))
 }
 
 pub async fn api_list(
@@ -257,7 +267,7 @@ pub async fn api_get(
         .await?
         .ok_or_else(ApiError::not_found)?;
 
-    Ok(Json(DeploymentOperation::from(deployment)))
+    Ok(Json(DeploymentOperation::load(deployment).await))
 }
 
 pub async fn api_deploy(
@@ -274,5 +284,5 @@ pub async fn api_deploy(
 
     let deployment = actions::deployments::start(&user, &service, input.request_id.as_deref()).await?;
 
-    Ok((StatusCode::ACCEPTED, Json(DeploymentOperation::from(deployment))))
+    Ok((StatusCode::ACCEPTED, Json(DeploymentOperation::load(deployment).await)))
 }

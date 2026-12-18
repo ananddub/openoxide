@@ -31,7 +31,9 @@ pub struct Deployment {
     pub commit_sha: Option<String>,
     #[default]
     pub status: DeploymentStatus,
-    pub logs: Option<String>,
+    /// The build log's file, relative to the log root.
+    #[serde(skip)]
+    pub log_path: Option<String>,
     pub started_at: Option<Timestamp>,
     pub finished_at: Option<Timestamp>,
     pub request_id: Option<String>,
@@ -52,6 +54,13 @@ pub struct Deployment {
 
     #[belongs_to]
     pub service: BelongsTo<Service>,
+}
+
+impl Deployment {
+    /// The build log read from its file.
+    pub async fn logs(&self) -> String {
+        crate::services::log_files::read(self.log_path.as_deref()).await
+    }
 }
 
 pub struct DeploymentPolicy;

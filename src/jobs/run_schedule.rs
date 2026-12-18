@@ -8,17 +8,20 @@ use os::exec::script::IntoCommand;
 use os::exec::{CommandExecutor, ExecError, ExecOutput, ExecResult};
 use tokio_util::sync::CancellationToken;
 
-use crate::actions::schedules::target_server;
+use crate::actions::schedules::{self, target_server};
 use crate::events::AuditRecorded;
 use crate::models::{
     InAppNotification, NotificationLevel, Project, Schedule, ScheduleRunRecord, ScheduleScope, ScheduleStatus, Server,
     Service, ServiceKind, User,
 };
 use crate::services::deploy::swarm::rollout::Task;
+use crate::services::log_files;
 use crate::services::notifications::{self, NotificationEvent};
 use crate::services::server_executor::ServerExecutor;
 
 const MAX_OUTPUT_CHARS: usize = 4000;
+/// What a run's log file keeps; the schedule row itself only shows the first `MAX_OUTPUT_CHARS`.
+const MAX_LOG_CHARS: usize = 200_000;
 const KEPT_RUNS: u64 = 100;
 const CANCEL_POLL: Duration = Duration::from_secs(1);
 const KILL_AFTER: Duration = Duration::from_secs(2);
@@ -443,17 +446,14 @@ async fn record(job: &RunSchedule, finished: &Finished) -> laravel::Result<bool>
     if recorded == 0 {
         return Ok(false);
     }
-    update!(ScheduleRunRecord::query().filter(
-        ScheduleRunRecord::run_id.eq(job.run_id.as_str())
-            & ScheduleRunRecord::status.is_in(ScheduleStatus::ACTIVE)
-    ) {
-        status: finished.status,
-        exit_code: finished.exit_code,
-        output: Some(output.as_str()),
-        finished_at: Some(laravel::now()),
-        updated_at: laravel::now(),
-    })
-    .await?;
+    let active = ScheduleRunRecord::query()
+        .filter(
+            ScheduleRunRecord::run_id.eq(job.run_id.as_str()) & ScheduleRunRecord::status.is_in(ScheduleStatus::ACTIVE),
+        )
+        .get()
+        .await?;
+    let log: String = finished.output.chars().take(MAX_LOG_CHARS).collect();
+    schedules::finish_runs(active, finished.status, finished.exit_code, &log).await?;
 
     let oldest_kept = ScheduleRunRecord::query()
         .filter(ScheduleRunRecord::schedule_id.eq(job.schedule_id))
@@ -462,6 +462,11 @@ async fn record(job: &RunSchedule, finished: &Finished) -> laravel::Result<bool>
         .first()
         .await?;
     if let Some(oldest) = oldest_kept {
+        let stale = ScheduleRunRecord::query()
+            .filter(ScheduleRunRecord::schedule_id.eq(job.schedule_id) & ScheduleRunRecord::id.lt(oldest.id))
+            .get()
+            .await?;
+        log_files::delete_all(stale.iter().filter_map(|run| run.log_path.clone()).collect()).await;
         ScheduleRunRecord::query()
             .filter(ScheduleRunRecord::schedule_id.eq(job.schedule_id) & ScheduleRunRecord::id.lt(oldest.id))
             .delete()

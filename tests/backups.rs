@@ -833,7 +833,7 @@ async fn every_run_keeps_its_own_history_entry(app: Application) -> laravel::Res
         assert_eq!(run.status, ScheduleStatus::Failed);
         assert_eq!(run.destination_id, backup.destination_id);
         assert_eq!(run.volume_name.as_deref(), Some("web_data"));
-        assert!(run.output.as_deref().is_some_and(|output| output.contains("SSH key")));
+        assert!(run.output().await.contains("SSH key"));
         assert!(run.started_at.is_some() && run.finished_at.is_some());
     }
 

@@ -114,7 +114,7 @@ async fn deployment_updated(event: Event<Updated<Deployment>>) {
     if event
         .changes
         .columns()
-        .any(|column| !matches!(column, "logs" | "updated_at"))
+        .any(|column| !matches!(column, "log_path" | "updated_at"))
     {
         invalidate_service_resource(event.model.service_id, DashboardScope::Deployments, event.model.id).await;
     }

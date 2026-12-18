@@ -10,8 +10,9 @@ use laravel::schedule::{self, Schedule};
 
 use crate::actions;
 use crate::jobs::{
-    CheckAgentHeartbeat, OptimizeDatabase, PruneAgentCommands, PruneAuditLogs, PruneDeployments, PruneQueueTables,
-    PruneScheduleRuns, PruneServerMetrics, PruneServiceAnalytics, ReconcileAgentVersions, SyncAccessLogs, SyncSwarm,
+    CheckAgentHeartbeat, OptimizeDatabase, PruneAgentCommands, PruneAuditLogs, PruneDeployments, PruneOrphanLogs,
+    PruneQueueTables, PruneScheduleRuns, PruneServerMetrics, PruneServiceAnalytics, ReconcileAgentVersions,
+    SyncAccessLogs, SyncSwarm,
 };
 use crate::models::{PanelBackup, Schedule as UserSchedule, Server, Service, ServiceBackup, ServiceDomain};
 
@@ -64,6 +65,7 @@ fn schedule(schedule: &mut Schedule) {
     schedule.job(PruneAuditLogs).daily().on_one_runner();
     schedule.job(PruneDeployments).daily().on_one_runner();
     schedule.job(PruneScheduleRuns).daily().on_one_runner();
+    schedule.job(PruneOrphanLogs).daily().on_one_runner();
     schedule.job(PruneQueueTables).daily().on_one_runner();
     schedule.job(OptimizeDatabase).daily().on_one_runner();
     schedule.job(PruneAgentCommands).hourly().on_one_runner();

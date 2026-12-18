@@ -122,6 +122,9 @@ const GROUPS: NavGroup[] = [
             { label: 'Audit Log', href: '/audit-logs', icon: ClipboardList },
         ],
     },
+    ...(import.meta.env.DEV
+        ? [{ id: 'dev', title: 'Development', items: [{ label: 'SQLite Studio', href: '/dev/db', icon: Database }] }]
+        : []),
 ];
 
 const isActivePath = (currentPath: string, href: string) => currentPath === href || currentPath.startsWith(`${href}/`);

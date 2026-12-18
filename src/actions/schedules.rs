@@ -10,6 +10,7 @@ use crate::http::dto::schedules::SaveSchedule;
 use crate::jobs::RunSchedule;
 use crate::models::{Project, Schedule, ScheduleRunRecord, ScheduleScope, ScheduleStatus, Server, Service, User};
 use crate::services::local_server;
+use crate::services::log_files::{self, LogKind};
 
 /// The server a schedule runs on: its service's server, its own server, or the panel host, always
 /// owned by the schedule's owner.
@@ -196,16 +197,36 @@ pub async fn cancel_run(schedule_id: u64) -> laravel::Result<()> {
 }
 
 async fn finish_active_runs(schedule_id: u64, status: ScheduleStatus, output: &str) -> laravel::Result<()> {
-    update!(ScheduleRunRecord::query().filter(
-        ScheduleRunRecord::schedule_id.eq(schedule_id)
-            & ScheduleRunRecord::status.is_in(ScheduleStatus::ACTIVE)
-    ) {
-        status: status,
-        output: Some(output),
-        finished_at: Some(laravel::now()),
-        updated_at: laravel::now(),
-    })
-    .await?;
+    let active = ScheduleRunRecord::query()
+        .filter(
+            ScheduleRunRecord::schedule_id.eq(schedule_id) & ScheduleRunRecord::status.is_in(ScheduleStatus::ACTIVE),
+        )
+        .get()
+        .await?;
+    finish_runs(active, status, None, output).await
+}
+
+/// Writes each run's log file and closes the run, unless it already finished.
+pub async fn finish_runs(
+    runs: Vec<ScheduleRunRecord>,
+    status: ScheduleStatus,
+    exit_code: Option<i32>,
+    output: &str,
+) -> laravel::Result<()> {
+    for run in runs {
+        let path = LogKind::ScheduleRun.path(run.id);
+        log_files::write(&path, output).await?;
+        update!(ScheduleRunRecord::query().filter(
+            ScheduleRunRecord::id.eq(run.id) & ScheduleRunRecord::status.is_in(ScheduleStatus::ACTIVE)
+        ) {
+            status: status,
+            exit_code: exit_code,
+            log_path: Some(path.as_str()),
+            finished_at: Some(laravel::now()),
+            updated_at: laravel::now(),
+        })
+        .await?;
+    }
 
     Ok(())
 }

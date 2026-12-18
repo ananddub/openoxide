@@ -11,13 +11,13 @@ use crate::http::dto::errors::ApiError;
 use crate::http::dto::pagination::{PageQuery, ResultList};
 use crate::http::dto::servers::RunAgentCommand;
 use crate::models::{AgentCommand, Server, ServerPolicy, User};
-use crate::services::agent;
+use crate::services::{agent, log_files};
 
 pub async fn index(
     Authenticated(user): Authenticated<User>,
     server: Server,
     Query(q): Query<PageQuery>,
-) -> laravel::Result<Json<ResultList<AgentCommand>>> {
+) -> laravel::Result<Json<ResultList<Value>>> {
     user.authorize(ServerPolicy::view, &server).await?;
 
     let page = AgentCommand::query()
@@ -26,7 +26,15 @@ pub async fn index(
         .cursor_paginate(q.page_size())
         .cursor(q.page_token.as_deref())
         .await?;
-    Ok(Json(ResultList::from_page(page)))
+    let next_page_token = page.next_cursor().map(|cursor| cursor.to_string());
+    let mut results = Vec::new();
+    for command in page.into_items() {
+        results.push(log_files::embed(&command, "output", command.log_path.as_deref()).await);
+    }
+    Ok(Json(ResultList {
+        results,
+        next_page_token,
+    }))
 }
 
 pub async fn store(

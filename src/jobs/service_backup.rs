@@ -22,6 +22,7 @@ use crate::models::{
     ServiceBackup, ServiceBackupRun, ServiceKind,
 };
 use crate::services::deploy::DatabaseDump;
+use crate::services::log_files::{self, LogKind};
 use crate::services::notifications::{self, NotificationEvent};
 use crate::services::server_executor::ServerExecutor;
 
@@ -368,9 +369,11 @@ impl RunServiceBackup {
             .find(|object| Some(object.key.as_str()) == object_key)
             .map(|object| i64::try_from(object.size).unwrap_or(i64::MAX));
         let object_key = object_key.map(str::to_string).or_else(|| run.object_key.clone());
+        let log_path = LogKind::BackupRun.path(run.id);
+        log_files::write(&log_path, output).await?;
         update!(run {
             status: status,
-            output: Some(output),
+            log_path: Some(log_path.as_str()),
             object_key: object_key.as_deref(),
             size_bytes: size,
             finished_at: Some(laravel::now()),
@@ -403,6 +406,13 @@ impl RunServiceBackup {
         }
         let expired: Vec<u64> = runs.iter().skip(KEPT_RUNS).map(|run| run.id).collect();
         if !expired.is_empty() {
+            log_files::delete_all(
+                runs.iter()
+                    .skip(KEPT_RUNS)
+                    .filter_map(|run| run.log_path.clone())
+                    .collect(),
+            )
+            .await;
             ServiceBackupRun::query()
                 .filter(ServiceBackupRun::id.is_in(expired))
                 .delete()

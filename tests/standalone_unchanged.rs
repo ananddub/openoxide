@@ -6,6 +6,7 @@ use app::models::{
     AgentCommand, AgentCommandStatus, AgentStatus, Deployment, DeploymentStatus, Project, Server, ServerTransport,
     Service, ServiceKind, User,
 };
+use app::services::log_files::{self, LogKind};
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 
@@ -92,10 +93,12 @@ async fn run(f: &Fixture) -> laravel::Result<Vec<String>> {
                 } else {
                     AgentCommandStatus::Failed
                 };
+                let log_path = LogKind::AgentCommand.path(command.id);
+                log_files::write(&log_path, &output).await?;
                 update!(command {
                     status: status,
                     exit_code: Some(exit_code),
-                    output: Some(output.as_str()),
+                    log_path: Some(log_path.as_str()),
                     finished_at: Some(laravel::now()),
                 })
                 .await?;

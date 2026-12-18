@@ -7,6 +7,7 @@ use laravel::prelude::*;
 use serde_json::json;
 
 use crate::models::{AgentCommand, Server, ServerPolicy, User};
+use crate::services::log_files;
 
 const POLL: Duration = Duration::from_millis(400);
 const MAX_STREAM: Duration = Duration::from_secs(900);
@@ -22,14 +23,12 @@ pub async fn show(Authenticated(user): Authenticated<User>, command: AgentComman
 
         loop {
             let current = AgentCommand::query().find_or_fail(command.id).await?;
-            let output = current.output.clone().unwrap_or_default();
+            let (text, size) = log_files::read_from(current.log_path.as_deref(), sent).await;
 
-            if output.len() < sent {
+            if size < sent {
                 sent = 0;
-            }
-            if output.len() > sent {
-                let text = output[sent..].to_string();
-                sent = output.len();
+            } else if size > sent {
+                sent = size;
                 if sender
                     .send(Event::new("output", Json(json!({ "text": text }))))
                     .await

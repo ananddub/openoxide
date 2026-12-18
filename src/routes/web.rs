@@ -45,6 +45,14 @@ pub fn routes(route: &mut Router) {
         super::infrastructure::routes(route);
         super::integrations::routes(route);
         super::settings::routes(route);
+
+        #[cfg(debug_assertions)]
+        {
+            use crate::http::handlers::dev_db;
+            route.get("/dev/db", dev_db::index);
+            route.get("/dev/db/tables/{name}", dev_db::show);
+            route.post("/dev/db/query", dev_db::query);
+        }
     });
 
     route

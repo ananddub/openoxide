@@ -33,6 +33,7 @@ use crate::services::deploy::{
     LOG_DRIVERS, RESTART_POLICIES, compose_error, compose_includes, memory_limit, parse_labels, parse_networks,
     replica_lines, restart_stack, service_logs, sqld_error, stack_containers, stack_logs, stack_services,
 };
+use crate::services::log_files;
 use crate::services::public_ip;
 use crate::services::server_executor::ServerExecutor;
 use crate::services::swarm;
@@ -384,8 +385,8 @@ pub async fn show(Authenticated(user): Authenticated<User>, service: Service) ->
             redirects => redirects,
             securities => securities,
             backups => backups,
-            backupRuns => backup_runs,
-            deployments => deployments,
+            backupRuns => backup_runs_with_output(backup_runs).await,
+            deployments => crate::http::handlers::deployments::with_logs(deployments).await,
             schedules => schedules,
             dependencies => dependencies,
         },
@@ -1090,6 +1091,14 @@ async fn member_logs(docker: &DockerCli, stack: &ComposePlan, member: &str) -> l
         return Err(gone());
     }
     docker.container(member).logs().tail(200).output().await.map_err(failed)
+}
+
+async fn backup_runs_with_output(runs: Vec<ServiceBackupRun>) -> Vec<serde_json::Value> {
+    let mut values = Vec::with_capacity(runs.len());
+    for run in &runs {
+        values.push(log_files::embed(run, "output", run.log_path.as_deref()).await);
+    }
+    values
 }
 
 pub async fn logs(

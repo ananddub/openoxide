@@ -3,6 +3,7 @@ use std::time::Duration;
 use app::actions::server_leases;
 use app::jobs::{CheckAgentHeartbeat, UpdateAgent};
 use app::models::{AgentCommand, AgentCommandStatus, AgentStatus, Server, User};
+use app::services::log_files::{self, LogKind};
 use app::services::server_executor::ServerExecutor;
 use laravel::model::{create, update};
 use laravel::queue;
@@ -113,10 +114,12 @@ async fn command_output_streams_until_the_command_finishes(app: Application) -> 
         payload: "{}",
     })
     .await?;
+    let log_path = LogKind::AgentCommand.path(command.id);
+    log_files::write(&log_path, "web\tnginx\tUp 2 hours\n").await?;
     update!(command {
         status: AgentCommandStatus::Succeeded,
         exit_code: Some(0),
-        output: Some("web\tnginx\tUp 2 hours\n"),
+        log_path: Some(log_path.as_str()),
     })
     .await?;
 

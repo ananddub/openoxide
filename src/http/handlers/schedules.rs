@@ -181,7 +181,9 @@ pub async fn destroy(Authenticated(user): Authenticated<User>, schedule: Schedul
     user.authorize(SchedulePolicy::delete, &schedule).await?;
     let name = schedule.name.clone();
     let redirect = landing(&schedule);
+    let logs = actions::log_cleanup::schedule_runs(vec![schedule.id]).await?;
     schedule.delete().await?;
+    actions::log_cleanup::remove(logs).await;
 
     AuditRecorded::emit(&user, "schedule.deleted", "deployments", "schedule", Some(&name), None).await;
 

@@ -10,7 +10,7 @@ use crate::models::{
     AgentCommand, AgentCommandStatus, AgentRelease, AgentStatus, Server, ServerMetric, ServerStatus, SshKey,
 };
 use crate::services::agent::releases;
-use crate::services::{agent, ssh_agent};
+use crate::services::{agent, log_files, ssh_agent};
 
 const PENDING_COMMAND_TTL: u64 = 120;
 /// For in-flight rows written before commands carried a lease.
@@ -335,16 +335,21 @@ impl PruneAgentCommands {
             AgentCommand::created_at.lt(history),
         ] {
             loop {
-                let deleted = AgentCommand::query()
+                let chunk = AgentCommand::query()
                     .filter(AgentCommand::status.is_in(AgentCommandStatus::FINISHED))
                     .filter(expired.clone())
                     .order_by(AgentCommand::created_at.asc())
                     .limit(PRUNE_CHUNK)
-                    .delete()
+                    .get()
                     .await?;
-                if deleted == 0 {
+                if chunk.is_empty() {
                     break;
                 }
+                log_files::delete_all(chunk.iter().filter_map(|command| command.log_path.clone()).collect()).await;
+                AgentCommand::query()
+                    .filter(AgentCommand::id.is_in(chunk.iter().map(|command| command.id).collect::<Vec<_>>()))
+                    .delete()
+                    .await?;
             }
         }
         Ok(())

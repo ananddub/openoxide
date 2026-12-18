@@ -4,6 +4,7 @@ use laravel::time::{Timestamp, ToSpan};
 
 use crate::config::retention::Retention;
 use crate::models::{AuditLog, Deployment, DeploymentStatus, ScheduleRunRecord, Service};
+use crate::services::log_files;
 
 const PRUNE_CHUNK: u64 = 1000;
 
@@ -56,7 +57,7 @@ impl PruneDeployments {
                 continue;
             };
             loop {
-                let deleted = Deployment::query()
+                let chunk = Deployment::query()
                     .filter(Deployment::service_id.eq(service.id))
                     .filter(Deployment::id.lt(newest.id))
                     .filter(Deployment::created_at.lt(cutoff))
@@ -67,11 +68,22 @@ impl PruneDeployments {
                     ]))
                     .order_by(Deployment::id.asc())
                     .limit(PRUNE_CHUNK)
-                    .delete()
+                    .get()
                     .await?;
-                if deleted == 0 {
+                if chunk.is_empty() {
                     break;
                 }
+                log_files::delete_all(
+                    chunk
+                        .iter()
+                        .filter_map(|deployment| deployment.log_path.clone())
+                        .collect(),
+                )
+                .await;
+                Deployment::query()
+                    .filter(Deployment::id.is_in(chunk.iter().map(|deployment| deployment.id).collect::<Vec<_>>()))
+                    .delete()
+                    .await?;
             }
         }
         Ok(())
@@ -90,17 +102,33 @@ impl PruneScheduleRuns {
         };
 
         loop {
-            let deleted = ScheduleRunRecord::query()
+            let chunk = ScheduleRunRecord::query()
                 .filter(ScheduleRunRecord::created_at.lt(cutoff))
                 .filter(ScheduleRunRecord::finished_at.is_not_null())
                 .order_by(ScheduleRunRecord::id.asc())
                 .limit(PRUNE_CHUNK)
-                .delete()
+                .get()
                 .await?;
-            if deleted == 0 {
+            if chunk.is_empty() {
                 return Ok(());
             }
+            log_files::delete_all(chunk.iter().filter_map(|run| run.log_path.clone()).collect()).await;
+            ScheduleRunRecord::query()
+                .filter(ScheduleRunRecord::id.is_in(chunk.iter().map(|run| run.id).collect::<Vec<_>>()))
+                .delete()
+                .await?;
         }
+    }
+}
+
+/// Deletes log files whose row a cascade removed without running any model code.
+#[derive(Queueable)]
+pub struct PruneOrphanLogs;
+
+#[job(timeout = 10.minutes())]
+impl PruneOrphanLogs {
+    async fn handle(self) -> laravel::Result<()> {
+        crate::actions::log_cleanup::sweep_orphans().await
     }
 }
 

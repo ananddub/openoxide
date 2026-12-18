@@ -231,7 +231,8 @@ pub struct ServiceBackupRun {
     /// Retention has since removed the object.
     #[default]
     pub pruned: bool,
-    pub output: Option<String>,
+    #[serde(skip)]
+    pub log_path: Option<String>,
     pub started_at: Option<Timestamp>,
     pub finished_at: Option<Timestamp>,
     pub created_at: Timestamp,
@@ -252,5 +253,12 @@ impl ServiceBackupPolicy {
 
     pub fn delete(user: &User, backup: &ServiceBackup) -> bool {
         Self::update(user, backup)
+    }
+}
+
+impl ServiceBackupRun {
+    /// The run output read from its file.
+    pub async fn output(&self) -> String {
+        crate::services::log_files::read(self.log_path.as_deref()).await
     }
 }

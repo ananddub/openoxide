@@ -1,6 +1,6 @@
 use app::console::queue_swarm_syncs;
 use app::jobs::SyncSwarm;
-use app::models::{Server, ServerTransport, User};
+use app::models::{Server, ServerStatus, ServerTransport, User};
 use app::services::swarm::{
     SwarmStatus, advertise_addr, is_last_manager, join_command, join_target, panel_status_from, valid_label,
     verify_overlay,
@@ -468,6 +468,53 @@ async fn swarm_page_requires_login_and_lists_only_owners_servers(app: Applicatio
         .component("Swarm")
         .has_count("servers", 2)
         .equals("selectedServerId", manager.id);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_all_view_lists_each_cluster_once_through_an_online_manager(app: Application) -> laravel::Result<()> {
+    let (owner, _) = owner_and_stranger().await?;
+    let mut offline_manager = offline_server(&owner).await?;
+    update!(offline_manager {
+        swarm_role: Some("manager"),
+        swarm_cluster_id: Some("cluster-a"),
+    })
+    .await?;
+    let mut online_manager = offline_server(&owner).await?;
+    update!(online_manager {
+        swarm_role: Some("manager"),
+        swarm_cluster_id: Some("cluster-a"),
+        status: ServerStatus::Online,
+    })
+    .await?;
+    let mut other = offline_server(&owner).await?;
+    update!(other {
+        swarm_role: Some("manager"),
+        swarm_cluster_id: Some("cluster-b"),
+    })
+    .await?;
+    offline_server(&owner).await?;
+
+    app.get("/swarm?server=all")
+        .acting_as(&owner)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("Swarm")
+        .equals("allServers", true)
+        .equals("selectedServerId", json!(null))
+        .equals("clusters.0.cluster_id", "cluster-a")
+        .equals("clusters.0.server_id", online_manager.id)
+        .equals("clusters.1.server_id", other.id)
+        .missing("clusters.2");
+
+    app.get("/swarm")
+        .acting_as(&owner)
+        .await
+        .assert_inertia()
+        .equals("allServers", false)
+        .equals("clusters", json!([]));
 
     Ok(())
 }

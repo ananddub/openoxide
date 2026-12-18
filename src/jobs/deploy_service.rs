@@ -9,7 +9,7 @@ use tokio::time::Instant;
 use crate::actions::deployments::lock_in;
 use crate::config::timeouts::Timeouts;
 use crate::events::DeploymentFinished;
-use crate::jobs::deploy_log::DeployLog;
+use crate::jobs::deploy_log::{self, DeployLog};
 use crate::models::{
     Deployment, DeploymentStatus, Environment, Project, Registry, Server, Service, ServiceKind, ServiceMount,
     ServicePort, ServiceStatus,
@@ -24,7 +24,7 @@ use crate::services::deploy::{
     needs_password, registry_sign_in, released, resolve_auth, secret_values,
 };
 use crate::services::server_executor::{Route, ServerExecutor};
-use crate::services::{routing, vault};
+use crate::services::{log_files, routing, vault};
 
 const CANCEL_POLL: Duration = Duration::from_secs(1);
 pub const NO_SERVER: &str = "Service has no server assigned. Pick a server before deploying.";
@@ -332,9 +332,10 @@ impl DeployService {
 
     // A job that dies mid-way would otherwise leave an active deployment that blocks every later one...
     pub async fn failed(self, error: &laravel::Error) -> laravel::Result<()> {
-        let progress = Deployment::find(self.deployment_id)
-            .await?
-            .and_then(|deployment| deployment.logs);
+        let progress = match Deployment::find(self.deployment_id).await? {
+            Some(deployment) => Some(log_files::read(deployment.log_path.as_deref()).await),
+            None => None,
+        };
         let detail = failure_detail(error);
         let logs = match progress.as_deref().map(str::trim_end).filter(|s| !s.is_empty()) {
             Some(progress) => format!("{progress}\n{detail}"),
@@ -422,9 +423,9 @@ async fn finish(deployment_id: u64, status: DeploymentStatus, logs: &str) -> lar
         let Some(mut deployment) = lock_in(deployment_id, &DeploymentStatus::ACTIVE).await? else {
             return Ok(false);
         };
+        deploy_log::store(&mut deployment, logs).await?;
         update!(deployment {
             status: status,
-            logs: Some(logs.to_string()),
             finished_at: Some(laravel::now()),
         })
         .await?;

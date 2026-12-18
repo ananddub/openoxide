@@ -6,7 +6,13 @@ use os::OsCli;
 use os::exec::{CommandExecutor, LocalExecutor};
 
 /// Left out of the archive: logs, and what a reinstall or update brings back.
-const SKIPPED: [&str; 4] = ["./logs", "./app/updates", "./app/agent", "./app/panel-backups"];
+const SKIPPED: [&str; 5] = [
+    "./logs",
+    "./app/logs",
+    "./app/updates",
+    "./app/agent",
+    "./app/panel-backups",
+];
 /// The key the Docker entrypoint keeps on the storage volume.
 const APP_KEY_FILE: &str = "./app-key";
 

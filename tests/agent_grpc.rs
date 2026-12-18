@@ -151,8 +151,8 @@ async fn tunneled_host_runner_serves_the_mailbox_and_ssh_takes_over_when_it_drop
     })
     .await;
     let done = command_status(id).await;
-    assert_eq!(done.status, AgentCommandStatus::Succeeded, "{:?}", done.output);
-    assert_eq!(done.output.as_deref(), Some("hello from wasm"));
+    assert_eq!(done.status, AgentCommandStatus::Succeeded, "{:?}", done.output().await);
+    assert_eq!(done.output().await, "hello from wasm");
 
     // The host disappears (VM halted, tunnel cut): the panel notices and deployments fall back to SSH.
     let _ = power_off.send(());

@@ -402,7 +402,8 @@ async fn settled(id: u64, seconds: u64) -> Deployment {
                 .collect();
             panic!(
                 "deployment {id} still {:?} after {seconds}s\nlogs: {:?}\nagent commands: {rows:#?}",
-                deployment.status, deployment.logs
+                deployment.status,
+                deployment.logs().await
             );
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
@@ -426,7 +427,7 @@ async fn e2e_agent_connects_deploys_routes_and_rolls_back(_app: Application) -> 
     let panel = boot("flow").await?;
 
     let first = deploy(&panel.service, None, None).await?;
-    assert_eq!(first.status, DeploymentStatus::Succeeded, "{:?}", first.logs);
+    assert_eq!(first.status, DeploymentStatus::Succeeded, "{:?}", first.logs().await);
     assert!(first.image_ref.is_some());
     say("deployment 1 (whoami v1) succeeded");
 
@@ -441,12 +442,17 @@ async fn e2e_agent_connects_deploys_routes_and_rolls_back(_app: Application) -> 
     say("Traefik routes whoami.e2e.test to the container (curl -H Host:), others 404");
 
     let second = deploy(&panel.service, None, Some("e2e/whoami:v2")).await?;
-    assert_eq!(second.status, DeploymentStatus::Succeeded, "{:?}", second.logs);
+    assert_eq!(second.status, DeploymentStatus::Succeeded, "{:?}", second.logs().await);
     assert_eq!(running_image(&panel).await, "e2e/whoami:v2");
     assert!(panel.machine.routes("whoami.e2e.test").await.contains("Name: v2"));
 
     let rollback = deploy(&panel.service, Some(first.id), None).await?;
-    assert_eq!(rollback.status, DeploymentStatus::Succeeded, "{:?}", rollback.logs);
+    assert_eq!(
+        rollback.status,
+        DeploymentStatus::Succeeded,
+        "{:?}",
+        rollback.logs().await
+    );
     assert_eq!(
         rollback.image_ref, first.image_ref,
         "rollback reuses the first release's image"
@@ -483,10 +489,7 @@ async fn chaos_agent_disconnect_mid_deploy_never_sticks_in_running(_app: Applica
         // Either the deploy beat the kill, or it failed with a recorded reason; never active forever.
         assert!(finished.is_finished_cleanly(), "{finished:?}");
         if finished.status == DeploymentStatus::Failed {
-            assert!(
-                finished.logs.as_deref().is_some_and(|logs| !logs.is_empty()),
-                "failure has a reason"
-            );
+            assert!(!finished.logs().await.is_empty(), "failure has a reason");
             let service = Service::query().find_or_fail(panel.service.id).await?;
             assert_eq!(service.status, ServiceStatus::Failed);
         }
@@ -494,7 +497,7 @@ async fn chaos_agent_disconnect_mid_deploy_never_sticks_in_running(_app: Applica
         panel.machine.start_agent().await;
         wait_live(panel.server.id).await;
         let retry = deploy(&panel.service, None, None).await?;
-        assert_eq!(retry.status, DeploymentStatus::Succeeded, "{:?}", retry.logs);
+        assert_eq!(retry.status, DeploymentStatus::Succeeded, "{:?}", retry.logs().await);
         panel.machine.routes("whoami.e2e.test").await;
         say(format!(
             "round {round}: agent restarted; the retried deployment succeeded and routes"
@@ -510,7 +513,7 @@ async fn chaos_agent_disconnect_mid_deploy_never_sticks_in_running(_app: Applica
 async fn chaos_killed_agent_and_killed_machine_recover(_app: Application) -> laravel::Result<()> {
     let panel = boot("kill").await?;
     let first = deploy(&panel.service, None, None).await?;
-    assert_eq!(first.status, DeploymentStatus::Succeeded, "{:?}", first.logs);
+    assert_eq!(first.status, DeploymentStatus::Succeeded, "{:?}", first.logs().await);
     panel.machine.routes("whoami.e2e.test").await;
 
     // 1. The agent dies (the supervisor restarts it): the panel must see it go and come back.
@@ -521,7 +524,12 @@ async fn chaos_killed_agent_and_killed_machine_recover(_app: Application) -> lar
         live_again.agent_instance_id
     ));
     let redeploy = deploy(&panel.service, None, None).await?;
-    assert_eq!(redeploy.status, DeploymentStatus::Succeeded, "{:?}", redeploy.logs);
+    assert_eq!(
+        redeploy.status,
+        DeploymentStatus::Succeeded,
+        "{:?}",
+        redeploy.logs().await
+    );
 
     // 2. The whole machine is SIGKILLed and started again: Docker restarts Traefik (unless-stopped) and
     // the panel reconnects the agent once it is relaunched; the service container comes back with the
@@ -543,7 +551,7 @@ async fn chaos_killed_agent_and_killed_machine_recover(_app: Application) -> lar
         .expect("proxy reconciles");
     say(format!("proxy reconcile started something: {ensured}"));
     let after = deploy(&panel.service, None, None).await?;
-    assert_eq!(after.status, DeploymentStatus::Succeeded, "{:?}", after.logs);
+    assert_eq!(after.status, DeploymentStatus::Succeeded, "{:?}", after.logs().await);
     panel.machine.routes("whoami.e2e.test").await;
     say("after the machine kill the panel reconciled traefik and the service");
 
@@ -559,14 +567,14 @@ async fn chaos_command_failure_disk_full_and_stalls_leave_a_retryable_error(_app
     // A command that fails (the image does not exist anywhere): a clean `failed` with the reason.
     let broken = deploy(&panel.service, None, Some("e2e/does-not-exist:nope")).await?;
     assert_eq!(broken.status, DeploymentStatus::Failed);
-    assert!(broken.logs.as_deref().is_some_and(|l| !l.trim().is_empty()));
+    assert!(!broken.logs().await.trim().is_empty());
     assert_eq!(
         Service::query().find_or_fail(panel.service.id).await?.status,
         ServiceStatus::Failed
     );
     say("missing image: deployment failed cleanly with logs");
     let fixed = deploy(&panel.service, None, Some("e2e/whoami:v1")).await?;
-    assert_eq!(fixed.status, DeploymentStatus::Succeeded, "{:?}", fixed.logs);
+    assert_eq!(fixed.status, DeploymentStatus::Succeeded, "{:?}", fixed.logs().await);
     say("retry with a valid image succeeded");
 
     // Disk full: a 4 KiB tmpfs over the Traefik dynamic directory makes the route file unwritable.
@@ -602,7 +610,7 @@ async fn chaos_command_failure_disk_full_and_stalls_leave_a_retryable_error(_app
     assert!(stalled.is_finished_cleanly(), "{stalled:?}");
     wait_live(panel.server.id).await;
     let retry = deploy(&panel.service, None, None).await?;
-    assert_eq!(retry.status, DeploymentStatus::Succeeded, "{:?}", retry.logs);
+    assert_eq!(retry.status, DeploymentStatus::Succeeded, "{:?}", retry.logs().await);
     let server = Server::query().find_or_fail(panel.server.id).await?;
     assert_ne!(server.agent_status, AgentStatus::Updating);
 

@@ -1,4 +1,4 @@
-import { Trash2 } from 'lucide-react';
+import { Trash2, Wrench } from 'lucide-react';
 import { type ReactNode } from 'react';
 import { useLiveServerMetrics, memoryPercent } from '../../hooks/useLiveServerMetrics';
 import { OsLogo } from '../OsLogo';
@@ -113,11 +113,13 @@ export function ServerDetailSheet({
     open,
     onClose,
     onDelete,
+    onSetup,
 }: {
     server: ServerDetail | undefined;
     open: boolean;
     onClose: () => void;
     onDelete: () => void;
+    onSetup: () => void;
 }) {
     const serverId = open ? server?.id : undefined;
     const { metricsFor, feeds: metricFeeds } = useLiveServerMetrics([serverId]);
@@ -201,6 +203,10 @@ export function ServerDetailSheet({
                             <Button type="button" variant="outline" className="text-danger" onClick={onDelete}>
                                 <Trash2 className="size-3.5" />
                                 Delete
+                            </Button>
+                            <Button type="button" onClick={onSetup}>
+                                <Wrench className="size-3.5" />
+                                Setup Server
                             </Button>
                         </SheetFooter>
                     )}

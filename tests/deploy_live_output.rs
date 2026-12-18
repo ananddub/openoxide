@@ -31,7 +31,7 @@ async fn running_deployment(owner: &User) -> laravel::Result<Deployment> {
 
 async fn saved_logs(deployment: &Deployment) -> laravel::Result<String> {
     let saved = Deployment::query().find_or_fail(deployment.id).await?;
-    Ok(saved.logs.unwrap_or_default())
+    Ok(saved.logs().await)
 }
 
 #[laravel::test]
