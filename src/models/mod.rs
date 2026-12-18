@@ -53,8 +53,9 @@ pub use server_setup::{ServerSetup, ServerSetupStatus};
 pub use service::{DeployMode, Service, ServiceKind, ServicePolicy, ServiceStatus};
 pub use service_analytics::{AccessLogCursor, ServiceTrafficBreakdown, ServiceTrafficBucket};
 pub use service_resources::{
-    ServiceBackup, ServiceBackupPolicy, ServiceBackupRun, ServiceDomain, ServiceDomainPolicy, ServiceMount,
-    ServiceMountPolicy, ServicePort, ServicePortPolicy, ServiceRedirect, ServiceRedirectPolicy, ServiceSecurity,
+    CertificateType, ServiceBackup, ServiceBackupPolicy, ServiceBackupRun, ServiceDomain, ServiceDomainPolicy,
+    ServiceMount, ServiceMountPolicy, ServicePort, ServicePortPolicy, ServiceRedirect, ServiceRedirectPolicy,
+    ServiceSecurity,
 };
 pub use ssh_key::{SshKey, SshKeyPolicy};
 pub use tag::{Tag, TagPolicy};

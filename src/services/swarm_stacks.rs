@@ -1,6 +1,7 @@
 //! Compose files for the Swarm stacks the panel itself owns: its Traefik and the panel, which
 //! keeps its SQLite database on a volume. Everything goes through the YAML serializer, so no value is ever spliced into text.
 
+use platform::utils::traefik::{builder::TraefikBuilder, entrypoint::Entrypoint, rule::Rule, tls::CertResolver};
 use serde_json::{Map, Value, json};
 
 use crate::services::agent::types::{SWARM_NETWORK, TRAEFIK_CONTAINER_DIR, TRAEFIK_HOST_DIR, TRAEFIK_IMAGE};
@@ -134,32 +135,22 @@ impl PanelStack<'_> {
         let Some(domain) = self.domain.filter(|domain| !domain.is_empty()) else {
             return json!({});
         };
-        let router = "openoxide-panel";
-        let mut labels = Map::new();
-        let mut set = |key: String, value: String| {
-            labels.insert(key, json!(value));
-        };
-        set("traefik.enable".into(), "true".into());
-        set("traefik.swarm.network".into(), SWARM_NETWORK.into());
-        set(
-            format!("traefik.http.routers.{router}.rule"),
-            format!("Host(`{domain}`)"),
-        );
-        set(
-            format!("traefik.http.routers.{router}.entrypoints"),
-            if self.https { "websecure" } else { "web" }.into(),
-        );
-        set(
-            format!("traefik.http.services.{router}.loadbalancer.server.port"),
-            "8000".into(),
-        );
+        let router_name = "openoxide-panel";
+        let mut router = TraefikBuilder::new()
+            .enable()
+            .swarm_network(SWARM_NETWORK)
+            .router(router_name)
+            .rule(Rule::host(domain))
+            .entrypoint(if self.https {
+                Entrypoint::WebSecure
+            } else {
+                Entrypoint::Web
+            });
         if self.https {
-            set(
-                format!("traefik.http.routers.{router}.tls.certresolver"),
-                "letsencrypt".into(),
-            );
+            router = router.cert_resolver(CertResolver::LetsEncrypt);
         }
-        Value::Object(labels)
+        let labels = router.finish().service(router_name).port(8000).finish().into_labels();
+        json!(labels)
     }
 
     /// `host` ports cannot overlap, which matches the stop-first update the SQLite file needs.

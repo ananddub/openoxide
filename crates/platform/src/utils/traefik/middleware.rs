@@ -1,3 +1,5 @@
+use super::entrypoint::Scheme;
+
 #[derive(Debug, Clone)]
 pub enum Middleware {
     StripPrefix {
@@ -12,7 +14,7 @@ pub enum Middleware {
 
     RedirectScheme {
         name: String,
-        scheme: String,
+        scheme: Scheme,
         permanent: bool,
     },
 
@@ -78,7 +80,7 @@ impl Middleware {
             } => vec![
                 (
                     format!("traefik.http.middlewares.{name}.redirectscheme.scheme"),
-                    scheme.clone(),
+                    scheme.to_string(),
                 ),
                 (
                     format!("traefik.http.middlewares.{name}.redirectscheme.permanent"),
@@ -155,6 +157,49 @@ impl Middleware {
 
             Middleware::Custom { .. } => vec![],
         }
+    }
+
+    /// The definition for the file provider, where the middleware is declared by name instead of
+    /// by label. `None` for references to middlewares defined elsewhere.
+    pub fn file_definition(&self) -> Option<serde_json::Value> {
+        use serde_json::json;
+        Some(match self {
+            Middleware::StripPrefix { prefixes, .. } => json!({ "stripPrefix": { "prefixes": prefixes } }),
+            Middleware::AddPrefix { prefix, .. } => json!({ "addPrefix": { "prefix": prefix } }),
+            Middleware::RedirectScheme { scheme, permanent, .. } => {
+                let mut redirect = json!({ "scheme": scheme.as_str() });
+                if *permanent {
+                    redirect["permanent"] = json!(true);
+                }
+                json!({ "redirectScheme": redirect })
+            }
+            Middleware::RedirectRegex {
+                regex,
+                replacement,
+                permanent,
+                ..
+            } => json!({ "redirectRegex": {
+                "regex": regex,
+                "replacement": replacement,
+                "permanent": permanent,
+            } }),
+            Middleware::BasicAuth { users, .. } => {
+                let users: Vec<String> = users.iter().map(|(user, hash)| format!("{user}:{hash}")).collect();
+                json!({ "basicAuth": { "users": users } })
+            }
+            Middleware::Compress { .. } => json!({ "compress": {} }),
+            Middleware::RequestHeaders { headers, .. } => {
+                json!({ "headers": { "customRequestHeaders": headers.iter().cloned().collect::<std::collections::BTreeMap<_, _>>() } })
+            }
+            Middleware::ResponseHeaders { headers, .. } => {
+                json!({ "headers": { "customResponseHeaders": headers.iter().cloned().collect::<std::collections::BTreeMap<_, _>>() } })
+            }
+            Middleware::RateLimit { average, burst, .. } => {
+                json!({ "rateLimit": { "average": average, "burst": burst } })
+            }
+            Middleware::IpAllowList { source_ranges, .. } => json!({ "ipAllowList": { "sourceRange": source_ranges } }),
+            Middleware::Custom { .. } => return None,
+        })
     }
 
     pub fn reference(&self) -> String {

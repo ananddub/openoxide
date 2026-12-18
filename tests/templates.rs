@@ -1,3 +1,4 @@
+use app::models::CertificateType;
 use app::models::{Project, Server, Service, ServiceDomain, ServiceKind, ServiceMount, SshKey, User};
 use app::services::templates::{ResolveOptions, resolve_template_toml, resolve_template_toml_with};
 use laravel::db::DatabaseManager;
@@ -332,13 +333,13 @@ certificateType = "custom"
     };
 
     assert!(!plain.https && !plain.strip_path);
-    assert_eq!(plain.certificate_type, "none");
+    assert_eq!(plain.certificate_type, CertificateType::None);
     assert_eq!(plain.internal_path, None);
     assert!(api.https && api.strip_path);
-    assert_eq!(api.certificate_type, "letsencrypt");
+    assert_eq!(api.certificate_type, CertificateType::LetsEncrypt);
     assert_eq!(api.path.as_deref(), Some("/api"));
     assert_eq!(api.internal_path.as_deref(), Some("/v1"));
-    assert_eq!(admin.certificate_type, "custom");
+    assert_eq!(admin.certificate_type, CertificateType::Custom);
 }
 
 #[laravel::test]
@@ -419,7 +420,7 @@ env = ["DB=${db_name}"]
     assert!(domains[0].https && domains[0].strip_path);
     assert_eq!(domains[0].path, "/app");
     assert_eq!(domains[0].internal_path.as_deref(), Some("/inner"));
-    assert_eq!(domains[0].certificate_type, "letsencrypt");
+    assert_eq!(domains[0].certificate_type, CertificateType::LetsEncrypt);
     let env = service
         .env_vars_encrypted
         .as_ref()

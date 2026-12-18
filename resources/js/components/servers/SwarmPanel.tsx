@@ -95,21 +95,11 @@ function JoinTokens({ server, enabled }: { server: number; enabled: boolean }) {
 function Nodes({
     nodes,
     busy,
-    lastManager,
-    onUpdate,
     onAsk,
     onManage,
 }: {
     nodes: SwarmNode[];
     busy: string | null;
-    lastManager: boolean;
-    onUpdate: (
-        node: SwarmNode,
-        change: {
-            role?: 'manager' | 'worker';
-            availability?: 'active' | 'pause' | 'drain';
-        },
-    ) => void;
     onAsk: (pending: Pending) => void;
     onManage: (node: SwarmNode) => void;
 }) {
@@ -151,13 +141,7 @@ function Nodes({
                             {busy === node.id ? (
                                 <Loader2 className="mt-1 size-4 shrink-0 animate-spin text-muted-foreground" />
                             ) : (
-                                <NodeMenu
-                                    node={node}
-                                    lastManager={lastManager}
-                                    onUpdate={onUpdate}
-                                    onAsk={onAsk}
-                                    onManage={onManage}
-                                />
+                                <NodeMenu node={node} onAsk={onAsk} onManage={onManage} />
                             )}
                         </li>
                     ))}
@@ -184,7 +168,6 @@ export function SwarmPanel({
     const [joining, setJoining] = useState(false);
 
     const status = overview?.status;
-    const hostname = pending?.kind === 'remove' ? pending.node.hostname : server?.name;
 
     return (
         <>
@@ -287,7 +270,7 @@ export function SwarmPanel({
                                                     type="button"
                                                     size="sm"
                                                     disabled={working}
-                                                    onClick={() => setPending({ kind: 'init' })}
+                                                    onClick={() => cluster.initSwarm()}
                                                 >
                                                     {working && <Loader2 className="size-3.5 animate-spin" />}
                                                     Initialize Swarm
@@ -302,14 +285,7 @@ export function SwarmPanel({
                         {serverId !== undefined && <JoinTokens server={serverId} enabled={Boolean(status?.manager)} />}
 
                         {status?.manager && overview && (
-                            <Nodes
-                                nodes={overview.nodes}
-                                busy={busy}
-                                lastManager={lastManager}
-                                onUpdate={updateNode}
-                                onAsk={setPending}
-                                onManage={setManaging}
-                            />
+                            <Nodes nodes={overview.nodes} busy={busy} onAsk={setPending} onManage={setManaging} />
                         )}
                     </div>
                 </SheetContent>
@@ -318,10 +294,10 @@ export function SwarmPanel({
             <NodeSheet
                 node={managing ? (overview?.nodes.find((node) => node.id === managing.id) ?? managing) : null}
                 lastManager={lastManager}
+                hasWorkers={Boolean(overview?.nodes.some((node) => node.role === 'worker'))}
                 busy={managing !== null && busy === managing.id}
                 onClose={() => setManaging(null)}
                 onUpdate={updateNode}
-                onAsk={(kind, node) => setPending({ kind, node })}
             />
             {server && (
                 <JoinSwarmSheet
@@ -341,7 +317,6 @@ export function SwarmPanel({
                 title={pending ? PENDING_COPY[pending.kind].title : ''}
                 description={pending ? PENDING_COPY[pending.kind].description(pending) : ''}
                 confirmLabel={pending ? PENDING_COPY[pending.kind].label : 'Confirm'}
-                typeToConfirm={pending && ['forceLeave', 'remove'].includes(pending.kind) ? hostname : undefined}
             />
         </>
     );

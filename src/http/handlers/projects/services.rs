@@ -661,7 +661,7 @@ pub async fn install_template(
                 path: template_domain.path.as_deref().unwrap_or("/"),
                 port: i32::try_from(template_domain.port).unwrap_or(port).clamp(1, 65535),
                 https: template_domain.https,
-                certificate_type: template_domain.certificate_type.as_str(),
+                certificate_type: template_domain.certificate_type,
                 strip_path: template_domain.strip_path,
                 internal_path: template_domain.internal_path.as_deref(),
                 service_name: Some(template_domain.service_name.as_str()),

@@ -43,10 +43,10 @@ impl RouterBuilder {
     }
 
     /// Set the TLS cert resolver for this router.
-    pub fn cert_resolver(mut self, resolver: impl Into<String>) -> Self {
+    pub fn cert_resolver(mut self, resolver: impl ToString) -> Self {
         self.builder
             .labels
-            .insert(self.key("tls.certresolver"), resolver.into());
+            .insert(self.key("tls.certresolver"), resolver.to_string());
         self
     }
 

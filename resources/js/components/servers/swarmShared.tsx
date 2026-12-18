@@ -1,5 +1,5 @@
-import { useHttp } from '@inertiajs/react';
-import { Check, Copy, Crown, Loader2, Network, Pause, Play, SlidersHorizontal, Trash2, UserCog } from 'lucide-react';
+import { router, useHttp } from '@inertiajs/react';
+import { Check, Copy, Crown, Loader2, Pencil, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { copyText } from '../../lib/clipboard';
 import { errorMessage } from '../../lib/errorMessage';
@@ -14,52 +14,43 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '
 import type { NodeChange, SwarmNode, SwarmOverview } from './swarmTypes';
 
 export type Pending =
-    | { kind: 'init' }
-    | { kind: 'leave' }
-    | { kind: 'forceLeave' }
+    | { kind: 'leave'; server?: { id: number; name: string } }
+    | { kind: 'forceLeave'; server?: { id: number; name: string } }
     | { kind: 'remove'; node: SwarmNode }
-    | { kind: 'drain'; node: SwarmNode }
-    | { kind: 'demote'; node: SwarmNode };
+    | { kind: 'demote'; node: SwarmNode }
+    | { kind: 'promote'; node: SwarmNode };
 
 export const PENDING_COPY: Record<
     Pending['kind'],
     { title: string; label: string; description: (p: Pending) => string }
 > = {
-    init: {
-        title: 'Initialize Swarm',
-        label: 'Initialize',
-        description: () =>
-            'This turns the server into the first manager of a new Swarm and creates the shared overlay network. Existing containers keep running.',
-    },
     leave: {
-        title: 'Leave Swarm',
-        label: 'Leave Swarm',
-        description: () =>
-            'The server leaves the cluster and its Swarm services stop. On the last manager this dissolves the whole Swarm.',
-    },
-    forceLeave: {
-        title: 'Leave and dissolve the Swarm',
-        label: 'Leave anyway',
-        description: () =>
-            'This is the last manager and Swarm stacks are still running. Leaving dissolves the cluster and stops every one of them.',
-    },
-    remove: {
-        title: 'Remove node',
+        title: 'Remove from Swarm',
         label: 'Remove',
         description: (p) =>
-            `Remove "${p.kind === 'remove' ? p.node.hostname : ''}" from the cluster. A node that is still running must leave on its own first.`,
+            `${p.kind === 'leave' && p.server ? p.server.name : 'This server'} leaves the cluster and its Swarm apps stop. It stays available as a standalone Docker server.`,
     },
-    drain: {
-        title: 'Drain node',
-        label: 'Drain',
+    forceLeave: {
+        title: 'Remove and stop Swarm apps',
+        label: 'Remove',
+        description: () =>
+            'This is the last manager and Swarm apps are still running. Removing it dissolves the cluster and stops all of them.',
+    },
+    remove: {
+        title: 'Remove from cluster',
+        label: 'Remove',
         description: (p) =>
-            `"${p.kind === 'drain' ? p.node.hostname : ''}" stops receiving tasks and Swarm moves its running tasks to other nodes.`,
+            `Remove "${p.kind === 'remove' ? p.node.hostname : ''}" from the cluster? Its apps move to other nodes.`,
     },
     demote: {
-        title: 'Demote manager',
-        label: 'Demote',
-        description: (p) =>
-            `"${p.kind === 'demote' ? p.node.hostname : ''}" stops taking part in cluster decisions. Keep an odd number of managers for quorum.`,
+        title: 'Demote to Worker',
+        label: 'Demote to Worker',
+        description: (p) => `Do you want to switch ${p.kind === 'demote' ? p.node.hostname : 'this node'} to Worker?`,
+    },
+    promote: {
+        title: 'Promote to Manager',
+        label: 'Switch to Manager',
+        description: (p) => `Do you want to switch ${p.kind === 'promote' ? p.node.hostname : 'this node'} to Manager?`,
     },
 };
 
@@ -134,59 +125,34 @@ export function NodeStatus({ node }: { node: SwarmNode }) {
     return <ToneBadge tone={nodeStatusTone(node)}>{node.status || 'unknown'}</ToneBadge>;
 }
 
+/** The registered server's name wins over the raw Docker hostname (often `ip-172-…`). */
+export function nodeTitle(node: SwarmNode, server?: { name: string } | null): string {
+    return server?.name || node.hostname || node.id.slice(0, 12);
+}
+
 export function NodeMenu({
     node,
-    lastManager,
-    onUpdate,
+    server,
     onAsk,
     onManage,
 }: {
     node: SwarmNode;
-    lastManager: boolean;
-    onUpdate: (node: SwarmNode, change: NodeChange) => void;
+    server?: { id: number; name: string } | null;
     onAsk: (pending: Pending) => void;
     onManage: (node: SwarmNode) => void;
 }) {
     return (
-        <RowMenu label={node.hostname || node.id}>
+        <RowMenu label={nodeTitle(node, server)}>
             <DropdownMenuItem className="gap-2 text-xs" onClick={() => onManage(node)}>
-                <SlidersHorizontal className="size-3.5" /> Manage node
+                <Pencil className="size-3.5" /> Edit
             </DropdownMenuItem>
-            {node.availability !== 'active' && (
-                <DropdownMenuItem className="gap-2 text-xs" onClick={() => onUpdate(node, { availability: 'active' })}>
-                    <Play className="size-3.5" /> Activate
-                </DropdownMenuItem>
-            )}
-            {node.availability !== 'pause' && (
-                <DropdownMenuItem className="gap-2 text-xs" onClick={() => onUpdate(node, { availability: 'pause' })}>
-                    <Pause className="size-3.5" /> Pause
-                </DropdownMenuItem>
-            )}
-            {node.availability !== 'drain' && (
-                <DropdownMenuItem className="gap-2 text-xs" onClick={() => onAsk({ kind: 'drain', node })}>
-                    <Network className="size-3.5" /> Drain
-                </DropdownMenuItem>
-            )}
-            {node.role === 'worker' ? (
-                <DropdownMenuItem className="gap-2 text-xs" onClick={() => onUpdate(node, { role: 'manager' })}>
-                    <UserCog className="size-3.5" /> Promote to manager
-                </DropdownMenuItem>
-            ) : (
-                <DropdownMenuItem
-                    className="gap-2 text-xs"
-                    disabled={lastManager}
-                    onClick={() => onAsk({ kind: 'demote', node })}
-                >
-                    <UserCog className="size-3.5" /> {lastManager ? 'Last manager' : 'Demote to worker'}
-                </DropdownMenuItem>
-            )}
             {!node.current && (
                 <DropdownMenuItem
                     variant="destructive"
                     className="gap-2 text-xs"
                     onClick={() => onAsk({ kind: 'remove', node })}
                 >
-                    <Trash2 className="size-3.5" /> Remove node
+                    <Trash2 className="size-3.5" /> Remove
                 </DropdownMenuItem>
             )}
         </RowMenu>
@@ -344,6 +310,26 @@ function mergeOverviews(parts: { serverId: number; overview: SwarmOverview }[]):
     };
 }
 
+const AVAILABILITY_LABEL = {
+    active: 'Active',
+    pause: 'Paused (no new apps)',
+    drain: 'Drain (move apps elsewhere)',
+} as const;
+
+function describeChange(change: NodeChange): string {
+    if (change.availability) return `now ${AVAILABILITY_LABEL[change.availability]}.`;
+    if (change.role) return change.role === 'manager' ? 'promoted to manager.' : 'demoted to worker.';
+    return 'updated.';
+}
+
+/** The change that puts back what `change` replaced, for the reversible availability and role edits. */
+function undoChange(node: SwarmNode, change: NodeChange): NodeChange | null {
+    if (change.availability && node.availability !== change.availability)
+        return { availability: node.availability as NodeChange['availability'] };
+    if (change.role && node.role !== change.role) return { role: node.role as NodeChange['role'] };
+    return null;
+}
+
 export function useSwarmCluster(serverId: number | undefined, clusters?: SwarmClusterRef[]) {
     const load = useHttp<Record<string, never>, SwarmOverview>({});
     const act = useHttp<Record<string, string>, unknown>({});
@@ -364,10 +350,16 @@ export function useSwarmCluster(serverId: number | undefined, clusters?: SwarmCl
         setLoading(true);
         void Promise.all(
             ids.map((id) =>
-                fetch(`/servers/${id}/swarm`, { headers: { Accept: 'application/json' }, credentials: 'same-origin' })
+                fetch(`/servers/${id}/swarm`, {
+                    headers: { Accept: 'application/json' },
+                    credentials: 'same-origin',
+                })
                     .then(async (response) => {
                         if (!response.ok) throw new Error(errorMessage(await response.json().catch(() => null)) ?? '');
-                        return { serverId: id, overview: (await response.json()) as SwarmOverview };
+                        return {
+                            serverId: id,
+                            overview: (await response.json()) as SwarmOverview,
+                        };
                     })
                     .catch(() => null),
             ),
@@ -405,13 +397,41 @@ export function useSwarmCluster(serverId: number | undefined, clusters?: SwarmCl
         refresh();
     }, [refresh]);
 
-    const updateNode = (node: SwarmNode, change: NodeChange) => {
+    const settle = () => {
+        refresh();
+        router.reload({ only: ['servers', 'clusters'] });
+    };
+
+    const updateNode = (node: SwarmNode, change: NodeChange, name = node.hostname || 'Node', undoing = false) => {
         setBusy(node.id);
         act.transform(() => change as unknown as Record<string, string>);
         act.patch(`/servers/${node.server_id ?? serverId}/swarm/nodes/${node.id}`, {
             onSuccess: () => {
-                toast.success(`${node.hostname || 'Node'} updated.`);
-                refresh();
+                const undo = undoing ? null : undoChange(node, change);
+                if (undo) {
+                    toast.success(`${name}: ${describeChange(change)}`, {
+                        action: {
+                            label: 'Undo',
+                            onClick: () => updateNode(node, undo, name, true),
+                        },
+                        duration: 8000,
+                    });
+                } else toast.success(undoing ? `${name}: change undone.` : `${name} updated.`);
+                settle();
+            },
+            onHttpException: fail,
+            onFinish: () => setBusy(null),
+        }).catch(() => setBusy(null));
+    };
+
+    const initSwarm = () => {
+        if (serverId === undefined) return;
+        setBusy('swarm');
+        act.transform(() => ({}));
+        act.post(`/servers/${serverId}/swarm`, {
+            onSuccess: () => {
+                toast.success('Swarm initialized.');
+                settle();
             },
             onHttpException: fail,
             onFinish: () => setBusy(null),
@@ -423,11 +443,12 @@ export function useSwarmCluster(serverId: number | undefined, clusters?: SwarmCl
         setPending(null);
         if (!current) return;
         const nodeServer = 'node' in current ? current.node.server_id : undefined;
-        if (serverId === undefined && nodeServer === undefined) return;
+        const leaveServer = current.kind === 'leave' || current.kind === 'forceLeave' ? current.server?.id : undefined;
+        if (serverId === undefined && nodeServer === undefined && leaveServer === undefined) return;
         act.transform(() => ({}));
         const done = (message: string) => () => {
             toast.success(message);
-            refresh();
+            settle();
         };
         const options = (message: string) => ({
             onSuccess: done(message),
@@ -436,18 +457,14 @@ export function useSwarmCluster(serverId: number | undefined, clusters?: SwarmCl
         });
 
         switch (current.kind) {
-            case 'init':
-                setBusy('swarm');
-                act.post(`/servers/${serverId}/swarm`, options('Swarm initialized.')).catch(() => setBusy(null));
-                break;
             case 'leave':
                 setBusy('swarm');
                 // The server refuses to dissolve a Swarm that still runs stacks until it is told to force.
-                act.delete(`/servers/${serverId}/swarm`, {
+                act.delete(`/servers/${leaveServer ?? serverId}/swarm`, {
                     onSuccess: done('Left the Swarm.'),
                     onHttpException: (response) => {
                         const code = (response.data as { code?: string } | null)?.code;
-                        if (code === 'last_manager') setPending({ kind: 'forceLeave' });
+                        if (code === 'last_manager') setPending({ kind: 'forceLeave', server: current.server });
                         else fail(response);
                     },
                     onFinish: () => setBusy(null),
@@ -455,7 +472,15 @@ export function useSwarmCluster(serverId: number | undefined, clusters?: SwarmCl
                 break;
             case 'forceLeave':
                 setBusy('swarm');
-                act.delete(`/servers/${serverId}/swarm?force=1`, options('Left the Swarm.')).catch(() => setBusy(null));
+                act.delete(`/servers/${leaveServer ?? serverId}/swarm?force=1`, options('Left the Swarm.')).catch(() =>
+                    setBusy(null),
+                );
+                break;
+            case 'demote':
+                updateNode(current.node, { role: 'worker' });
+                break;
+            case 'promote':
+                updateNode(current.node, { role: 'manager' });
                 break;
             case 'remove':
                 setBusy(current.node.id);
@@ -463,12 +488,6 @@ export function useSwarmCluster(serverId: number | undefined, clusters?: SwarmCl
                     `/servers/${current.node.server_id ?? serverId}/swarm/nodes/${current.node.id}`,
                     options('Node removed.'),
                 ).catch(() => setBusy(null));
-                break;
-            case 'drain':
-                updateNode(current.node, { availability: 'drain' });
-                break;
-            case 'demote':
-                updateNode(current.node, { role: 'worker' });
                 break;
         }
     };
@@ -482,6 +501,7 @@ export function useSwarmCluster(serverId: number | undefined, clusters?: SwarmCl
         setPending,
         refresh,
         updateNode,
+        initSwarm,
         confirm,
         working: busy === 'swarm',
         lastManager: Boolean(overview?.status && overview.status.managers <= 1),

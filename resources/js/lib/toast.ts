@@ -22,6 +22,7 @@ function identifyToast(notify: ToastMethod): ToastMethod {
 export const toast = {
     error: identifyToast(sonnerToast.error),
     success: identifyToast(sonnerToast.success),
+    info: identifyToast(sonnerToast.info),
 };
 
 export function dismissToast(element: Element) {

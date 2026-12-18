@@ -15,8 +15,9 @@ use crate::http::dto::services::{
 use crate::http::handlers::projects::services as service_handlers;
 use crate::jobs::SyncRoutes;
 use crate::models::{
-    Destination, DestinationPolicy, ProxyStatus, Schedule, SchedulePolicy, Server, Service, ServiceBackup,
-    ServiceDomain, ServiceKind, ServiceMount, ServicePolicy, ServicePort, ServiceRedirect, ServiceSecurity, User,
+    CertificateType, Destination, DestinationPolicy, ProxyStatus, Schedule, SchedulePolicy, Server, Service,
+    ServiceBackup, ServiceDomain, ServiceKind, ServiceMount, ServicePolicy, ServicePort, ServiceRedirect,
+    ServiceSecurity, User,
 };
 use crate::services::deploy::{is_file_name, is_volume_name};
 use crate::services::routing::{valid_path, valid_reference};
@@ -51,7 +52,7 @@ struct DomainRouting {
     path: String,
     internal_path: Option<String>,
     strip_path: bool,
-    certificate_type: String,
+    certificate_type: CertificateType,
     custom_cert_resolver: Option<String>,
     custom_entrypoint: Option<String>,
     middlewares: Option<String>,
@@ -101,12 +102,10 @@ fn domain_routing(form: &SaveServiceDomain) -> laravel::Result<DomainRouting> {
         invalid!(strip_path => "Set a path other than / to strip it.");
     }
 
-    let certificate_type = form.certificate_type.to_ascii_lowercase();
-    if !matches!(certificate_type.as_str(), "none" | "letsencrypt" | "custom") {
-        invalid!(certificate_type => "Unknown certificate type.");
-    }
-    let custom_cert_resolver = filled(&form.custom_cert_resolver).filter(|_| certificate_type == "custom");
-    if form.https && certificate_type == "custom" && custom_cert_resolver.is_none() {
+    let certificate_type = form.certificate_type;
+    let custom = certificate_type == CertificateType::Custom;
+    let custom_cert_resolver = filled(&form.custom_cert_resolver).filter(|_| custom);
+    if form.https && custom && custom_cert_resolver.is_none() {
         invalid!(custom_cert_resolver => "Name the resolver from your Traefik configuration.");
     }
     if custom_cert_resolver
@@ -156,7 +155,7 @@ pub async fn store_domain(
         path: &routing.path,
         port: form.port.clamp(1, 65535),
         https: form.https,
-        certificate_type: &routing.certificate_type,
+        certificate_type: routing.certificate_type,
         strip_path: routing.strip_path,
         internal_path: routing.internal_path.as_deref(),
         custom_cert_resolver: routing.custom_cert_resolver.as_deref(),
@@ -208,7 +207,7 @@ pub async fn update_domain(
         path: &routing.path,
         port: form.port.clamp(1, 65535),
         https: form.https,
-        certificate_type: &routing.certificate_type,
+        certificate_type: routing.certificate_type,
         strip_path: routing.strip_path,
         internal_path: routing.internal_path.as_deref(),
         custom_cert_resolver: routing.custom_cert_resolver.as_deref(),

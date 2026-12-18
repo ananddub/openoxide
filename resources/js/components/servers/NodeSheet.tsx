@@ -1,4 +1,4 @@
-import { Loader2 } from 'lucide-react';
+import { Loader2, LogOut } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useRetained } from '../../hooks/useRetained';
 import { AddRow, FormGrid, RemoveButton } from '../services/swarm/fields';
@@ -8,6 +8,7 @@ import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { SearchSelect } from '../ui/search-select';
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '../ui/sheet';
+import { nodeTitle } from './swarmShared';
 import { labelChange, labelError, type NodeChange, type SwarmNode } from './swarmTypes';
 
 interface LabelRow {
@@ -17,8 +18,8 @@ interface LabelRow {
 
 const AVAILABILITY_OPTIONS = [
     dotOption('active', 'Active', 'success'),
-    dotOption('pause', 'Paused', 'warning'),
-    dotOption('drain', 'Draining', 'info'),
+    dotOption('pause', 'Paused (no new apps)', 'warning'),
+    dotOption('drain', 'Drain (move apps elsewhere)', 'info'),
 ];
 
 const ROLE_OPTIONS = [dotOption('worker', 'Worker', 'muted'), dotOption('manager', 'Manager', 'info')];
@@ -31,19 +32,25 @@ function toRows(labels: Record<string, string>): LabelRow[] {
 
 export function NodeSheet({
     node: current,
+    server,
     lastManager,
+    hasWorkers,
     busy,
     onClose,
     onUpdate,
-    onAsk,
+    onLeave,
 }: {
     node: SwarmNode | null;
+    /** The registered OpenOxide server this node maps to. */
+    server?: { id: number; name: string } | null;
     /** The node is the cluster's only manager, so it cannot be demoted. */
     lastManager: boolean;
+    /** Workers still depend on this cluster's manager, so the last manager cannot leave. */
+    hasWorkers: boolean;
     busy: boolean;
     onClose: () => void;
     onUpdate: (node: SwarmNode, change: NodeChange) => void;
-    onAsk: (kind: 'drain' | 'demote', node: SwarmNode) => void;
+    onLeave?: (server: { id: number; name: string }) => void;
 }) {
     const node = useRetained(current);
     const [rows, setRows] = useState<LabelRow[]>([]);
@@ -64,14 +71,12 @@ export function NodeSheet({
 
     const setAvailability = (value: string) => {
         if (!node || value === node.availability) return;
-        if (value === 'drain') onAsk('drain', node);
-        else onUpdate(node, { availability: value as NodeChange['availability'] });
+        onUpdate(node, { availability: value as NodeChange['availability'] });
     };
 
     const setRole = (value: string) => {
         if (!node || value === node.role) return;
-        if (value === 'worker') onAsk('demote', node);
-        else onUpdate(node, { role: 'manager' });
+        onUpdate(node, { role: value as NodeChange['role'] });
     };
 
     const cannotDemote = node?.role === 'manager' && lastManager;
@@ -80,9 +85,13 @@ export function NodeSheet({
         <Sheet open={current !== null} onOpenChange={(open) => !open && onClose()}>
             <SheetContent side="right">
                 <SheetHeader>
-                    <SheetTitle className="pr-8">{node?.hostname || node?.id || 'Node'}</SheetTitle>
+                    <SheetTitle className="pr-8">{node ? nodeTitle(node, server) : 'Node'}</SheetTitle>
                     <SheetDescription className="font-mono">
-                        {[node?.addr, node?.engine_version && `Docker ${node.engine_version}`]
+                        {[
+                            server && node?.hostname && node.hostname !== server.name ? node.hostname : null,
+                            node?.addr,
+                            node?.engine_version && `Docker ${node.engine_version}`,
+                        ]
                             .filter(Boolean)
                             .join(' · ') || 'Swarm node'}
                     </SheetDescription>
@@ -92,7 +101,10 @@ export function NodeSheet({
                     <>
                         <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-6 py-6">
                             <FormGrid>
-                                <Field label="Availability" hint="Draining moves the node's running tasks elsewhere.">
+                                <Field
+                                    label="Availability"
+                                    hint="Applies right away. You can undo it from the notification."
+                                >
                                     <SearchSelect
                                         aria-label="Availability"
                                         value={node.availability}
@@ -107,7 +119,7 @@ export function NodeSheet({
                                     hint={
                                         cannotDemote
                                             ? "This is the cluster's last manager. Promote another node first."
-                                            : undefined
+                                            : 'Applies right away. Managers also run the cluster.'
                                     }
                                 >
                                     <SearchSelect
@@ -164,7 +176,19 @@ export function NodeSheet({
                             </Field>
                         </div>
 
-                        <SheetFooter>
+                        <SheetFooter className="sm:justify-between">
+                            {server && onLeave && !(cannotDemote && hasWorkers) && (
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    className="h-10 px-4 text-destructive hover:text-destructive"
+                                    disabled={busy}
+                                    onClick={() => onLeave(server)}
+                                >
+                                    <LogOut className="size-3.5" />
+                                    Remove from Swarm
+                                </Button>
+                            )}
                             <Button
                                 type="button"
                                 className="h-10 px-5"
@@ -172,7 +196,7 @@ export function NodeSheet({
                                 onClick={() => change && onUpdate(node, change)}
                             >
                                 {busy && <Loader2 className="size-3.5 animate-spin" />}
-                                Save Changes
+                                Save labels
                             </Button>
                         </SheetFooter>
                     </>

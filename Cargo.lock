@@ -5022,6 +5022,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_yaml",
+ "serde_yaml_ng",
  "tempfile",
  "tokio",
  "tokio-util",

@@ -19,7 +19,8 @@ impl fmt::Display for ResolveImage {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum NodeAvailability {
     Active,
     Pause,

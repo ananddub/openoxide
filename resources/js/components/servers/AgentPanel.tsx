@@ -47,10 +47,25 @@ const COMMANDS: Array<{
 }> = [
     { kind: 'ping', label: 'Ping', icon: Activity },
     { kind: 'docker_ps', label: 'docker ps', icon: Boxes },
-    { kind: 'docker_logs', label: 'docker logs', field: 'name', icon: ScrollText },
-    { kind: 'docker_restart', label: 'docker restart', field: 'name', icon: RotateCw },
+    {
+        kind: 'docker_logs',
+        label: 'docker logs',
+        field: 'name',
+        icon: ScrollText,
+    },
+    {
+        kind: 'docker_restart',
+        label: 'docker restart',
+        field: 'name',
+        icon: RotateCw,
+    },
     { kind: 'docker_stop', label: 'docker stop', field: 'name', icon: Square },
-    { kind: 'git_pull', label: 'git pull', field: 'dir', icon: GitPullRequestArrow },
+    {
+        kind: 'git_pull',
+        label: 'git pull',
+        field: 'dir',
+        icon: GitPullRequestArrow,
+    },
 ];
 
 export function AgentStatusBadge({ status }: { status: AgentStatus | undefined }) {

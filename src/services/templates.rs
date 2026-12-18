@@ -8,6 +8,7 @@ use laravel::prelude::*;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::models::CertificateType;
 use crate::services::routing::internal_prefix;
 
 const DEFAULT_REGISTRY_BASE: &str = "https://openoxide-templates-worker.duanand6.workers.dev";
@@ -53,7 +54,7 @@ pub struct ResolvedDomain {
     pub path: Option<String>,
     pub internal_path: Option<String>,
     pub https: bool,
-    pub certificate_type: String,
+    pub certificate_type: CertificateType,
     pub strip_path: bool,
 }
 
@@ -124,7 +125,7 @@ struct DomainEntry {
     #[serde(default)]
     https: Option<bool>,
     #[serde(rename = "certificateType", alias = "certificate_type", default)]
-    certificate_type: Option<String>,
+    certificate_type: Option<CertificateType>,
     #[serde(rename = "stripPath", alias = "strip_path", default)]
     strip_path: bool,
 }
@@ -300,9 +301,9 @@ pub fn resolve_template_toml_with(template_toml: &str, options: &ResolveOptions<
             };
             let https = domain.https.unwrap_or(false);
             let certificate_type = match (domain.certificate_type, https) {
-                (Some(kind), _) if !kind.trim().is_empty() => kind.trim().to_ascii_lowercase(),
-                (_, true) => "letsencrypt".to_string(),
-                _ => "none".to_string(),
+                (Some(kind), _) => kind,
+                (None, true) => CertificateType::LetsEncrypt,
+                (None, false) => CertificateType::None,
             };
             ResolvedDomain {
                 service_name: domain.service_name,

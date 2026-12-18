@@ -23,6 +23,12 @@ impl TraefikBuilder {
         self
     }
 
+    /// Network Traefik uses to reach Swarm service tasks (`traefik.swarm.network`).
+    pub fn swarm_network(mut self, network: impl Into<String>) -> Self {
+        self.labels.insert("traefik.swarm.network".into(), network.into());
+        self
+    }
+
     /// Start building a named router, returning a [`RouterBuilder`] for
     /// chaining router-specific label methods.
     pub fn router(self, name: impl Into<String>) -> RouterBuilder {
@@ -77,9 +83,18 @@ impl TraefikBuilder {
         self
     }
 
+    /// Consume the builder and return the raw label map.
+    pub fn into_labels(self) -> BTreeMap<String, String> {
+        self.labels
+    }
+
     /// Render all accumulated labels as `key=value` strings suitable for
     /// Docker Swarm stack files or `docker run --label` arguments.
     pub fn build(self) -> Vec<String> {
         self.labels.into_iter().map(|(k, v)| format!("{k}={v}")).collect()
     }
 }
+
+#[cfg(test)]
+#[path = "builder_test.rs"]
+mod tests;

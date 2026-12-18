@@ -35,14 +35,30 @@ pub async fn store(
         .ok_or_else(|| invalid("Selected manager server was not found.".to_string()))?;
     user.authorize(ServerPolicy::update, &manager).await?;
 
-    let status = swarm::status(&docker(&server)?).await.map_err(remote_failed)?;
-    if status.active {
-        return Err(ApiError::response(
-            StatusCode::CONFLICT,
-            "swarm_active",
-            "This server is already part of a Swarm. Leave it before joining another.",
-        ));
+    let own_docker = docker(&server)?;
+    let status = swarm::status(&own_docker).await.map_err(remote_failed)?;
+    let has_leftover = status.active || status.state != "inactive";
+    if has_leftover {
+        // An empty one-node Swarm (or a stale leftover) is replaced in the same step; a member of a
+        // live cluster is moved out of it cleanly first.
+        if swarm::is_replaceable(&own_docker, &status)
+            .await
+            .map_err(remote_failed)?
+        {
+            swarm::leave(&own_docker, true).await.map_err(remote_failed)?;
+        } else if !swarm::leave_for_move(&server, &own_docker, &status)
+            .await
+            .map_err(remote_failed)?
+        {
+            return Err(ApiError::response(
+                StatusCode::CONFLICT,
+                "swarm_active",
+                "This server is the last manager of a cluster that still has other nodes. Promote another manager or remove those nodes before moving it.",
+            ));
+        }
     }
+
+    swarm::purge_ghosts(&server).await;
 
     let warnings = swarm::join(&server, &manager, role)
         .await

@@ -2,11 +2,14 @@ use app::console::queue_swarm_syncs;
 use app::jobs::SyncSwarm;
 use app::models::{Server, ServerStatus, ServerTransport, User};
 use app::services::swarm::{
-    SwarmStatus, advertise_addr, is_last_manager, join_command, join_target, panel_status_from, valid_label,
+    DemoteBlock, NodeState, STALE_NODE_MESSAGE, SwarmNode, SwarmStatus, advertise_addr, demote_blocker, friendly_error,
+    is_ghost_of, is_last_manager, is_last_manager_of_others, is_stale_raft_error, join_command, join_target,
+    needs_drain_before_leave, panel_status_from, pins_state, registered_server, stateful_message, valid_label,
     verify_overlay,
 };
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
+use os::docker::core::types::{NodeAvailability, NodeRole};
 use serde_json::json;
 
 async fn owner_and_stranger() -> laravel::Result<(User, User)> {
@@ -515,6 +518,236 @@ async fn the_all_view_lists_each_cluster_once_through_an_online_manager(app: App
         .assert_inertia()
         .equals("allServers", false)
         .equals("clusters", json!([]));
+
+    Ok(())
+}
+
+fn swarm_node(id: &str, hostname: &str, addr: &str) -> SwarmNode {
+    SwarmNode {
+        id: id.to_string(),
+        hostname: hostname.to_string(),
+        role: NodeRole::Worker,
+        availability: NodeAvailability::Active,
+        status: NodeState::Ready,
+        addr: addr.to_string(),
+        leader: false,
+        reachability: None,
+        engine_version: String::new(),
+        labels: Default::default(),
+        current: false,
+    }
+}
+
+#[laravel::test]
+async fn an_online_node_is_matched_to_its_registered_server(_app: Application) -> laravel::Result<()> {
+    let (owner, _) = owner_and_stranger().await?;
+    let by_addr = create!(Server {
+        user_id: owner.id,
+        name: "a",
+        host: "10.0.0.41"
+    })
+    .await?;
+    let by_ip = create!(Server {
+        user_id: owner.id,
+        name: "b",
+        host: "vps.example.com"
+    })
+    .await?;
+    let mut by_ip = by_ip;
+    update!(by_ip {
+        public_ip: Some("203.0.113.7")
+    })
+    .await?;
+    let mut linked = create!(Server {
+        user_id: owner.id,
+        name: "c",
+        host: "10.0.0.43"
+    })
+    .await?;
+    update!(linked {
+        swarm_node_id: Some("nodec")
+    })
+    .await?;
+    let servers = vec![by_addr.clone(), by_ip.clone(), linked.clone()];
+
+    assert_eq!(
+        registered_server(&servers, &swarm_node("x1", "h1", "10.0.0.41")).map(|s| s.id),
+        Some(by_addr.id)
+    );
+    assert_eq!(
+        registered_server(&servers, &swarm_node("x2", "h2", "203.0.113.7")).map(|s| s.id),
+        Some(by_ip.id)
+    );
+    assert_eq!(
+        registered_server(&servers, &swarm_node("nodec", "h3", "192.0.2.1")).map(|s| s.id),
+        Some(linked.id)
+    );
+    assert!(registered_server(&servers, &swarm_node("x4", "h4", "192.0.2.9")).is_none());
+    assert!(registered_server(&servers, &swarm_node("x5", "h5", "")).is_none());
+
+    Ok(())
+}
+
+fn manager_node(id: &str, leader: bool) -> SwarmNode {
+    SwarmNode {
+        role: NodeRole::Manager,
+        leader,
+        ..swarm_node(id, id, "")
+    }
+}
+
+#[test]
+fn a_one_node_cluster_leader_can_be_removed() {
+    let leader = manager_node("a", true);
+    assert!(!is_last_manager_of_others(std::slice::from_ref(&leader), &leader));
+}
+
+#[test]
+fn a_leader_can_be_removed_while_another_manager_exists() {
+    let leader = manager_node("a", true);
+    let listed = vec![leader.clone(), manager_node("b", false), swarm_node("w", "w", "")];
+    assert!(!is_last_manager_of_others(&listed, &leader));
+}
+
+#[test]
+fn the_last_manager_cannot_be_removed_while_workers_remain() {
+    let leader = manager_node("a", true);
+    let listed = vec![leader.clone(), swarm_node("w", "w", "")];
+    assert!(is_last_manager_of_others(&listed, &leader));
+    assert!(!is_last_manager_of_others(&listed, &listed[1]));
+}
+
+#[test]
+fn common_swarm_errors_read_as_plain_english() {
+    use app::services::swarm::friendly_error;
+
+    for (raw, expected) in [
+        (
+            "dial tcp 10.0.0.2:2377: connect: connection refused",
+            "Could not reach the other server",
+        ),
+        ("Error response from daemon: rpc error: no quorum", "lost quorum"),
+        ("This node is already part of a swarm", "already part of a Swarm"),
+        ("node abc is not down and can't be removed", "still connected"),
+    ] {
+        assert!(friendly_error(raw).contains(expected), "{raw}");
+    }
+    assert_eq!(friendly_error("something else"), "something else");
+}
+
+#[test]
+fn a_raft_membership_error_triggers_the_reattach_and_reads_as_plain_english() {
+    let raw =
+        "Error response from daemon: rpc error: code = FailedPrecondition desc = can't find manager in raft memberlist";
+    assert!(is_stale_raft_error(raw));
+    // The same error after `friendly_error` has already reworded it.
+    assert!(is_stale_raft_error(&friendly_error(raw)));
+    assert!(!is_stale_raft_error("node abc is not down and can't be removed"));
+    assert!(!is_stale_raft_error("rpc error: no quorum"));
+
+    let friendly = friendly_error(raw);
+    assert!(friendly.contains("lost track of this node"));
+    assert!(!friendly.contains("raft"));
+    assert!(!STALE_NODE_MESSAGE.to_lowercase().contains("raft"));
+}
+
+fn reachable_manager(id: &str) -> SwarmNode {
+    SwarmNode {
+        reachability: Some("reachable".to_string()),
+        ..manager_node(id, false)
+    }
+}
+
+#[test]
+fn a_manager_cannot_step_down_when_the_other_manager_is_unreachable() {
+    let target = reachable_manager("a");
+    let unreachable = SwarmNode {
+        reachability: Some("unreachable".to_string()),
+        ..manager_node("b", false)
+    };
+    let down = SwarmNode {
+        status: NodeState::Down,
+        ..reachable_manager("c")
+    };
+    let listed = vec![target.clone(), unreachable, down, swarm_node("w", "w", "")];
+    assert_eq!(
+        demote_blocker(&listed, &target, false),
+        Some(DemoteBlock::NoReachableManager)
+    );
+
+    let healthy = vec![target.clone(), reachable_manager("b")];
+    assert_eq!(demote_blocker(&healthy, &target, false), None);
+}
+
+#[test]
+fn the_manager_running_the_panel_cannot_step_down() {
+    let target = reachable_manager("a");
+    let listed = vec![target.clone(), reachable_manager("b")];
+    assert_eq!(demote_blocker(&listed, &target, true), Some(DemoteBlock::HostsPanel));
+    assert_eq!(demote_blocker(&listed, &target, false), None);
+}
+
+#[test]
+fn promoting_a_worker_is_never_blocked() {
+    let worker = swarm_node("w", "w", "");
+    assert_eq!(demote_blocker(std::slice::from_ref(&worker), &worker, true), None);
+}
+
+#[test]
+fn a_node_with_running_tasks_is_drained_before_swarm_leave_force() {
+    assert!(needs_drain_before_leave(1));
+    assert!(!needs_drain_before_leave(0));
+}
+
+#[test]
+fn services_with_local_data_or_a_pin_block_the_leave_fallback() {
+    let db = json!({"Spec": {"TaskTemplate": {"ContainerSpec": {"Mounts": [{"Type": "volume", "Source": "pg"}]}}}});
+    let bind = json!({"Spec": {"TaskTemplate": {"ContainerSpec": {"Mounts": [{"Type": "bind"}]}}}});
+    let traefik = json!({"Spec": {"TaskTemplate": {"Placement": {"Constraints": ["node.role == manager"]}}}});
+    let pinned = json!({"Spec": {"TaskTemplate": {"Placement": {"Constraints": ["node.hostname==db1"]}}}});
+    for service in [db, bind, traefik, pinned] {
+        assert!(pins_state(&service));
+    }
+    assert!(stateful_message(&["pg".to_string()]).contains("pg"));
+}
+
+#[test]
+fn stateless_services_do_not_block_the_leave_fallback() {
+    let web = json!({"Spec": {"TaskTemplate": {
+        "ContainerSpec": {"Mounts": [{"Type": "tmpfs"}]},
+        "Placement": {"Constraints": ["node.role!=manager"]}
+    }}});
+    assert!(!pins_state(&web));
+    assert!(!pins_state(&json!({"Spec": {"TaskTemplate": {}}})));
+}
+
+#[test]
+fn promote_and_demote_stay_allowed_for_a_healthy_cluster() {
+    let target = reachable_manager("m1");
+    let listed = vec![target.clone(), reachable_manager("m2")];
+    assert_eq!(demote_blocker(&listed, &target, false), None);
+}
+
+#[laravel::test]
+async fn only_a_down_node_of_the_same_machine_is_a_ghost(_app: Application) -> laravel::Result<()> {
+    let (owner, _) = owner_and_stranger().await?;
+    let server = create!(Server {
+        user_id: owner.id,
+        name: "localhost",
+        host: "10.0.0.50"
+    })
+    .await?;
+
+    let mut down = swarm_node("old", "other", "10.0.0.50");
+    down.status = NodeState::Down;
+    assert!(is_ghost_of(&server, &down));
+
+    let ready = swarm_node("live", "other", "10.0.0.50");
+    assert!(!is_ghost_of(&server, &ready));
+
+    let mut stranger = swarm_node("x", "x", "10.0.0.99");
+    stranger.status = NodeState::Down;
+    assert!(!is_ghost_of(&server, &stranger));
 
     Ok(())
 }

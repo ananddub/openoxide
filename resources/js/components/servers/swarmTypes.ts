@@ -44,10 +44,32 @@ export interface NodeChange {
     remove_labels?: string[];
 }
 
+/** A registered server that is not part of any Swarm cluster. */
+export interface StandaloneServer {
+    id: number;
+    name: string;
+    host: string;
+    public_ip?: string | null;
+    os_info?: string | null;
+}
+
+export interface JoinRequest {
+    server: StandaloneServer;
+    managerId?: number;
+    role?: 'worker' | 'manager';
+}
+
+export interface MoveRequest extends JoinRequest {
+    managerId: number;
+    role: 'worker' | 'manager';
+    clusterName: string;
+}
+
 export interface SwarmManagerServer {
     id: number;
     name: string;
     host: string;
+    os_info?: string | null;
 }
 
 /** Node labels are matched by placement constraints; the daemon reserves its own prefixes. */

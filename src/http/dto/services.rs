@@ -2,7 +2,7 @@ use laravel::validation::{Field, RuleError, Sometimes, ValidationRule};
 use serde::Serialize;
 
 use crate::http::dto::schedules::{CronExpression, TimeZoneName};
-use crate::models::{DeployMode, Schedule, ScheduleShell, Service, ServiceKind, ServiceStatus};
+use crate::models::{CertificateType, DeployMode, Schedule, ScheduleShell, Service, ServiceKind, ServiceStatus};
 use crate::services::routing::valid_host;
 use crate::services::topology::EdgeKind;
 
@@ -14,8 +14,8 @@ fn default_path() -> String {
     "/".to_string()
 }
 
-fn default_cert_type() -> String {
-    "letsencrypt".to_string()
+fn default_cert_type() -> CertificateType {
+    CertificateType::LetsEncrypt
 }
 
 fn default_true() -> bool {
@@ -277,7 +277,7 @@ pub struct SaveServiceDomain {
     #[serde(default)]
     pub https: bool,
     #[serde(default = "default_cert_type")]
-    pub certificate_type: String,
+    pub certificate_type: CertificateType,
     #[serde(default)]
     pub strip_path: bool,
     pub internal_path: Option<String>,

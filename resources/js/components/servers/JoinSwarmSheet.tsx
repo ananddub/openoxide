@@ -1,6 +1,7 @@
-import { useHttp } from '@inertiajs/react';
-import { Loader2, Server as ServerIcon, XCircle } from 'lucide-react';
+import { router, useHttp } from '@inertiajs/react';
+import { Loader2, XCircle } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { OsLogo } from '../OsLogo';
 import { errorMessage } from '../../lib/errorMessage';
 import { toast } from '../../lib/toast';
 import { Button } from '../ui/button';
@@ -10,6 +11,19 @@ import { SearchSelect } from '../ui/search-select';
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '../ui/sheet';
 import type { SwarmManagerServer } from './swarmTypes';
 
+function serverOption(server: SwarmManagerServer) {
+    return {
+        value: String(server.id),
+        label: server.name,
+        detail: server.host,
+        icon: (
+            <span className="inline-flex shrink-0 *:size-4 *:border-0 *:bg-transparent [&_img]:size-4 [&_svg]:size-4">
+                <OsLogo osInfo={server.os_info} />
+            </span>
+        ),
+    };
+}
+
 interface JoinResponse {
     warnings?: string[];
 }
@@ -18,14 +32,21 @@ interface JoinResponse {
 export function JoinSwarmSheet({
     serverId,
     serverName,
+    candidates,
     managers,
+    initialManagerId,
+    initialRole = 'worker',
     open,
     onClose,
     onJoined,
 }: {
-    serverId: number;
-    serverName: string;
+    /** Fixed server to add; leave unset together with `candidates` to let the user pick one. */
+    serverId?: number;
+    serverName?: string;
+    candidates?: SwarmManagerServer[];
     managers: SwarmManagerServer[];
+    initialManagerId?: number;
+    initialRole?: 'worker' | 'manager';
     open: boolean;
     onClose: () => void;
     onJoined: () => void;
@@ -35,24 +56,32 @@ export function JoinSwarmSheet({
         role: 'worker',
     });
     const [error, setError] = useState<string | null>(null);
+    const [picked, setPicked] = useState<number | null>(null);
+    const targetId = serverId ?? picked;
+    const targetName = serverName ?? candidates?.find((item) => item.id === targetId)?.name ?? 'Server';
+    const choices = managers.filter((manager) => manager.id !== targetId);
 
     useEffect(() => {
         if (!open) return;
         setError(null);
+        const firstTarget = serverId ?? candidates?.[0]?.id ?? null;
+        setPicked(firstTarget);
         http.setData({
-            manager_server_id: managers[0]?.id ?? null,
-            role: 'worker',
+            manager_server_id: initialManagerId ?? managers.find((manager) => manager.id !== firstTarget)?.id ?? null,
+            role: initialRole,
         });
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [open]);
 
     const join = () => {
+        if (targetId === null) return;
         setError(null);
-        http.post(`/servers/${serverId}/swarm/joins`, {
+        http.post(`/servers/${targetId}/swarm/joins`, {
             onSuccess: (response: unknown) => {
                 const warnings = (response as JoinResponse).warnings ?? [];
-                toast.success([`${serverName} joined the Swarm.`, ...warnings].join(' '));
+                toast.success([`${targetName} joined the Swarm.`, ...warnings].join(' '));
                 onJoined();
+                router.reload({ only: ['servers', 'clusters'] });
                 onClose();
             },
             onHttpException: (response) => setError(errorMessage(response.data) ?? 'Could not join the Swarm.'),
@@ -63,34 +92,58 @@ export function JoinSwarmSheet({
         <Sheet open={open} onOpenChange={(next) => !next && onClose()}>
             <SheetContent side="right">
                 <SheetHeader>
-                    <SheetTitle className="pr-8">Join a Swarm</SheetTitle>
+                    <SheetTitle className="pr-8">Add server to cluster</SheetTitle>
                     <SheetDescription>
-                        {serverName} joins the cluster of another server. The manager must be reachable on 2377/tcp,
-                        7946/tcp+udp and 4789/udp.
+                        {serverId === undefined
+                            ? 'Pick a server and the cluster it should join.'
+                            : `${targetName} joins another server's cluster.`}{' '}
+                        If it already runs an empty Swarm, that is replaced automatically.
                     </SheetDescription>
                 </SheetHeader>
                 <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-6 py-6">
-                    {managers.length === 0 ? (
+                    {choices.length === 0 ? (
                         <p className="rounded-lg border border-border bg-secondary/40 p-4 text-xs text-muted-foreground">
-                            None of your other servers is a Swarm manager yet. Initialize a Swarm on one first.
+                            No cluster to join yet. Click Init Swarm on one of your servers first, then add the others.
                         </p>
                     ) : (
                         <>
-                            <Field label="Manager server">
+                            {serverId === undefined && (
+                                <Field label="Server to add">
+                                    <SearchSelect
+                                        aria-label="Server to add"
+                                        placeholder="Choose a server"
+                                        searchable
+                                        searchPlaceholder="Search servers..."
+                                        value={String(targetId ?? '')}
+                                        options={(candidates ?? []).map(serverOption)}
+                                        onValueChange={(value) => {
+                                            const next = Number(value);
+                                            setPicked(next);
+                                            if (http.data.manager_server_id === next)
+                                                http.setData(
+                                                    'manager_server_id',
+                                                    managers.find((manager) => manager.id !== next)?.id ?? null,
+                                                );
+                                        }}
+                                    />
+                                </Field>
+                            )}
+                            <Field label="Join cluster of">
                                 <SearchSelect
                                     aria-label="Manager server"
                                     placeholder="Choose a manager"
+                                    searchable
+                                    searchPlaceholder="Search managers..."
+                                    disabled={initialManagerId !== undefined}
                                     value={String(http.data.manager_server_id ?? '')}
-                                    options={managers.map((manager) => ({
-                                        value: String(manager.id),
-                                        label: manager.name,
-                                        detail: manager.host,
-                                        icon: <ServerIcon className="text-muted-foreground" />,
-                                    }))}
+                                    options={choices.map(serverOption)}
                                     onValueChange={(value) => http.setData('manager_server_id', Number(value))}
                                 />
                             </Field>
-                            <Field label="Role" hint="Managers also take part in cluster decisions.">
+                            <Field
+                                label="Role"
+                                hint="Worker runs apps. Manager also runs the cluster; most servers should be workers."
+                            >
                                 <SearchSelect
                                     aria-label="Role"
                                     value={http.data.role}
@@ -114,11 +167,11 @@ export function JoinSwarmSheet({
                     <Button
                         type="button"
                         className="h-10 px-5"
-                        disabled={http.processing || http.data.manager_server_id === null}
+                        disabled={http.processing || http.data.manager_server_id === null || targetId === null}
                         onClick={join}
                     >
                         {http.processing && <Loader2 className="size-3.5 animate-spin" />}
-                        Join Swarm
+                        Add server
                     </Button>
                 </SheetFooter>
             </SheetContent>

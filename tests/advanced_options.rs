@@ -1,5 +1,6 @@
 use app::jobs::SyncRoutes;
 use app::jobs::deploy_service::{DeployPlan, plan_deploy};
+use app::models::CertificateType;
 use app::models::{
     Project, Server, Service, ServiceDomain, ServiceKind, ServiceMount, ServicePort, ServiceRedirect, ServiceSecurity,
     User, VaultProvider,
@@ -210,7 +211,7 @@ async fn basic_auth_and_redirects_are_saved_and_routed(app: Application) -> lara
         path: "/",
         port: 3000,
         https: false,
-        certificate_type: "none",
+        certificate_type: CertificateType::None,
         strip_path: false,
     })
     .await?;

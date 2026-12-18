@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use os::OsCli;
 use os::docker::DockerCli;
+use os::docker::core::types::NodeRole;
 use os::docker::core::{Mount, Port};
 use os::docker::handles::RestartPolicy;
 use os::docker::query::filter::{ContainerFilter, TaskDesiredState, TaskFilter};
@@ -817,9 +818,9 @@ async fn edge_labelled(docker: &DockerCli, status: &swarm::SwarmStatus) -> bool 
     swarm::nodes(docker, status.node_id.as_deref())
         .await
         .is_ok_and(|nodes| {
-            nodes
-                .iter()
-                .any(|node| node.role == "manager" && node.labels.get(EDGE_NODE_LABEL).is_some_and(|v| v == "true"))
+            nodes.iter().any(|node| {
+                node.role == NodeRole::Manager && node.labels.get(EDGE_NODE_LABEL).is_some_and(|v| v == "true")
+            })
         })
 }
 

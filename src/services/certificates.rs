@@ -4,6 +4,7 @@ use cronexpr::jiff;
 use laravel::time::Timestamp;
 use os::OsCli;
 use os::file::FileMode;
+use platform::utils::traefik::dynamic::DynamicConfig;
 use rcgen::{CertificateParams, KeyPair, date_time_ymd};
 use rustls::crypto::ring::sign::any_supported_type;
 use rustls::pki_types::pem::PemObject;
@@ -119,7 +120,10 @@ pub fn certificate_dir(certificate_id: u64, certificate_path: &str) -> Result<St
 /// The Traefik file-provider entry for an installed pair, as the proxy container sees its paths.
 pub fn tls_config(certificate_dir: &str) -> String {
     let dir = format!("{TRAEFIK_CONTAINER_DIR}/certs/{certificate_dir}");
-    format!("tls:\n  certificates:\n    - certFile: {dir}/fullchain.pem\n      keyFile: {dir}/privkey.pem\n")
+    DynamicConfig::new()
+        .certificate(format!("{dir}/fullchain.pem"), format!("{dir}/privkey.pem"))
+        .render()
+        .expect("a config with a certificate is never empty")
 }
 
 /// Checks the pair on the server, writes it and points Traefik at it. Traefik reloads by itself.

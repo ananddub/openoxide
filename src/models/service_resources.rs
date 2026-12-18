@@ -1,10 +1,22 @@
 use laravel::auth::policy;
 use laravel::crypt::Encrypted;
 use laravel::model::{BelongsTo, model};
+use laravel::prelude::*;
 use laravel::time::Timestamp;
+use serde::{Deserialize, Serialize};
 
 use crate::jobs::BackupOperation;
 use crate::models::{Destination, ScheduleStatus, Service, User};
+
+/// How a domain's HTTPS certificate is obtained.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "lowercase")]
+pub enum CertificateType {
+    None,
+    #[default]
+    LetsEncrypt,
+    Custom,
+}
 
 #[model]
 pub struct ServiceDomain {
@@ -18,7 +30,7 @@ pub struct ServiceDomain {
     #[default]
     pub https: bool,
     #[default]
-    pub certificate_type: String,
+    pub certificate_type: CertificateType,
     #[default]
     pub strip_path: bool,
     pub internal_path: Option<String>,

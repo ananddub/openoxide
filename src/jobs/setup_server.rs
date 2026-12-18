@@ -173,9 +173,17 @@ pub fn agent_note(installed: Option<&str>, connected: bool) -> String {
     }
 }
 
-/// Starts a one-node Swarm and the shared overlay network. Failure is only a warning: a standalone
-/// Docker host deploys everything except Swarm stacks.
+/// Starts a one-node Swarm and the shared overlay network on the panel's own host. Remote servers stay
+/// standalone Docker hosts so they can be initialized or joined to a cluster in one click later.
+/// Failure is only a warning: a standalone Docker host deploys everything except Swarm stacks.
 pub async fn ensure_swarm(server: &Server, setup: &mut ServerSetup, output: &mut String) -> laravel::Result<()> {
+    if server.is_local != Some(true) {
+        output.push_str(
+            "==> Swarm left off: this is a standalone Docker host. Init or join a Swarm from the Swarm page.\n",
+        );
+        save_output(setup, output).await?;
+        return Ok(());
+    }
     output.push_str("==> Checking Docker Swarm...\n");
     let outcome = tokio::time::timeout(SWARM_WAIT, swarm::ensure_cluster(server))
         .await

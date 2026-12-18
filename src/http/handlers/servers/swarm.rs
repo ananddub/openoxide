@@ -73,10 +73,17 @@ pub async fn destroy(
             "This is the last manager and Swarm stacks are still running. Remove them first, or leave with force.",
         ));
     }
+    let survivor = swarm::surviving_manager(&server).await;
+    if let (Some((_, survivor)), Some(node_id), true) = (&survivor, status.node_id.as_deref(), status.manager) {
+        swarm::demote_leaving(survivor, node_id).await;
+    }
     // Docker only lets a manager leave when forced; the panel's own guard above is the safety net.
     swarm::leave(&docker, force || status.manager)
         .await
         .map_err(remote_failed)?;
+    if let (Some((_, survivor)), Some(node_id)) = (&survivor, status.node_id.as_deref()) {
+        swarm::forget_left_node(survivor, node_id).await;
+    }
     audit(&user, &server, "server.swarm_left").await;
 
     overview(&mut server).await

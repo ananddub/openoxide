@@ -5,10 +5,15 @@ use std::time::Duration;
 
 use builder::utils::builder::shared::traefik::to_punycode;
 use os::exec::ExecError;
+use platform::utils::traefik::dynamic::{DynamicConfig, DynamicRouter, RouterTls};
+use platform::utils::traefik::entrypoint::{Entrypoint, Scheme};
+use platform::utils::traefik::middleware::Middleware;
 use platform::utils::traefik::rule::Rule;
-use serde_json::{Map, Value, json};
+use platform::utils::traefik::tls::CertResolver;
 
-use crate::models::{ProxyMode, Server, Service, ServiceDomain, ServiceKind, ServiceRedirect, ServiceSecurity};
+use crate::models::{
+    CertificateType, ProxyMode, Server, Service, ServiceDomain, ServiceKind, ServiceRedirect, ServiceSecurity,
+};
 use crate::services::agent::types::{SWARM_NETWORK, TRAEFIK_CONTAINER, TRAEFIK_NETWORK};
 use crate::services::deploy::{compose_plan, container_name, stack_containers, stack_services};
 use crate::services::proxy;
@@ -55,25 +60,21 @@ pub struct Access<'a> {
 }
 
 impl Access<'_> {
-    fn middlewares(&self, service_id: u64) -> Vec<(String, Value)> {
+    fn middlewares(&self, service_id: u64) -> Vec<Middleware> {
         let prefix = container_name(service_id);
-        let auth = (!self.users.is_empty()).then(|| {
-            let users: Vec<String> = self
+        let auth = (!self.users.is_empty()).then(|| Middleware::BasicAuth {
+            name: format!("{prefix}-auth"),
+            users: self
                 .users
                 .iter()
-                .map(|user| format!("{}:{}", user.username, user.password_hash))
-                .collect();
-            (format!("{prefix}-auth"), json!({ "basicAuth": { "users": users } }))
+                .map(|user| (user.username.clone(), user.password_hash.clone()))
+                .collect(),
         });
-        let redirects = self.redirects.iter().map(|redirect| {
-            (
-                format!("{prefix}-redirect-{}", redirect.id),
-                json!({ "redirectRegex": {
-                    "regex": redirect.regex,
-                    "replacement": redirect.replacement,
-                    "permanent": redirect.permanent,
-                } }),
-            )
+        let redirects = self.redirects.iter().map(|redirect| Middleware::RedirectRegex {
+            name: format!("{prefix}-redirect-{}", redirect.id),
+            regex: redirect.regex.clone(),
+            replacement: redirect.replacement.clone(),
+            permanent: redirect.permanent,
         });
         auth.into_iter().chain(redirects).collect()
     }
@@ -82,7 +83,7 @@ impl Access<'_> {
 /// The file for the domains paired with the container each one reaches. Domains whose host or path
 /// cannot be written into a rule are left out; `None` when nothing remains.
 pub fn render(service_id: u64, routes: &[(&ServiceDomain, String)], access: &Access<'_>) -> Option<String> {
-    let (mut routers, mut services, mut middlewares) = (Map::new(), Map::new(), Map::new());
+    let mut config = DynamicConfig::new();
 
     for (domain, upstream) in routes {
         let path = match domain.path.trim() {
@@ -99,76 +100,74 @@ pub fn render(service_id: u64, routes: &[(&ServiceDomain, String)], access: &Acc
         }
 
         let mut chain: Vec<String> = Vec::new();
-        for (middleware, definition) in access.middlewares(service_id) {
-            chain.push(middleware.clone());
-            middlewares.insert(middleware, definition);
+        for middleware in access.middlewares(service_id) {
+            chain.push(middleware.reference());
+            config.add_middleware(&middleware);
         }
         let entrypoint = domain.custom_entrypoint.as_deref().filter(|name| !name.is_empty());
-        let mut router = json!({
-            "rule": rule.to_string(),
-            "service": name,
-            "entryPoints": [entrypoint.unwrap_or(if domain.https { "websecure" } else { "web" })],
-        });
+        let listen = match entrypoint {
+            Some(name) => Entrypoint::custom(name),
+            None if domain.https => Entrypoint::WebSecure,
+            None => Entrypoint::Web,
+        };
+        let mut router = DynamicRouter::new(&rule, &name).entrypoint(listen);
         if domain.strip_path && path != "/" {
-            let strip = format!("{name}-strip");
-            middlewares.insert(strip.clone(), json!({ "stripPrefix": { "prefixes": [path] } }));
-            chain.push(strip);
+            let strip = Middleware::StripPrefix {
+                name: format!("{name}-strip"),
+                prefixes: vec![path.to_string()],
+            };
+            chain.push(strip.reference());
+            config.add_middleware(&strip);
         }
         if let Some(internal) = domain.internal_path.as_deref().and_then(internal_prefix)
             && valid_path(&internal)
         {
-            let prefix = format!("{name}-prefix");
-            middlewares.insert(prefix.clone(), json!({ "addPrefix": { "prefix": internal } }));
-            chain.push(prefix);
+            let prefix = Middleware::AddPrefix {
+                name: format!("{name}-prefix"),
+                prefix: internal,
+            };
+            chain.push(prefix.reference());
+            config.add_middleware(&prefix);
         }
         let custom = domain.middlewares.as_deref().unwrap_or_default();
         chain.extend(custom.split(',').filter(|name| !name.is_empty()).map(str::to_string));
-        if !chain.is_empty() {
-            router["middlewares"] = json!(chain);
-        }
+        router = router.middlewares(chain);
         if domain.https {
-            router["tls"] = match domain.certificate_type.to_ascii_lowercase().as_str() {
-                "letsencrypt" => json!({ "certResolver": "letsencrypt" }),
-                "custom" => match domain.custom_cert_resolver.as_deref() {
-                    Some(resolver) if !resolver.is_empty() => json!({ "certResolver": resolver }),
-                    _ => json!({}),
+            router = router.tls(match domain.certificate_type {
+                CertificateType::LetsEncrypt => RouterTls::CertResolver(CertResolver::LetsEncrypt),
+                CertificateType::Custom => match domain.custom_cert_resolver.as_deref() {
+                    Some(resolver) if !resolver.is_empty() => {
+                        RouterTls::CertResolver(CertResolver::Custom(resolver.into()))
+                    }
+                    _ => RouterTls::Default,
                 },
-                _ => json!({}),
-            };
+                CertificateType::None => RouterTls::Default,
+            });
         }
         // A custom entrypoint is the only one the domain listens on, so there is nothing to redirect.
         if domain.https && entrypoint.is_none() {
-            let redirect = format!("{name}-https");
-            middlewares.insert(redirect.clone(), json!({ "redirectScheme": { "scheme": "https" } }));
+            let redirect = Middleware::RedirectScheme {
+                name: format!("{name}-https"),
+                scheme: Scheme::Https,
+                permanent: false,
+            };
+            config.add_middleware(&redirect);
             // HTTP-01 validation must reach Traefik's challenge handler over plain HTTP.
             let redirect_rule = rule
                 .clone()
                 .and(Rule::path_prefix("/.well-known/acme-challenge/").negate());
-            routers.insert(
-                redirect.clone(),
-                json!({
-                    "rule": redirect_rule.to_string(),
-                    "service": name,
-                    "entryPoints": ["web"],
-                    "middlewares": [redirect],
-                }),
+            config.add_router(
+                redirect.reference(),
+                DynamicRouter::new(redirect_rule, &name)
+                    .entrypoint(Entrypoint::Web)
+                    .middleware(redirect.reference()),
             );
         }
-        routers.insert(name.clone(), router);
-        services.insert(
-            name,
-            json!({ "loadBalancer": { "servers": [{ "url": format!("http://{upstream}:{}", domain.port) }] } }),
-        );
+        config.add_router(&name, router);
+        config.add_service(&name, format!("http://{upstream}:{}", domain.port));
     }
 
-    if routers.is_empty() {
-        return None;
-    }
-    let mut http = json!({ "routers": routers, "services": services });
-    if !middlewares.is_empty() {
-        http["middlewares"] = Value::Object(middlewares);
-    }
-    serde_yaml_ng::to_string(&json!({ "http": http })).ok()
+    config.has_routers().then(|| config.render()).flatten()
 }
 
 /// Joins a container to `network`, which it may already be on.
@@ -348,7 +347,7 @@ pub fn proxy_notes(server: &Server, domains: &[ServiceDomain]) -> Vec<String> {
     }
     let wants_acme = domains
         .iter()
-        .any(|domain| domain.https && domain.certificate_type.eq_ignore_ascii_case("letsencrypt"));
+        .any(|domain| domain.https && domain.certificate_type == CertificateType::LetsEncrypt);
     if wants_acme
         && server
             .proxy_acme_email

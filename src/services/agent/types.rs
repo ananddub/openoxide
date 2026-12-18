@@ -1,5 +1,6 @@
 //! Plain data shared by the gRPC session, the proxy service and the panel UI.
 
+use platform::utils::traefik::static_config::{AccessLog, StaticConfig};
 use serde::{Deserialize, Serialize};
 
 pub const TRAEFIK_CONTAINER: &str = "openoxide-traefik";
@@ -15,22 +16,6 @@ pub const TRAEFIK_HOST_DIR: &str = "/var/lib/openoxide/traefik";
 pub const TRAEFIK_CONTAINER_DIR: &str = "/etc/traefik";
 /// The access log as the host and panel see it; `ACCESS_LOG` writes it from inside the container.
 pub const TRAEFIK_ACCESS_LOG: &str = "/var/lib/openoxide/traefik/logs/access.log";
-
-const ACCESS_LOG: &str = r#"accessLog:
-  filePath: "/etc/traefik/logs/access.log"
-  format: json
-  bufferingSize: 100
-  fields:
-    defaultMode: keep
-    headers:
-      defaultMode: drop
-      names:
-        User-Agent: keep
-        Referer: keep
-        CF-IPCountry: keep
-        X-Forwarded-For: keep
-        X-Real-Ip: keep
-"#;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Metrics {
@@ -112,57 +97,36 @@ pub fn render_traefik_config(
     http_redirect: bool,
     swarm: bool,
 ) -> String {
-    static_config(ACCESS_LOG, acme_email, https_enabled, http_redirect, swarm)
+    static_config(
+        AccessLog::JsonFile(format!("{TRAEFIK_CONTAINER_DIR}/logs/access.log")),
+        acme_email,
+        https_enabled,
+        http_redirect,
+        swarm,
+    )
 }
 
 /// What this panel generated before analytics: requests went to stdout in the common format.
 pub fn render_legacy_traefik_config(acme_email: Option<&str>, https_enabled: bool, http_redirect: bool) -> String {
-    static_config("accessLog: {}\n", acme_email, https_enabled, http_redirect, false)
+    static_config(AccessLog::Stdout, acme_email, https_enabled, http_redirect, false)
 }
 
 fn static_config(
-    access_log: &str,
+    access_log: AccessLog,
     acme_email: Option<&str>,
     https_enabled: bool,
     http_redirect: bool,
     swarm: bool,
 ) -> String {
-    let email = acme_email.map(str::trim).filter(|s| !s.is_empty());
-    let mut out = format!(
-        "api:\n  dashboard: false\n\nlog:\n  level: INFO\n\n{access_log}\nentryPoints:\n  web:\n    address: \":80\"\n"
-    );
-
-    if https_enabled && http_redirect {
-        out.push_str(
-            "    http:\n      redirections:\n        entryPoint:\n          to: websecure\n          scheme: https\n",
-        );
-    }
-
-    if https_enabled {
-        out.push_str("  websecure:\n    address: \":443\"\n");
-    }
-
-    out.push_str(
-        "\nproviders:\n  docker:\n    endpoint: \"unix:///var/run/docker.sock\"\n    exposedByDefault: false\n    network: \"openoxide\"\n  file:\n    directory: \"/etc/traefik/dynamic\"\n    watch: true\n",
-    );
-
+    let mut config = StaticConfig::new(TRAEFIK_NETWORK, format!("{TRAEFIK_CONTAINER_DIR}/dynamic"))
+        .access_log(access_log)
+        .https(https_enabled)
+        .redirect_to_https(http_redirect)
+        .lets_encrypt(acme_email, format!("{TRAEFIK_CONTAINER_DIR}/acme.json"));
     if swarm {
-        out.push_str(&format!(
-            "  swarm:\n    endpoint: \"unix:///var/run/docker.sock\"\n    exposedByDefault: false\n    network: \"{SWARM_NETWORK}\"\n    watch: true\n"
-        ));
+        config = config.swarm_provider(SWARM_NETWORK);
     }
-
-    if https_enabled {
-        // Let's Encrypt works without an email, so the resolver must exist or HTTPS domains fall back to the default cert.
-        let email_line = email
-            .map(|email| format!("      email: \"{email}\"\n"))
-            .unwrap_or_default();
-        out.push_str(&format!(
-            "\ncertificatesResolvers:\n  letsencrypt:\n    acme:\n{email_line}      storage: \"/etc/traefik/acme.json\"\n      httpChallenge:\n        entryPoint: web\n"
-        ));
-    }
-
-    out
+    config.render()
 }
 
 /// Parses `docker ps --filter label=traefik.enable=true --format "{{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Labels}}"` lines.

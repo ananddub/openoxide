@@ -1,5 +1,6 @@
 use app::jobs::deploy_service::{ComposeSource, DeployPlan, plan_deploy};
 use app::jobs::{DeployService, SyncRoutes};
+use app::models::CertificateType;
 use app::models::{
     AgentCommand, AgentCommandStatus, AgentStatus, Deployment, DeploymentStatus, GitProvider, Project, Server, Service,
     ServiceDomain, ServiceKind, User,
@@ -58,7 +59,7 @@ async fn domain(service: &Service, service_name: Option<&str>) -> laravel::Resul
         path: "/api",
         port: 8080,
         https: true,
-        certificate_type: "letsencrypt",
+        certificate_type: CertificateType::LetsEncrypt,
         strip_path: true,
         service_name: service_name,
     })
@@ -167,7 +168,7 @@ async fn https_redirect_router_leaves_acme_http_challenge_alone(_app: Applicatio
 async fn custom_resolver_entrypoint_and_middlewares_reach_the_router(_app: Application) -> laravel::Result<()> {
     let (_, service) = live_service(ServiceKind::App).await?;
     let mut domain = domain(&service, None).await?;
-    domain.certificate_type = "custom".to_string();
+    domain.certificate_type = CertificateType::Custom;
     domain.custom_cert_resolver = Some("myresolver".to_string());
     domain.middlewares = Some("auth@file".to_string());
     let route = |domain: &ServiceDomain| {

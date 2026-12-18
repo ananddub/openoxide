@@ -37,6 +37,7 @@ This is a full-stack Laravel for Rust application with an Inertia + React + Type
 - **SSH-first infrastructure:** All remote server operations must go through the local `os` crate (`crates/os`, powered by `russh`) over SSH — do not introduce standalone remote agents or gRPC layers.
 - **Always follow the typed builder pattern:** For OS, Docker, Git, systemd, file/dir, and build operations, always use the typed builders in `crates/os` (`OsCli`, `sh!`/`ir!()`, typed builders) and `crates/builder`. Never invent raw `cmd(...)`, `sh -c`, or string-interpolated shell commands as a shortcut; if a needed typed builder method is missing from `crates/os` or `crates/builder`, **stop and report the missing builder** instead of assuming or completing it with raw shell strings.
 - **Separate test files (never inline `#[cfg(test)]` in production files):** Never put test cases in the same file as production code. Keep production code in `src/` and all tests in separate test files (e.g. `tests/` integration/unit test files or dedicated `*_test.rs` files).
+- **Type-safe enums/structs for static values (never raw strings):** Never represent static values (entrypoints, schemes, cert resolvers, providers, roles, statuses, log levels, middleware types, etc.) as raw string literals; always model them with typed enums/structs and typed builders.
 
 ## Skills
 
