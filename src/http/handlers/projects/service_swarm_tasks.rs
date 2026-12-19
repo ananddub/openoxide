@@ -9,7 +9,7 @@ use laravel::http::{Json, StatusCode};
 use crate::http::dto::errors::ApiError;
 use crate::http::dto::swarm_settings::SwarmTaskView;
 use crate::http::handlers::projects::services::load_authorized_service;
-use crate::models::{Server, Service, ServicePolicy, User};
+use crate::models::{Server, Service, ServicePolicy, User, Workspace};
 use crate::services::deploy::swarm::rollout::tasks;
 use crate::services::deploy::swarm::stack_name;
 use crate::services::swarm;
@@ -18,12 +18,16 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Panel servers by node hostname, for the nodes of the cluster the tasks run in.
 async fn servers_by_hostname(user: &User, docker: &os::docker::DockerCli) -> HashMap<String, u64> {
+    let Ok(workspace) = Workspace::active(user).await else {
+        return HashMap::new();
+    };
+    let scope = workspace.scope();
     let Ok(nodes) = swarm::nodes(docker, None).await else {
         return HashMap::new();
     };
     let ids: Vec<String> = nodes.iter().map(|node| node.id.clone()).collect();
     let Ok(servers) = Server::query()
-        .filter(Server::user_id.eq(user.id) & Server::swarm_node_id.is_in(&ids))
+        .filter(crate::in_workspace!(Server, scope) & Server::swarm_node_id.is_in(&ids))
         .get()
         .await
     else {

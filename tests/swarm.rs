@@ -1,15 +1,18 @@
 use app::console::queue_swarm_syncs;
-use app::jobs::SyncSwarm;
-use app::models::{Server, ServerStatus, ServerTransport, User};
+use app::events::{SwarmAction, SwarmOperationChanged, SwarmSnapshotsChanged};
+use app::jobs::{RunSwarmOperation, SwarmOperation, SyncSwarm};
+use app::models::{Server, ServerStatus, ServerTransport, SwarmSnapshot, User};
 use app::services::swarm::{
-    DemoteBlock, NodeState, STALE_NODE_MESSAGE, SwarmNode, SwarmStatus, advertise_addr, demote_blocker, friendly_error,
-    is_ghost_of, is_last_manager, is_last_manager_of_others, is_stale_raft_error, join_command, join_target,
-    needs_drain_before_leave, panel_status_from, pins_state, registered_server, stateful_message, valid_label,
-    verify_overlay,
+    DemoteBlock, MoveBlock, NodeChange, NodeState, STALE_NODE_MESSAGE, SwarmNode, SwarmStatus, advertise_addr,
+    demote_blocker, friendly_error, is_ghost_of, is_last_manager, is_last_manager_of_others, is_stale_raft_error,
+    join_command, join_target, move_blocker, needs_drain_before_leave, panel_status_from, pins_state,
+    registered_server, stateful_message, valid_label, verify_overlay,
 };
+use app::services::swarm_snapshots::{self, SyncRequest};
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
-use os::docker::core::types::{NodeAvailability, NodeRole};
+use laravel::{broadcast, queue};
+use os::docker::core::types::{NodeAvailability, NodeRole, SwarmRole};
 use serde_json::json;
 
 async fn owner_and_stranger() -> laravel::Result<(User, User)> {
@@ -115,7 +118,6 @@ async fn an_unreachable_host_is_a_conflict_not_a_crash(app: Application) -> lara
     let server = offline_server(&owner).await?;
     let base = format!("/servers/{}/swarm", server.id);
 
-    app.get(&base).acting_as(&owner).await.assert_conflict();
     app.post(&base)
         .acting_as(&owner)
         .json(json!({}))
@@ -470,6 +472,14 @@ async fn swarm_page_requires_login_and_lists_only_owners_servers(app: Applicatio
     page.assert_inertia()
         .component("Swarm")
         .has_count("servers", 2)
+        .equals("allServers", true)
+        .equals("selectedServerId", json!(null));
+
+    app.get(&format!("/swarm?server={}", manager.id))
+        .acting_as(&owner)
+        .await
+        .assert_inertia()
+        .equals("allServers", false)
         .equals("selectedServerId", manager.id);
 
     Ok(())
@@ -512,7 +522,7 @@ async fn the_all_view_lists_each_cluster_once_through_an_online_manager(app: App
         .equals("clusters.1.server_id", other.id)
         .missing("clusters.2");
 
-    app.get("/swarm")
+    app.get(&format!("/swarm?server={}", other.id))
         .acting_as(&owner)
         .await
         .assert_inertia()
@@ -626,6 +636,10 @@ fn common_swarm_errors_read_as_plain_english() {
             "dial tcp 10.0.0.2:2377: connect: connection refused",
             "Could not reach the other server",
         ),
+        (
+            "manager stopped: can't initialize raft node: could not connect to prospective new cluster member using its advertised address: dial tcp 1.2.3.4:2377: connect: connection refused",
+            "behind NAT",
+        ),
         ("Error response from daemon: rpc error: no quorum", "lost quorum"),
         ("This node is already part of a swarm", "already part of a Swarm"),
         ("node abc is not down and can't be removed", "still connected"),
@@ -633,6 +647,16 @@ fn common_swarm_errors_read_as_plain_english() {
         assert!(friendly_error(raw).contains(expected), "{raw}");
     }
     assert_eq!(friendly_error("something else"), "something else");
+}
+
+#[test]
+fn an_unreachable_manager_candidate_is_explained_by_name_and_address() {
+    let message = app::services::swarm::unreachable_manager_message("fedora", "115.99.216.68");
+    assert!(
+        message.contains("fedora (115.99.216.68) cannot be a manager"),
+        "{message}"
+    );
+    assert!(message.contains("stays a worker"), "{message}");
 }
 
 #[test]
@@ -729,7 +753,7 @@ fn promote_and_demote_stay_allowed_for_a_healthy_cluster() {
 }
 
 #[laravel::test]
-async fn only_a_down_node_of_the_same_machine_is_a_ghost(_app: Application) -> laravel::Result<()> {
+async fn any_node_of_the_same_machine_is_a_ghost_in_another_cluster(_app: Application) -> laravel::Result<()> {
     let (owner, _) = owner_and_stranger().await?;
     let server = create!(Server {
         user_id: owner.id,
@@ -743,11 +767,316 @@ async fn only_a_down_node_of_the_same_machine_is_a_ghost(_app: Application) -> l
     assert!(is_ghost_of(&server, &down));
 
     let ready = swarm_node("live", "other", "10.0.0.50");
-    assert!(!is_ghost_of(&server, &ready));
+    assert!(is_ghost_of(&server, &ready));
 
     let mut stranger = swarm_node("x", "x", "10.0.0.99");
     stranger.status = NodeState::Down;
     assert!(!is_ghost_of(&server, &stranger));
+
+    Ok(())
+}
+
+#[test]
+fn a_move_is_blocked_by_the_panel_stateful_services_or_no_reschedule_target() {
+    let leaving = swarm_node("a", "a", "10.0.0.1");
+    let alone = [leaving.clone()];
+    let pg = vec!["db_pg".to_string()];
+
+    assert_eq!(move_blocker(&alone, "a", true, &[], 0), Some(MoveBlock::HostsPanel));
+    assert_eq!(
+        move_blocker(&alone, "a", false, &pg, 1),
+        Some(MoveBlock::Stateful(pg.clone()))
+    );
+    assert_eq!(
+        move_blocker(&alone, "a", false, &[], 2),
+        Some(MoveBlock::NowhereToReschedule)
+    );
+    assert_eq!(move_blocker(&alone, "a", false, &[], 0), None);
+
+    let mut drained = swarm_node("b", "b", "10.0.0.2");
+    drained.availability = NodeAvailability::Drain;
+    assert_eq!(
+        move_blocker(&[leaving.clone(), drained], "a", false, &[], 1),
+        Some(MoveBlock::NowhereToReschedule)
+    );
+    let peer = swarm_node("c", "c", "10.0.0.3");
+    assert_eq!(move_blocker(&[leaving, peer], "a", false, &[], 1), None);
+}
+
+#[test]
+fn move_blocks_map_to_conflict_codes_with_plain_messages() {
+    assert_eq!(MoveBlock::LastManager.code(), "swarm_active");
+    assert_eq!(MoveBlock::HostsPanel.code(), "hosts_panel");
+    assert_eq!(MoveBlock::Stateful(vec!["pg".into()]).code(), "stateful_services");
+    assert!(MoveBlock::Stateful(vec!["pg".into()]).message().contains("pg"));
+    assert_eq!(MoveBlock::NowhereToReschedule.code(), "no_reschedule_target");
+    assert!(MoveBlock::HostsPanel.message().contains("panel"));
+}
+
+#[test]
+fn operations_report_the_action_they_perform() {
+    let change = |role| NodeChange {
+        role,
+        ..NodeChange::default()
+    };
+    let update = |role| SwarmOperation::UpdateNode {
+        server_id: 1,
+        node_id: "abc".into(),
+        change: change(role),
+    };
+
+    assert_eq!(update(Some(NodeRole::Manager)).action(), SwarmAction::Promote);
+    assert_eq!(update(Some(NodeRole::Worker)).action(), SwarmAction::Demote);
+    assert_eq!(update(None).action(), SwarmAction::Update);
+    assert_eq!(update(None).node_id(), Some("abc"));
+    assert_eq!(SwarmOperation::Init { server_id: 1 }.action(), SwarmAction::Init);
+    assert_eq!(
+        SwarmOperation::Leave {
+            server_id: 1,
+            force: false
+        }
+        .node_id(),
+        None
+    );
+    for (moving, action) in [(false, SwarmAction::Join), (true, SwarmAction::Move)] {
+        let join = SwarmOperation::Join {
+            server_id: 1,
+            manager_server_id: 2,
+            role: SwarmRole::Worker,
+            moving,
+        };
+        assert_eq!(join.action(), action);
+    }
+}
+
+#[laravel::test]
+async fn queueing_an_operation_broadcasts_it_to_the_owner(_app: Application) -> laravel::Result<()> {
+    let (owner, _) = owner_and_stranger().await?;
+    let queue = queue::fake();
+    let broadcasts = broadcast::fake();
+
+    let operation_id = RunSwarmOperation::enqueue(
+        owner.id,
+        Some("cluster-1".into()),
+        SwarmOperation::Init { server_id: 7 },
+    )
+    .await?;
+
+    queue.assert_pushed_times::<RunSwarmOperation>(1);
+    broadcasts.assert_broadcasted_where::<SwarmOperationChanged>(|event| {
+        event.channels == [format!("private-user.{}", owner.id)]
+            && event.payload["operation_id"] == operation_id.as_str()
+            && event.payload["phase"] == "queued"
+            && event.payload["action"] == "init"
+            && event.payload["server_id"] == 7
+            && event.payload["cluster_id"] == "cluster-1"
+    });
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_failed_operation_broadcasts_why_instead_of_hanging(_app: Application) -> laravel::Result<()> {
+    let (owner, _) = owner_and_stranger().await?;
+    let server = offline_server(&owner).await?;
+    let broadcasts = broadcast::fake();
+
+    RunSwarmOperation {
+        operation_id: "op-1".into(),
+        user_id: owner.id,
+        cluster_id: None,
+        operation: SwarmOperation::Leave {
+            server_id: server.id,
+            force: false,
+        },
+    }
+    .handle()
+    .await?;
+
+    broadcasts.assert_broadcasted_times::<SwarmOperationChanged>(2);
+    broadcasts.assert_broadcasted_where::<SwarmOperationChanged>(|event| {
+        event.payload["operation_id"] == "op-1" && event.payload["phase"] == "started"
+    });
+    broadcasts.assert_broadcasted_where::<SwarmOperationChanged>(|event| {
+        event.payload["phase"] == "failed"
+            && event.payload["action"] == "leave"
+            && event.payload["code"] == "host_unavailable"
+            && event.payload["message"].is_string()
+    });
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_operation_on_a_missing_server_fails_cleanly(_app: Application) -> laravel::Result<()> {
+    let (owner, _) = owner_and_stranger().await?;
+    let broadcasts = broadcast::fake();
+
+    RunSwarmOperation {
+        operation_id: "op-2".into(),
+        user_id: owner.id,
+        cluster_id: None,
+        operation: SwarmOperation::Init { server_id: 999_999 },
+    }
+    .handle()
+    .await?;
+
+    broadcasts.assert_broadcasted_where::<SwarmOperationChanged>(|event| {
+        event.payload["phase"] == "failed" && event.payload["code"] == "invalid_input"
+    });
+
+    Ok(())
+}
+
+fn overview_json() -> String {
+    json!({
+        "status": {
+            "state": "active", "active": true, "manager": true, "node_id": "n1", "node_addr": "10.0.0.30",
+            "nodes": 1, "managers": 1, "cluster_id": "c1", "error": null
+        },
+        "nodes": [],
+        "nodes_error": null,
+        "control_server_id": null
+    })
+    .to_string()
+}
+
+async fn snapshot_aged(server: &Server, seconds: u64) -> laravel::Result<()> {
+    create!(SwarmSnapshot {
+        server_id: server.id,
+        state: Some(overview_json().as_str()),
+        synced_at: Some(app::services::agent::seconds_ago(seconds)),
+    })
+    .await?;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_fresh_snapshot_is_served_without_any_sync(_app: Application) -> laravel::Result<()> {
+    let (owner, _) = owner_and_stranger().await?;
+    let server = offline_server(&owner).await?;
+    snapshot_aged(&server, 5).await?;
+    let queue = laravel::queue::fake();
+
+    for _ in 0..10 {
+        assert_eq!(swarm_snapshots::request(server.id, false).await?, SyncRequest::Fresh);
+    }
+
+    queue.assert_pushed_times::<SyncSwarm>(0);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn concurrent_requests_for_a_stale_snapshot_queue_one_sync(_app: Application) -> laravel::Result<()> {
+    let (owner, _) = owner_and_stranger().await?;
+    let server = offline_server(&owner).await?;
+    snapshot_aged(&server, 300).await?;
+    let queue = laravel::queue::fake();
+
+    assert_eq!(swarm_snapshots::request(server.id, false).await?, SyncRequest::Queued);
+    for _ in 0..9 {
+        assert_eq!(swarm_snapshots::request(server.id, false).await?, SyncRequest::InFlight);
+    }
+    // A manual refresh joins the sync in flight instead of starting another.
+    assert_eq!(swarm_snapshots::request(server.id, true).await?, SyncRequest::InFlight);
+    queue.assert_pushed_times::<SyncSwarm>(1);
+
+    swarm_snapshots::release(server.id).await?;
+    assert_eq!(swarm_snapshots::request(server.id, true).await?, SyncRequest::Queued);
+    queue.assert_pushed_times::<SyncSwarm>(2);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_sync_stores_and_pushes_the_snapshot_and_frees_the_server(_app: Application) -> laravel::Result<()> {
+    let (owner, _) = owner_and_stranger().await?;
+    let server = offline_server(&owner).await?;
+    snapshot_aged(&server, 300).await?;
+    let queue = laravel::queue::fake();
+    let broadcasts = broadcast::fake();
+    swarm_snapshots::request(server.id, false).await?;
+    queue.assert_pushed_times::<SyncSwarm>(1);
+
+    SyncSwarm { server_id: server.id }.handle().await?;
+
+    // The host is unreachable: the last good overview stays, with the reason attached.
+    let row = SwarmSnapshot::query()
+        .filter(SwarmSnapshot::server_id.eq(server.id))
+        .first()
+        .await?
+        .expect("snapshot row");
+    assert!(row.overview().is_some_and(|overview| overview.status.active));
+    assert!(row.error.is_some());
+    assert!(row.sync_until.is_none());
+    broadcasts.assert_broadcasted_where::<SwarmSnapshotsChanged>(|event| {
+        let snapshot = &event.payload["snapshots"][0];
+        event.payload["snapshots"].as_array().is_some_and(|all| all.len() == 1)
+            && snapshot["server_id"] == server.id
+            && snapshot["overview"]["status"]["active"] == true
+            && event.payload["servers"]
+                .as_array()
+                .is_some_and(|all| all.iter().any(|state| state["id"] == server.id))
+    });
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_swarm_page_carries_cached_snapshots_and_syncs_only_when_stale(app: Application) -> laravel::Result<()> {
+    let (owner, _) = owner_and_stranger().await?;
+    let mut manager = offline_server(&owner).await?;
+    update!(manager {
+        swarm_role: Some("manager"),
+        swarm_cluster_id: Some("c1"),
+    })
+    .await?;
+    snapshot_aged(&manager, 5).await?;
+    let queue = laravel::queue::fake();
+
+    for _ in 0..3 {
+        app.get("/swarm")
+            .acting_as(&owner)
+            .await
+            .assert_inertia()
+            .component("Swarm")
+            .has_count("initialSnapshots", 1);
+    }
+    queue.assert_pushed_times::<SyncSwarm>(0);
+
+    let other = offline_server(&owner).await?;
+    let mut worker = other;
+    update!(worker {
+        swarm_role: Some("manager"),
+        swarm_cluster_id: Some("c2"),
+    })
+    .await?;
+    for _ in 0..3 {
+        app.get("/swarm").acting_as(&owner).await.assert_ok();
+    }
+    queue.assert_pushed_times::<SyncSwarm>(1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_manual_refresh_queues_one_sync_for_the_users_own_servers_only(app: Application) -> laravel::Result<()> {
+    let (owner, stranger) = owner_and_stranger().await?;
+    let mine = offline_server(&owner).await?;
+    let theirs = offline_server(&stranger).await?;
+    let queue = laravel::queue::fake();
+
+    for _ in 0..3 {
+        app.post("/swarm/syncs")
+            .acting_as(&owner)
+            .json(json!({ "server_ids": [mine.id, theirs.id] }))
+            .await
+            .assert_status(202);
+    }
+
+    queue.assert_pushed_times::<SyncSwarm>(1);
 
     Ok(())
 }

@@ -30,3 +30,10 @@ pub struct StoreSwarmJoin {
     /// `worker` (default) or `manager`.
     pub role: Option<String>,
 }
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct StoreSwarmSync {
+    /// The servers whose Swarm is read again; ones that are not the user's are ignored.
+    pub server_ids: Vec<u64>,
+}

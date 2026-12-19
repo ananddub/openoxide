@@ -1,38 +1,40 @@
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
-use serde::Serialize;
 
 use crate::http::dto::infra::SwarmPageQuery;
-use crate::models::{Server, ServerStatus, User};
-
-/// One Swarm cluster and the server that answers for it.
-#[derive(Serialize)]
-struct SwarmCluster {
-    cluster_id: Option<String>,
-    server_id: u64,
-    server_ids: Vec<u64>,
-}
+use crate::models::{Server, User, Workspace};
+use crate::services::{swarm, swarm_snapshots};
 
 pub async fn index(
     Authenticated(user): Authenticated<User>,
     Query(query): Query<SwarmPageQuery>,
 ) -> laravel::Result<Page> {
+    let workspace = Workspace::active(&user).await?;
+    let scope = workspace.scope();
     let servers = Server::query()
-        .filter(Server::user_id.eq(user.id))
+        .filter(crate::in_workspace!(Server, scope))
         .order_by(Server::id.asc())
         .get()
         .await?;
 
-    let all = query.server.as_deref() == Some("all") && !servers.is_empty();
     let requested = query.server.as_deref().and_then(|id| id.parse::<u64>().ok());
+    // "All servers" is the default; only an explicit, known server id narrows the page.
+    let selected = requested.and_then(|id| servers.iter().find(|server| server.id == id));
+    let all = selected.is_none() && !servers.is_empty();
+    let selected_id = selected.map(|server| server.id);
+    let clusters = if all { swarm::clusters(&servers) } else { Vec::new() };
 
-    // Prefer the requested server, then a Swarm manager, then whichever server comes first.
-    let selected = requested
-        .and_then(|id| servers.iter().find(|server| server.id == id))
-        .or_else(|| servers.iter().find(|server| server.swarm_manager()))
-        .or_else(|| servers.first());
-    let selected_id = if all { None } else { selected.map(|server| server.id) };
-    let clusters = if all { swarm_clusters(&servers) } else { Vec::new() };
+    // The page paints the stored snapshots at once; a stale or missing one is synced once in the
+    // background and arrives over the socket.
+    let scope: Vec<u64> = if all {
+        clusters.iter().map(|cluster| cluster.server_id).collect()
+    } else {
+        selected_id.into_iter().collect()
+    };
+    for server_id in &scope {
+        swarm_snapshots::request(*server_id, false).await?;
+    }
+    let initial_snapshots = swarm_snapshots::cached(&scope).await?;
 
     Ok(inertia::render(
         "Swarm",
@@ -41,38 +43,7 @@ pub async fn index(
             selectedServerId => selected_id,
             allServers => all,
             clusters => clusters,
+            initialSnapshots => initial_snapshots,
         },
     ))
-}
-
-/// Groups Swarm members by cluster so each cluster is read once, through an online manager when there is one.
-fn swarm_clusters(servers: &[Server]) -> Vec<SwarmCluster> {
-    let mut groups: Vec<(String, Vec<&Server>)> = Vec::new();
-    for server in servers.iter().filter(|server| server.swarm_role.is_some()) {
-        let key = server
-            .swarm_cluster_id
-            .clone()
-            .or_else(|| server.swarm_manager_server_id.map(|id| format!("manager-{id}")))
-            .unwrap_or_else(|| format!("server-{}", server.id));
-        match groups.iter_mut().find(|(existing, _)| *existing == key) {
-            Some((_, members)) => members.push(server),
-            None => groups.push((key, vec![server])),
-        }
-    }
-
-    groups
-        .into_iter()
-        .filter_map(|(_, members)| {
-            let target = members
-                .iter()
-                .find(|server| server.swarm_manager() && server.status == ServerStatus::Online)
-                .or_else(|| members.iter().find(|server| server.swarm_manager()))
-                .or_else(|| members.first())?;
-            Some(SwarmCluster {
-                cluster_id: target.swarm_cluster_id.clone(),
-                server_id: target.id,
-                server_ids: members.iter().map(|server| server.id).collect(),
-            })
-        })
-        .collect()
 }

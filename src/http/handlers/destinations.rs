@@ -9,12 +9,14 @@ use platform::utils::backup::database::S3Destination;
 use crate::events::AuditRecorded;
 use crate::http::dto::connection_test::ConnectionTest;
 use crate::http::dto::destinations::{StoreDestination, TestDestinationInput, UpdateDestination};
-use crate::models::{Destination, DestinationPolicy, PanelBackup, ServiceBackup, User};
+use crate::models::{Destination, DestinationPolicy, PanelBackup, ServiceBackup, User, Workspace};
 use crate::services::s3;
 
 pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
+    let workspace = Workspace::active(&user).await?;
+    let scope = workspace.scope();
     let destinations = Destination::query()
-        .filter(Destination::user_id.eq(user.id))
+        .filter(crate::in_workspace!(Destination, scope))
         .order_by(Destination::id.desc())
         .get()
         .await?;
@@ -32,6 +34,7 @@ pub async fn store(
     Authenticated(user): Authenticated<User>,
     Valid(form): Valid<StoreDestination>,
 ) -> laravel::Result<Redirect> {
+    let workspace = Workspace::active(&user).await?;
     let name = form.name.as_str();
     let provider = form.provider.as_deref().unwrap_or("aws");
     let region = form.region.as_deref().unwrap_or("us-east-1");
@@ -39,6 +42,7 @@ pub async fn store(
 
     create!(Destination {
         user_id: user.id,
+        workspace_id: Some(workspace.id()),
         name: name,
         provider: provider,
         bucket: &form.bucket,
@@ -188,11 +192,13 @@ pub async fn test_raw(
     Authenticated(user): Authenticated<User>,
     Valid(form): Valid<TestDestinationInput>,
 ) -> laravel::Result<Json<ConnectionTest>> {
+    let workspace = Workspace::active(&user).await?;
+    let scope = workspace.scope();
     let secret_key = match form.secret_access_key.filter(|key| !key.is_empty()) {
         Some(sent) => sent,
         None => match form.id {
             Some(id) => Destination::query()
-                .filter(Destination::id.eq(id) & Destination::user_id.eq(user.id))
+                .filter(Destination::id.eq(id) & crate::in_workspace!(Destination, scope))
                 .first_or_fail()
                 .await?
                 .secret_access_key

@@ -6,7 +6,7 @@ use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::jobs::BackupOperation;
-use crate::models::{Destination, ScheduleStatus, Service, User};
+use crate::models::{Destination, ScheduleStatus, Service, User, can_use};
 
 /// How a domain's HTTPS certificate is obtained.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
@@ -55,7 +55,7 @@ impl ServiceDomainPolicy {
             .service
             .try_loaded()
             .and_then(|s| s.project.try_loaded())
-            .is_some_and(|p| p.user_id == user.id)
+            .is_some_and(|p| can_use(user, p.user_id, p.workspace_id))
     }
 
     pub fn update(user: &User, domain: &ServiceDomain) -> bool {
@@ -92,7 +92,7 @@ impl ServicePortPolicy {
         port.service
             .try_loaded()
             .and_then(|s| s.project.try_loaded())
-            .is_some_and(|p| p.user_id == user.id)
+            .is_some_and(|p| can_use(user, p.user_id, p.workspace_id))
     }
 }
 
@@ -123,7 +123,7 @@ impl ServiceMountPolicy {
             .service
             .try_loaded()
             .and_then(|s| s.project.try_loaded())
-            .is_some_and(|p| p.user_id == user.id)
+            .is_some_and(|p| can_use(user, p.user_id, p.workspace_id))
     }
 
     pub fn delete(user: &User, mount: &ServiceMount) -> bool {
@@ -155,7 +155,7 @@ impl ServiceRedirectPolicy {
             .service
             .try_loaded()
             .and_then(|s| s.project.try_loaded())
-            .is_some_and(|p| p.user_id == user.id)
+            .is_some_and(|p| can_use(user, p.user_id, p.workspace_id))
     }
 
     pub fn delete(user: &User, redirect: &ServiceRedirect) -> bool {
@@ -260,7 +260,7 @@ impl ServiceBackupPolicy {
             .service
             .try_loaded()
             .and_then(|s| s.project.try_loaded())
-            .is_some_and(|p| p.user_id == user.id)
+            .is_some_and(|p| can_use(user, p.user_id, p.workspace_id))
     }
 
     pub fn delete(user: &User, backup: &ServiceBackup) -> bool {

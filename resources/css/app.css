@@ -516,8 +516,24 @@ html.dark:not([data-palette]) {
     animation: node-shake 300ms ease-in-out;
 }
 
+.swarm-flow-animated .react-flow__node:not(.dragging) {
+    transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+    will-change: transform;
+}
+
+.swarm-flow-animated .react-flow__edge-path {
+    transition:
+        stroke 180ms ease,
+        opacity 180ms ease;
+}
+
 @media (prefers-reduced-motion: reduce) {
     .animate-node-shake {
         animation: none;
+    }
+
+    .swarm-flow-animated .react-flow__node:not(.dragging),
+    .swarm-flow-animated .react-flow__edge-path {
+        transition: none;
     }
 }

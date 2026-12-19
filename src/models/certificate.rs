@@ -3,12 +3,13 @@ use laravel::crypt::Encrypted;
 use laravel::model::{BelongsTo, HasMany, model};
 use laravel::time::Timestamp;
 
-use crate::models::{Server, User};
+use crate::models::{Server, User, can_use};
 
 #[model]
 pub struct Certificate {
     pub id: u64,
     pub user_id: u64,
+    pub workspace_id: Option<u64>,
     pub server_id: Option<u64>,
     pub name: String,
     pub certificate_path: String,
@@ -68,14 +69,14 @@ pub struct CertificatePolicy;
 #[policy]
 impl CertificatePolicy {
     pub fn view(user: &User, certificate: &Certificate) -> bool {
-        user.id == certificate.user_id
+        can_use(user, certificate.user_id, certificate.workspace_id)
     }
 
     pub fn update(user: &User, certificate: &Certificate) -> bool {
-        user.id == certificate.user_id
+        can_use(user, certificate.user_id, certificate.workspace_id)
     }
 
     pub fn delete(user: &User, certificate: &Certificate) -> bool {
-        user.id == certificate.user_id
+        can_use(user, certificate.user_id, certificate.workspace_id)
     }
 }

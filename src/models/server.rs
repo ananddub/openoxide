@@ -5,7 +5,7 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::models::{ServerMetric, Service, SshKey, User};
+use crate::models::{ServerMetric, Service, SshKey, User, can_use};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
@@ -53,6 +53,7 @@ pub enum ProxyMode {
 pub struct Server {
     pub id: u64,
     pub user_id: u64,
+    pub workspace_id: Option<u64>,
     pub is_local: Option<bool>,
     pub ssh_key_id: Option<u64>,
     pub name: String,
@@ -202,14 +203,14 @@ pub struct ServerPolicy;
 #[policy]
 impl ServerPolicy {
     pub fn view(user: &User, server: &Server) -> bool {
-        user.id == server.user_id
+        can_use(user, server.user_id, server.workspace_id)
     }
 
     pub fn update(user: &User, server: &Server) -> bool {
-        user.id == server.user_id
+        can_use(user, server.user_id, server.workspace_id)
     }
 
     pub fn delete(user: &User, server: &Server) -> bool {
-        user.id == server.user_id && server.is_local != Some(true)
+        can_use(user, server.user_id, server.workspace_id) && server.is_local != Some(true)
     }
 }

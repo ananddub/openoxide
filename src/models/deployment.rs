@@ -4,7 +4,7 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::models::{Service, User};
+use crate::models::{Service, User, can_use};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
@@ -72,6 +72,6 @@ impl DeploymentPolicy {
             .service
             .try_loaded()
             .and_then(|service| service.project.try_loaded())
-            .is_some_and(|project| project.user_id == user.id)
+            .is_some_and(|project| can_use(user, project.user_id, project.workspace_id))
     }
 }

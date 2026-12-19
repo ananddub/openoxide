@@ -8,6 +8,7 @@ use crate::models::User;
 pub struct ApiToken {
     pub id: u64,
     pub user_id: u64,
+    pub workspace_id: Option<u64>,
     pub name: String,
     /// The start of the token, so its owner can tell tokens apart.
     pub prefix: String,

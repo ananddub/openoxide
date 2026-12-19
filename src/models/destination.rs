@@ -4,12 +4,13 @@ use laravel::model::{BelongsTo, model};
 use laravel::time::Timestamp;
 use platform::utils::backup::database::{ENCRYPTED_SUFFIX, S3Destination};
 
-use crate::models::User;
+use crate::models::{User, can_use};
 
 #[model]
 pub struct Destination {
     pub id: u64,
     pub user_id: u64,
+    pub workspace_id: Option<u64>,
     pub name: String,
     #[default]
     pub provider: String,
@@ -86,14 +87,14 @@ pub struct DestinationPolicy;
 #[policy]
 impl DestinationPolicy {
     pub fn view(user: &User, destination: &Destination) -> bool {
-        user.id == destination.user_id
+        can_use(user, destination.user_id, destination.workspace_id)
     }
 
     pub fn update(user: &User, destination: &Destination) -> bool {
-        user.id == destination.user_id
+        can_use(user, destination.user_id, destination.workspace_id)
     }
 
     pub fn delete(user: &User, destination: &Destination) -> bool {
-        user.id == destination.user_id
+        can_use(user, destination.user_id, destination.workspace_id)
     }
 }

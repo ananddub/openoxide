@@ -13,7 +13,7 @@ use os::OsCli;
 use os::docker::core::types::{NodeAvailability, NodeRole, SwarmRole};
 use os::docker::{DockerCli, NetworkDriver};
 use os::exec::ExecError;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::models::{Server, ServerStatus};
 use crate::services::agent::types::{SWARM_INTERNAL_NETWORK, SWARM_NETWORK};
@@ -21,10 +21,14 @@ use crate::services::server_executor::ServerExecutor;
 
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 const MANAGER_PORT: u16 = 2377;
+/// Swarm's gossip port; every node listens on it, so a joined node can be probed before it is made a manager.
+const GOSSIP_PORT: u16 = 7946;
+const PROMOTE_POLLS: u32 = 8;
+const PROMOTE_POLL_INTERVAL: Duration = Duration::from_millis(1500);
 /// Swarm's `ControlAvailable` needs Docker 20.10 for the node labels and overlay options used here.
 const MIN_DOCKER_MAJOR: u32 = 20;
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct SwarmStatus {
     /// `active`, `inactive`, `pending`, `error` or `locked`, as the daemon reports it.
     pub state: String,
@@ -40,7 +44,7 @@ pub struct SwarmStatus {
 }
 
 /// A node's reachability as the swarm manager reports it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum NodeState {
     Ready,
@@ -61,7 +65,7 @@ impl NodeState {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SwarmNode {
     pub id: String,
     pub hostname: String,
@@ -300,7 +304,7 @@ pub async fn rotate_token(docker: &DockerCli, role: SwarmRole) -> Result<(), Str
 }
 
 /// A change to one node. Labels are applied with the role and availability in one `node update`.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
 pub struct NodeChange {
     pub role: Option<NodeRole>,
     pub availability: Option<NodeAvailability>,
@@ -473,8 +477,28 @@ pub async fn demote_leaving(survivor: &DockerCli, node_id: &str) {
 }
 
 /// Drops the node that left from the survivor's list, so it does not stay behind as a `down` ghost.
+/// Docker may still report the node as `Ready` for a moment right after `docker swarm leave --force`,
+/// during which `docker node rm --force` is refused; retry briefly until it transitions and is removed.
 pub async fn forget_left_node(survivor: &DockerCli, node_id: &str) {
-    let _ = remove_node(survivor, node_id, true).await;
+    remove_node_eventually(survivor, node_id).await;
+}
+
+async fn remove_node_eventually(docker: &DockerCli, node_id: &str) {
+    const DELAYS_MS: [u64; 6] = [250, 500, 750, 1000, 1000, 1000];
+    if remove_node(docker, node_id, true).await.is_ok() {
+        return;
+    }
+    for delay in DELAYS_MS {
+        tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+        if remove_node(docker, node_id, true).await.is_ok() {
+            return;
+        }
+        if let Ok(listed) = nodes(docker, None).await
+            && !listed.iter().any(|node| node.id == node_id)
+        {
+            return;
+        }
+    }
 }
 
 pub fn join_target(host: &str) -> String {
@@ -491,17 +515,26 @@ pub fn join_command(token: &str, target: &str) -> String {
 }
 
 fn failure(error: &ExecError) -> String {
+    tracing::warn!(%error, "swarm command failed");
     match error {
         ExecError::CommandFailed { stderr, .. } if !stderr.trim().is_empty() => friendly_error(stderr.trim()),
         other => friendly_error(&other.to_string()),
     }
 }
 
+const NAT_NEEDLES: [&str; 3] = [
+    "prospective new cluster member",
+    "advertised address",
+    "can't initialize raft node",
+];
+const BEHIND_NAT_MESSAGE: &str = "The other managers cannot dial this server back (it is behind NAT or a firewall), which a manager needs. Make it a worker, or forward 2377/tcp, 7946/tcp+udp and 4789/udp to it.";
+
 /// Plain-English, actionable wording for the Docker Swarm errors people hit most; anything else
 /// passes through unchanged.
 pub fn friendly_error(stderr: &str) -> String {
     let lower = stderr.to_lowercase();
     let known = [
+        (&NAT_NEEDLES[..], BEHIND_NAT_MESSAGE),
         (
             &["connection refused", "no route to host", "i/o timeout"][..],
             "Could not reach the other server. Check that it is online and that ports 2377/tcp, 7946/tcp+udp and 4789/udp are open between the nodes.",
@@ -538,56 +571,179 @@ pub async fn is_replaceable(docker: &DockerCli, status: &SwarmStatus) -> Result<
     Ok(stack_count(docker).await? == 0)
 }
 
+/// Why a server cannot be taken out of its cluster to move to another one. Checked before anything
+/// is drained or left, so no data or service is lost.
+#[derive(Debug, PartialEq, Eq)]
+pub enum MoveBlock {
+    /// The only manager of a cluster that still has other nodes.
+    LastManager,
+    /// The panel's own service runs here.
+    HostsPanel,
+    /// Services with node-local data or a pin run here.
+    Stateful(Vec<String>),
+    /// Tasks run here and no other active node could take them over.
+    NowhereToReschedule,
+    /// The node was drained but its tasks did not move away in time.
+    DrainFailed(String),
+    Remote(String),
+}
+
+impl MoveBlock {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::LastManager => "swarm_active",
+            Self::HostsPanel => "hosts_panel",
+            Self::Stateful(_) => "stateful_services",
+            Self::NowhereToReschedule => "no_reschedule_target",
+            Self::DrainFailed(_) => "drain_failed",
+            Self::Remote(_) => "remote_failed",
+        }
+    }
+
+    pub fn message(&self) -> String {
+        match self {
+            Self::LastManager => "This server is the last manager of a cluster that still has other nodes. Promote another manager or remove those nodes before moving it.".to_string(),
+            Self::HostsPanel => "The OpenOxide panel runs on this server. Move the panel to another node before moving this server to a different cluster.".to_string(),
+            Self::Stateful(services) => stateful_message(services),
+            Self::NowhereToReschedule => "Services are running on this server and no other node in its cluster can take them over, so moving it would stop them. Remove the stack or add another node first.".to_string(),
+            Self::DrainFailed(message) | Self::Remote(message) => message.clone(),
+        }
+    }
+}
+
+/// The pure part of the move guard: `None` when `node_id` can leave without losing data or services.
+pub fn move_blocker(
+    listed: &[SwarmNode],
+    node_id: &str,
+    hosts_panel: bool,
+    stateful: &[String],
+    running_tasks: usize,
+) -> Option<MoveBlock> {
+    if hosts_panel {
+        return Some(MoveBlock::HostsPanel);
+    }
+    if !stateful.is_empty() {
+        return Some(MoveBlock::Stateful(stateful.to_vec()));
+    }
+    let has_target = listed.iter().any(|node| {
+        node.id != node_id && node.status == NodeState::Ready && node.availability == NodeAvailability::Active
+    });
+    (needs_drain_before_leave(running_tasks) && !has_target).then_some(MoveBlock::NowhereToReschedule)
+}
+
+/// Inspects `node_id` through the cluster `manager_docker` controls, and drains it when it is safe.
+async fn prepare_to_leave(manager_docker: &DockerCli, node_id: &str) -> Result<(), MoveBlock> {
+    let status = status(manager_docker).await.map_err(MoveBlock::Remote)?;
+    let listed = nodes(manager_docker, status.node_id.as_deref())
+        .await
+        .map_err(MoveBlock::Remote)?;
+    let Some(node) = listed.iter().find(|node| node.id == node_id) else {
+        return Ok(());
+    };
+    let hosts_panel = panel_runs_on(manager_docker, node).await;
+    let stateful = stateful_services_on(manager_docker, node_id)
+        .await
+        .map_err(MoveBlock::Remote)?;
+    let running = running_tasks(manager_docker, node_id)
+        .await
+        .map_err(MoveBlock::Remote)?;
+    if let Some(block) = move_blocker(&listed, node_id, hosts_panel, &stateful, running) {
+        return Err(block);
+    }
+    if needs_drain_before_leave(running) {
+        drain_node(manager_docker, node_id)
+            .await
+            .map_err(MoveBlock::DrainFailed)?;
+    }
+    Ok(())
+}
+
+async fn restore_active(manager_docker: &DockerCli, node_id: &str) {
+    let restore = NodeChange {
+        availability: Some(NodeAvailability::Active),
+        ..NodeChange::default()
+    };
+    let _ = update_node(manager_docker, node_id, restore).await;
+}
+
 /// Takes `server` out of the cluster it is in, and drops it from that cluster's node list, so a join
-/// into another cluster leaves no `down` ghost behind. Returns false when it cannot go: the last
-/// manager of a cluster that still has other nodes.
-pub async fn leave_for_move(server: &Server, docker: &DockerCli, status: &SwarmStatus) -> Result<bool, String> {
+/// into another cluster leaves no `down` ghost behind. Nothing is drained or left until the old
+/// cluster confirms that no panel, stateful or unmovable service runs on the node; stateless tasks
+/// are drained onto the surviving nodes first.
+pub async fn leave_for_move(server: &Server, docker: &DockerCli, status: &SwarmStatus) -> Result<(), MoveBlock> {
     let node_id = status.node_id.as_deref();
-    if status.manager {
-        let Some((_, survivor)) = surviving_manager(server).await else {
-            return Ok(false);
-        };
-        if let Some(node_id) = node_id {
-            demote_leaving(&survivor, node_id).await;
+    let survivor = if status.manager {
+        match surviving_manager(server).await {
+            Some((_, survivor)) => Some(survivor),
+            None if status.nodes > 1 => return Err(MoveBlock::LastManager),
+            // Alone in its own cluster: this node answers for it.
+            None => None,
         }
-        leave(docker, true).await?;
-        if let Some(node_id) = node_id {
-            forget_left_node(&survivor, node_id).await;
+    } else {
+        control(server).await.ok().map(|(_, manager)| manager)
+    };
+    let inspector = survivor.as_ref().unwrap_or(docker);
+    // A worker whose managers are all gone cannot be inspected; it is already orphaned.
+    let inspectable = survivor.is_some() || status.manager;
+    if let (Some(node_id), true) = (node_id, inspectable) {
+        prepare_to_leave(inspector, node_id).await?;
+    }
+
+    if let (Some(survivor), Some(node_id), true) = (&survivor, node_id, status.manager) {
+        demote_leaving(survivor, node_id).await;
+    }
+    if let Err(message) = leave(docker, true).await {
+        if let (Some(survivor), Some(node_id)) = (&survivor, node_id) {
+            restore_active(survivor, node_id).await;
         }
-        return Ok(true);
+        return Err(MoveBlock::Remote(message));
     }
-    let manager = control(server).await.ok();
-    leave(docker, true).await?;
-    if let (Some((_, manager)), Some(node_id)) = (&manager, node_id) {
-        forget_left_node(manager, node_id).await;
+    if let (Some(survivor), Some(node_id)) = (&survivor, node_id) {
+        forget_left_node(survivor, node_id).await;
     }
-    Ok(true)
+    Ok(())
 }
 
-/// Whether `node` is a `down` leftover of `server` from a cluster it has since left.
+/// Whether `node` is `server` listed in a cluster, whatever its state. A machine belongs to one
+/// Swarm at a time, so in any cluster other than its target this entry is a leftover: `down`, or
+/// still `ready` until that manager's heartbeat expires.
 pub fn is_ghost_of(server: &Server, node: &SwarmNode) -> bool {
-    node.status == NodeState::Down && registered_server(std::slice::from_ref(server), node).is_some()
+    registered_server(std::slice::from_ref(server), node).is_some()
 }
 
-/// Best effort: drops `down` ghosts of `server` from every other online manager the user owns, so a
-/// server that joined or moved into a cluster does not linger as `Offline` in the clusters it left.
-/// Unreachable managers are skipped after a short wait.
-pub async fn purge_ghosts(server: &Server) {
+/// Best effort: drops `server` from every online manager the user owns outside the cluster it is
+/// joining (`target`), and its `down` leftovers inside it, so a server that joined or moved does not linger in the clusters it left, as
+/// `Offline` or as a stale `Ready`. Unreachable managers are skipped after a short wait.
+pub async fn purge_ghosts(server: &Server, target: &Server) {
     const WAIT: std::time::Duration = std::time::Duration::from_secs(8);
     let managers = Server::query()
         .filter(Server::user_id.eq(server.user_id))
         .get()
         .await
         .unwrap_or_default();
+    let in_target = |other: &Server| {
+        other.id == target.id
+            || (target.swarm_cluster_id.is_some() && other.swarm_cluster_id == target.swarm_cluster_id)
+    };
     for manager in managers
         .iter()
         .filter(|other| other.id != server.id && other.swarm_manager() && other.status == ServerStatus::Online)
     {
         let Ok(docker) = docker(manager) else { continue };
+        let own_cluster = in_target(manager);
         let _ = tokio::time::timeout(WAIT, async {
             let Ok(listed) = nodes(&docker, None).await else { return };
-            for node in listed.iter().filter(|node| is_ghost_of(server, node)) {
-                let _ = remove_node(&docker, &node.id, true).await;
+            // In its own target cluster only a `down` entry is a leftover: a ready one is a live peer.
+            let stale =
+                |node: &&SwarmNode| is_ghost_of(server, node) && (!own_cluster || node.status == NodeState::Down);
+            for node in listed.iter().filter(stale) {
+                if is_last_manager_of_others(&listed, node) {
+                    continue;
+                }
+                if node.role == NodeRole::Manager {
+                    demote_leaving(&docker, &node.id).await;
+                }
+                remove_node_eventually(&docker, &node.id).await;
             }
         })
         .await;
@@ -759,21 +915,20 @@ async fn drain_node(manager_docker: &DockerCli, node_id: &str) -> Result<(), Str
 
     let deadline = tokio::time::Instant::now() + DRAIN_WAIT;
     loop {
-        if !needs_drain_before_leave(running_tasks(manager_docker, node_id).await?) {
-            return Ok(());
-        }
-        if tokio::time::Instant::now() >= deadline {
-            let restore = NodeChange {
-                availability: Some(NodeAvailability::Active),
-                ..NodeChange::default()
-            };
-            let _ = update_node(manager_docker, node_id, restore).await;
-            return Err(
+        let failure = match running_tasks(manager_docker, node_id).await {
+            Ok(running) if !needs_drain_before_leave(running) => return Ok(()),
+            Ok(_) if tokio::time::Instant::now() < deadline => {
+                tokio::time::sleep(DRAIN_POLL).await;
+                continue;
+            }
+            Ok(_) => {
                 "The node still runs tasks that could not move to another node, so it was left in the Swarm untouched."
-                    .to_string(),
-            );
-        }
-        tokio::time::sleep(DRAIN_POLL).await;
+                    .to_string()
+            }
+            Err(message) => message,
+        };
+        restore_active(manager_docker, node_id).await;
+        return Err(failure);
     }
 }
 
@@ -784,6 +939,8 @@ pub enum NodeChangeError {
     Offline(String),
     /// Services with local data or a pin run here, so the node cannot be drained and re-joined.
     Stateful(String),
+    /// The other managers cannot dial the node back, so it cannot be a manager.
+    Unreachable(String),
     Remote(String),
 }
 
@@ -860,18 +1017,27 @@ pub async fn change_node(
     node_id: &str,
     change: NodeChange,
 ) -> Result<(), NodeChangeError> {
-    let Some(role) = change.role else {
-        return update_node(docker, node_id, change)
-            .await
-            .map_err(NodeChangeError::Remote);
-    };
     let rest = NodeChange {
         role: None,
         availability: change.availability,
         add_labels: change.add_labels.clone(),
         remove_labels: change.remove_labels.clone(),
     };
-    let first = update_node(docker, node_id, change).await;
+    let Some(role) = change.role else {
+        return update_node(docker, node_id, change)
+            .await
+            .map_err(NodeChangeError::Remote);
+    };
+    let first = if role == NodeRole::Manager {
+        let target = registered_target(manager, docker, node_id).await;
+        match promote_node(manager, docker, node_id, target.as_ref()).await {
+            Ok(()) => return apply_rest(docker, node_id, rest).await,
+            Err(PromoteError::Unreachable(message)) => return Err(NodeChangeError::Unreachable(message)),
+            Err(PromoteError::Remote(message)) => Err(message),
+        }
+    } else {
+        update_node(docker, node_id, change).await
+    };
     match first {
         Err(message) if is_stale_raft_error(&message) => {}
         other => return other.map_err(NodeChangeError::Remote),
@@ -898,6 +1064,121 @@ pub async fn change_node(
     }
 
     reattach(manager, docker, target, node_id, role, rest).await
+}
+
+async fn apply_rest(docker: &DockerCli, node_id: &str, rest: NodeChange) -> Result<(), NodeChangeError> {
+    let has_rest = rest.availability.is_some() || !rest.add_labels.is_empty() || !rest.remove_labels.is_empty();
+    if !has_rest {
+        return Ok(());
+    }
+    update_node(docker, node_id, rest)
+        .await
+        .map_err(NodeChangeError::Remote)
+}
+
+/// Why a node was not made a manager.
+#[derive(Debug, PartialEq, Eq)]
+pub enum PromoteError {
+    /// The other managers cannot dial it back, so Raft would lose quorum.
+    Unreachable(String),
+    Remote(String),
+}
+
+pub fn unreachable_manager_message(name: &str, addr: &str) -> String {
+    format!(
+        "{name} ({addr}) cannot be a manager: the other managers cannot dial it back on 2377/tcp and 7946/tcp+udp, which usually means it is behind NAT or a firewall. It stays a worker; forward those ports to it to promote it."
+    )
+}
+
+/// Makes `node_id` a manager through the live manager `docker`, but only when the other managers
+/// can dial it back: a manager nobody can reach would break the cluster's Raft quorum. The node is
+/// probed first, and watched after the promotion; if it never turns reachable it goes back to worker.
+pub async fn promote_node(
+    manager: &Server,
+    docker: &DockerCli,
+    node_id: &str,
+    target: Option<&Server>,
+) -> Result<(), PromoteError> {
+    let status = status(docker).await.map_err(PromoteError::Remote)?;
+    let listed = nodes(docker, status.node_id.as_deref())
+        .await
+        .map_err(PromoteError::Remote)?;
+    let Some(node) = listed.iter().find(|node| node.id == node_id) else {
+        return Err(PromoteError::Remote(LOST_NODE_MESSAGE.to_string()));
+    };
+    if !node.addr.is_empty() && !probe_from_manager(manager, &node.addr, GOSSIP_PORT).await {
+        return Err(PromoteError::Unreachable(unreachable_manager_message(
+            &node.hostname,
+            &node.addr,
+        )));
+    }
+
+    let promote = NodeChange {
+        role: Some(NodeRole::Manager),
+        ..NodeChange::default()
+    };
+    update_node(docker, node_id, promote)
+        .await
+        .map_err(PromoteError::Remote)?;
+    for _ in 0..PROMOTE_POLLS {
+        tokio::time::sleep(PROMOTE_POLL_INTERVAL).await;
+        let Ok(listed) = nodes(docker, status.node_id.as_deref()).await else {
+            continue;
+        };
+        if listed
+            .iter()
+            .any(|node| node.id == node_id && node.role == NodeRole::Manager && is_reachable_manager(node))
+        {
+            return Ok(());
+        }
+    }
+    let message = unreachable_manager_message(&node.hostname, &node.addr);
+    revert_to_worker(manager, docker, node_id, target).await;
+    Err(PromoteError::Unreachable(message))
+}
+
+/// A node that was promoted but never became reachable is not a Raft member, so a plain demotion is
+/// refused. Drop it from the cluster, make its server leave, and join it again as a worker.
+async fn revert_to_worker(manager: &Server, docker: &DockerCli, node_id: &str, target: Option<&Server>) {
+    demote_leaving(docker, node_id).await;
+    let Some(target) = target else {
+        let _ = remove_node(docker, node_id, true).await;
+        return;
+    };
+    let _ = remove_node(docker, node_id, true).await;
+    if let Ok(target_docker) = self::docker(target) {
+        let _ = leave(&target_docker, true).await;
+    }
+    let _ = join_as_worker(target, manager).await;
+}
+
+/// The panel server that runs `node_id`, other than the manager itself.
+async fn registered_target(manager: &Server, docker: &DockerCli, node_id: &str) -> Option<Server> {
+    let status = status(docker).await.ok()?;
+    let listed = nodes(docker, status.node_id.as_deref()).await.ok()?;
+    let node = listed.iter().find(|node| node.id == node_id)?;
+    let servers = Server::query()
+        .filter(Server::user_id.eq(manager.user_id))
+        .get()
+        .await
+        .ok()?;
+    registered_server(&servers, node)
+        .filter(|server| server.id != manager.id)
+        .cloned()
+}
+
+/// Whether `manager` can open `addr:port`. A host without the probe tool counts as
+/// able, so the check never blocks on its own absence.
+async fn probe_from_manager(manager: &Server, addr: &str, port: u16) -> bool {
+    let Ok(executor) = ServerExecutor::new(manager) else {
+        return true;
+    };
+    let executor = executor.builders(COMMAND_TIMEOUT);
+    let network = OsCli::new(&executor);
+    match network.network().port_open(addr, port.to_string()).run().await {
+        Ok(output) => output.status.success(),
+        Err(_) => true,
+    }
 }
 
 async fn status_of(docker: &DockerCli) -> Option<SwarmStatus> {
@@ -933,13 +1214,13 @@ async fn reattach(
         NodeRole::Manager => SwarmRole::Manager,
         NodeRole::Worker => SwarmRole::Worker,
     };
-    join(&target, manager, swarm_role).await.map_err(|error| match error {
+    let joined = join(&target, manager, swarm_role).await.map_err(|error| match error {
         JoinError::Rejected(message) | JoinError::Remote(message) => NodeChangeError::Remote(message),
     })?;
 
-    let manager_id = match role {
-        NodeRole::Manager => target.id,
-        NodeRole::Worker => manager.id,
+    let manager_id = match joined.role {
+        SwarmRole::Manager => target.id,
+        SwarmRole::Worker => manager.id,
     };
     let cluster_id = manager.swarm_cluster_id.clone();
     update!(target {
@@ -949,6 +1230,9 @@ async fn reattach(
     .await
     .map_err(|error| NodeChangeError::Remote(error.to_string()))?;
     sync(&mut target).await.map_err(NodeChangeError::Remote)?;
+    if joined.role != swarm_role {
+        return Err(NodeChangeError::Unreachable(joined.warnings.join(" ")));
+    }
 
     let has_rest = rest.availability.is_some() || !rest.add_labels.is_empty() || !rest.remove_labels.is_empty();
     if let (true, Some(new_id)) = (has_rest, target.swarm_node_id.as_deref()) {
@@ -1018,8 +1302,49 @@ pub enum JoinError {
     Remote(String),
 }
 
-/// Joins `target` to the cluster `manager` controls, with the token for `role`.
-pub async fn join(target: &Server, manager: &Server, role: SwarmRole) -> Result<Vec<String>, JoinError> {
+/// What a join ended as. A server asked to be a manager that the others cannot dial back stays a
+/// worker, with a warning that says why.
+#[derive(Debug, PartialEq)]
+pub struct Joined {
+    pub role: SwarmRole,
+    pub warnings: Vec<String>,
+}
+
+/// Joins `target` to the cluster `manager` controls. It always joins as a worker, which only needs
+/// the target to dial out, then promotes it when `role` is manager and the managers can reach it.
+pub async fn join(target: &Server, manager: &Server, role: SwarmRole) -> Result<Joined, JoinError> {
+    let mut warnings = join_as_worker(target, manager).await?;
+    if role == SwarmRole::Worker {
+        return Ok(Joined { role, warnings });
+    }
+    let manager_docker = docker(manager).map_err(JoinError::Rejected)?;
+    let target_docker = docker(target).map_err(JoinError::Rejected)?;
+    let node_id = status(&target_docker).await.ok().and_then(|status| status.node_id);
+    let Some(node_id) = node_id else {
+        warnings.push(format!(
+            "{} joined as a worker; its node id was not reported.",
+            target.name
+        ));
+        return Ok(Joined {
+            role: SwarmRole::Worker,
+            warnings,
+        });
+    };
+    match promote_node(manager, &manager_docker, &node_id, Some(target)).await {
+        Ok(()) => Ok(Joined { role, warnings }),
+        Err(PromoteError::Unreachable(message)) => {
+            warnings.push(format!("Joined as a worker. {message}"));
+            Ok(Joined {
+                role: SwarmRole::Worker,
+                warnings,
+            })
+        }
+        Err(PromoteError::Remote(message)) => Err(JoinError::Remote(message)),
+    }
+}
+
+/// The join itself: a worker only needs to dial the manager, so it works from behind NAT.
+async fn join_as_worker(target: &Server, manager: &Server) -> Result<Vec<String>, JoinError> {
     let manager_docker = docker(manager).map_err(JoinError::Rejected)?;
     let info = status(&manager_docker).await.map_err(JoinError::Remote)?;
     if !info.manager {
@@ -1027,7 +1352,7 @@ pub async fn join(target: &Server, manager: &Server, role: SwarmRole) -> Result<
     }
     let tokens = manager_docker.swarm().join_token();
     let token = tokens
-        .get(role)
+        .get(SwarmRole::Worker)
         .await
         .map_err(|error| JoinError::Remote(failure(&error)))?;
     let manager_addr = info
@@ -1245,4 +1570,88 @@ pub async fn panel_status(docker: &DockerCli) -> Result<PanelSwarmStatus, String
         u32::try_from(running).unwrap_or(u32::MAX),
         PANEL_SERVICE,
     ))
+}
+
+/// A server's own status with the nodes its manager lists: what `/swarm` shows for one cluster.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SwarmOverview {
+    pub status: SwarmStatus,
+    pub nodes: Vec<SwarmNode>,
+    /// Why the node list is empty although the Swarm is active.
+    pub nodes_error: Option<String>,
+    pub control_server_id: Option<u64>,
+}
+
+/// Refreshes the server's cached columns and reads its status with the nodes of the cluster it belongs to.
+pub async fn overview(server: &mut Server) -> Result<SwarmOverview, String> {
+    let status = sync(server).await?;
+    let mut nodes_error = None;
+    let nodes = if status.active {
+        match control(server).await {
+            Ok((_, docker)) => {
+                let current = if status.manager {
+                    status.node_id.as_deref()
+                } else {
+                    None
+                };
+                nodes(&docker, current).await.unwrap_or_else(|error| {
+                    nodes_error = Some(error);
+                    Vec::new()
+                })
+            }
+            Err(error) => {
+                nodes_error = Some(error);
+                Vec::new()
+            }
+        }
+    } else {
+        Vec::new()
+    };
+
+    Ok(SwarmOverview {
+        status,
+        nodes,
+        nodes_error,
+        control_server_id: server.swarm_manager_server_id,
+    })
+}
+
+/// One Swarm cluster and the server that answers for it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct SwarmCluster {
+    pub cluster_id: Option<String>,
+    pub server_id: u64,
+    pub server_ids: Vec<u64>,
+}
+
+/// Groups Swarm members by cluster so each cluster is read once, through an online manager when there is one.
+pub fn clusters(servers: &[Server]) -> Vec<SwarmCluster> {
+    let mut groups: Vec<(String, Vec<&Server>)> = Vec::new();
+    for server in servers.iter().filter(|server| server.swarm_role.is_some()) {
+        let key = server
+            .swarm_cluster_id
+            .clone()
+            .or_else(|| server.swarm_manager_server_id.map(|id| format!("manager-{id}")))
+            .unwrap_or_else(|| format!("server-{}", server.id));
+        match groups.iter_mut().find(|(existing, _)| *existing == key) {
+            Some((_, members)) => members.push(server),
+            None => groups.push((key, vec![server])),
+        }
+    }
+
+    groups
+        .into_iter()
+        .filter_map(|(_, members)| {
+            let target = members
+                .iter()
+                .find(|server| server.swarm_manager() && server.status == ServerStatus::Online)
+                .or_else(|| members.iter().find(|server| server.swarm_manager()))
+                .or_else(|| members.first())?;
+            Some(SwarmCluster {
+                cluster_id: target.swarm_cluster_id.clone(),
+                server_id: target.id,
+                server_ids: members.iter().map(|server| server.id).collect(),
+            })
+        })
+        .collect()
 }

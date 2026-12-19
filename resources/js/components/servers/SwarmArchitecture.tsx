@@ -21,7 +21,18 @@ import {
     useReactFlow,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { Box, Crown, Layers, LogIn, Pencil, ShieldCheck, Trash2, type LucideIcon } from 'lucide-react';
+import {
+    Box,
+    Crown,
+    Layers,
+    Loader2,
+    LogIn,
+    Pencil,
+    RotateCcw,
+    ShieldCheck,
+    Trash2,
+    type LucideIcon,
+} from 'lucide-react';
 import {
     type CSSProperties,
     createContext,
@@ -53,6 +64,8 @@ const ERROR_MS = 400;
 interface GraphActions {
     errorId: string | null;
     busy: string | null;
+    /** Running operation per card key: a node id, `server:<id>` or `cluster:<managerId>`. */
+    activity: Record<string, string>;
     lastManager: boolean;
     /** The cluster's only manager while workers remain, so it cannot be removed. */
     soleManagers: Set<string>;
@@ -74,6 +87,19 @@ const DOT: Record<DotTone, string> = {
     info: 'bg-sky-500',
     muted: 'bg-muted-foreground',
 };
+
+function BusyOverlay({ label }: { label?: string }) {
+    if (!label) return null;
+    return (
+        <div
+            role="status"
+            className="nodrag nopan absolute inset-0 z-20 flex cursor-progress items-center justify-center gap-2 rounded-xl bg-card/80 text-xs font-medium text-foreground backdrop-blur-[1px]"
+        >
+            <Loader2 className="size-4 animate-spin" />
+            {label}
+        </div>
+    );
+}
 
 const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
@@ -137,16 +163,19 @@ function RoleHandle({ id, position }: { id: 'top' | 'bottom'; position: Position
 }
 
 function ClusterNode({ id, data, selected }: NodeProps<Node<ClusterData>>) {
-    const failed = useContext(ActionsContext)?.errorId === id;
+    const actions = useContext(ActionsContext);
+    const failed = actions?.errorId === id;
     return (
         <div
+            aria-busy={Boolean(actions?.activity[id])}
             className={cn(
                 CARD,
-                'w-[240px] border-border px-3 py-2.5 transition-colors',
+                'relative h-[84px] w-[240px] border-border px-3 py-2.5 transition-colors',
                 selected && 'border-muted-foreground',
                 failed && 'animate-node-shake border-destructive',
             )}
         >
+            <BusyOverlay label={actions?.activity[id]} />
             <RoleHandle id="top" position={Position.Top} />
             <div className="flex items-center gap-2.5">
                 <Layers className="size-5 shrink-0 text-muted-foreground" />
@@ -216,21 +245,24 @@ function MemberNode({ id, data }: NodeProps<Node<MemberData>>) {
     const { node, server } = data;
     const actions = useContext(ActionsContext);
     const failed = actions?.errorId === id;
+    const activity = actions?.activity[node.id] ?? (server && actions?.activity[`server:${server.id}`]) ?? undefined;
     const labelCount = Object.keys(node.labels ?? {}).length;
     const details = [
-        node.leader && 'Leader',
+        node.leader ? 'Leader' : capitalize(node.role),
         node.status === 'down' && 'Offline',
         node.reachability && capitalize(node.reachability),
         labelCount > 0 && `${labelCount} ${labelCount === 1 ? 'label' : 'labels'}`,
     ].filter(Boolean);
     return (
         <div
+            aria-busy={Boolean(activity)}
             className={cn(
                 CARD,
-                'w-[260px] cursor-pointer border-border px-3.5 pt-3 pb-2.5 transition-colors hover:border-muted-foreground',
+                'relative h-[92px] w-[260px] cursor-pointer border-border px-3.5 pt-3 pb-2.5 transition-colors hover:border-muted-foreground',
                 failed && 'animate-node-shake border-destructive hover:border-destructive',
             )}
         >
+            <BusyOverlay label={activity} />
             {actions && <MemberMenu node={node} server={server} actions={actions} />}
             <RoleHandle id="top" position={Position.Top} />
             <div className="flex items-center gap-2.5">
@@ -267,14 +299,17 @@ function StandaloneNode({ id, data }: NodeProps<Node<StandaloneData>>) {
     const { server } = data;
     const actions = useContext(ActionsContext);
     const failed = actions?.errorId === id;
+    const activity = actions?.activity[`server:${server.id}`];
     return (
         <div
+            aria-busy={Boolean(activity)}
             className={cn(
                 CARD,
-                'w-[240px] border-dashed border-border px-3.5 py-3 transition-colors hover:border-muted-foreground',
+                'relative h-[84px] w-[240px] border-dashed border-border px-3.5 py-3 transition-colors hover:border-muted-foreground',
                 failed && 'animate-node-shake border-destructive hover:border-destructive',
             )}
         >
+            <BusyOverlay label={activity} />
             {actions && (
                 <CardMenu label={server.name} className={MORE}>
                     <DropdownMenuItem className="gap-2 text-xs" onClick={() => actions.init(server)}>
@@ -346,6 +381,40 @@ const rowWidth = (count: number, w: number) => {
     return inRow * w + Math.max(0, inRow - 1) * GAP_X;
 };
 
+const POSITIONS_KEY = 'swarm-architecture-positions';
+type Positions = Record<string, { x: number; y: number }>;
+
+/** Manual positions only make sense for the exact set of cards and tiers they were saved against. */
+type SavedLayout = { layout: string; positions: Positions };
+const NO_POSITIONS: Positions = {};
+
+function loadSaved(): SavedLayout {
+    try {
+        const saved = JSON.parse(localStorage.getItem(POSITIONS_KEY) ?? '{}') as Partial<SavedLayout>;
+        if (typeof saved.layout === 'string' && saved.positions)
+            return { layout: saved.layout, positions: saved.positions };
+    } catch {
+        // Unreadable storage falls through to the computed layout.
+    }
+    return { layout: '', positions: NO_POSITIONS };
+}
+
+function saveLayout(saved: SavedLayout) {
+    try {
+        localStorage.setItem(POSITIONS_KEY, JSON.stringify(saved));
+    } catch {
+        // Storage may be unavailable (private mode); positions then last for the session only.
+    }
+}
+
+/** Changes whenever a card appears, disappears, changes cluster or changes tier. */
+function layoutKey(placed: Node[]): string {
+    return placed
+        .map((node) => (node.type === 'member' ? `${node.id}:${(node.data as MemberData).node.role}` : node.id))
+        .sort()
+        .join('|');
+}
+
 function buildGraph(
     overview: SwarmOverview,
     nodes: SwarmNode[],
@@ -353,11 +422,19 @@ function buildGraph(
     standalone: StandaloneServer[],
 ): { nodes: Node[]; edges: Edge[] } {
     // Nodes of one cluster share the manager server that answers for them; "All" lists several clusters.
-    const groups = new Map<string, SwarmNode[]>();
+    const byName = (a: SwarmNode, b: SwarmNode) =>
+        (a.hostname || '').localeCompare(b.hostname || '') || a.id.localeCompare(b.id);
+    const byKey = new Map<string, SwarmNode[]>();
     for (const node of nodes) {
         const key = String(node.server_id ?? 'cluster');
-        groups.set(key, [...(groups.get(key) ?? []), node]);
+        byKey.set(key, [...(byKey.get(key) ?? []), node]);
     }
+    // Sorted so a refresh never reorders clusters or cards, whatever order Docker answers in.
+    const groups = new Map(
+        [...byKey.entries()]
+            .sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true }))
+            .map(([key, group]) => [key, [...group].sort(byName)] as const),
+    );
     const multiple = groups.size > 1;
     const placed: Node[] = [];
     const links: Pick<Edge, 'id' | 'source' | 'target' | 'sourceHandle' | 'targetHandle'>[] = [];
@@ -459,8 +536,9 @@ function buildGraph(
                 connectable: false,
             });
         }
-        rows(standalone.length, w, center).forEach(({ x, row }, index) => {
-            const server = standalone[index];
+        const sortedStandalone = [...standalone].sort((a, b) => a.id - b.id);
+        rows(sortedStandalone.length, w, center).forEach(({ x, row }, index) => {
+            const server = sortedStandalone[index];
             placed.push({
                 id: `standalone:${server.id}`,
                 type: 'standalone',
@@ -482,6 +560,9 @@ type Action =
           managerId: number;
           role: Tier;
           clusterName: string;
+          sourceRole: 'leader' | 'manager' | 'worker';
+          sourceClusterName?: string;
+          dissolvesCluster: boolean;
       }
     | { kind: 'noop'; role: Tier; text?: string }
     | { kind: 'invalid'; reason: string; id: string };
@@ -545,12 +626,17 @@ function interpret(nodes: Node[], from: End, to: End, soleManagers: Set<string>)
         if (!server || !cluster || !Number.isFinite(managerId))
             return bad('This node is not a registered server', a.id);
         if (soleManagers.has(node.id)) return bad(reason(node, 'remove'), node.id);
+        const sourceCluster = find(`cluster:${node.server_id ?? 'cluster'}`);
+        const sourceClusterData = sourceCluster?.data as ClusterData | undefined;
         return {
             kind: 'move',
             server,
             managerId,
             role,
             clusterName: (cluster.data as ClusterData).name,
+            sourceRole: node.leader ? 'leader' : node.role,
+            sourceClusterName: sourceClusterData?.name,
+            dissolvesCluster: (sourceClusterData?.total ?? 0) <= 1,
         };
     }
     if (node.role === 'worker' && role === 'worker')
@@ -568,7 +654,10 @@ function describe(action: Action): Hint {
             text: action.text ?? `Already a ${capitalize(action.role)}`,
             valid: true,
         };
-    if (action.kind === 'move') return { text: `Move here as ${capitalize(action.role)}`, valid: true };
+    if (action.kind === 'move') {
+        const prefix = action.sourceRole === 'leader' ? 'Move Leader' : 'Move here';
+        return { text: `${prefix} as ${capitalize(action.role)}`, valid: true };
+    }
     const role = action.kind === 'join' ? action.role : action.kind === 'promote' ? 'manager' : 'worker';
     return { text: `Drop to make ${capitalize(role)}`, valid: true };
 }
@@ -579,6 +668,7 @@ function Canvas({
     standalone,
     nodeServer,
     busy,
+    activity,
     lastManager,
     onSelectNode,
     onUpdate,
@@ -587,20 +677,64 @@ function Canvas({
     onMove,
     onInit,
 }: SwarmArchitectureProps) {
-    const graph = useMemo(
+    const [saved, setSaved] = useState<SavedLayout>(loadSaved);
+    const computed = useMemo(
         () => buildGraph(overview, nodes, nodeServer, standalone),
         [overview, nodes, nodeServer, standalone],
     );
+    const layout = useMemo(() => layoutKey(computed.nodes), [computed.nodes]);
+    const positions = saved.layout === layout ? saved.positions : NO_POSITIONS;
+    // User-moved cards keep their spot; only cards never moved follow the computed layout.
+    const graph = useMemo(
+        () => ({
+            edges: computed.edges,
+            nodes: computed.nodes.map((node) =>
+                positions[node.id] ? { ...node, position: positions[node.id] } : node,
+            ),
+        }),
+        [computed, positions],
+    );
+    const dragging = useRef(false);
     const [flowNodes, setFlowNodes, onNodesChange] = useNodesState<Node>(graph.nodes);
-    useEffect(() => setFlowNodes(graph.nodes), [graph.nodes, setFlowNodes]);
+    useEffect(() => {
+        if (dragging.current) return;
+        setFlowNodes((current) => {
+            const existing = new Map(current.map((node) => [node.id, node]));
+            return graph.nodes.map((node) => {
+                const prev = existing.get(node.id);
+                return prev ? { ...prev, ...node, selected: prev.selected } : node;
+            });
+        });
+    }, [graph.nodes, setFlowNodes]);
     const { fitView } = useReactFlow();
     const ready = useNodesInitialized();
+    const fitted = useRef(false);
+    const [animateNodes, setAnimateNodes] = useState(false);
     const [errorId, setErrorId] = useState<string | null>(null);
     const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
     useEffect(() => {
-        if (ready) void fitView({ padding: 0.2, maxZoom: 1, duration: 200 });
-    }, [ready, graph, fitView]);
+        if (!ready || fitted.current) return;
+        fitted.current = true;
+        void fitView({ padding: 0.2, maxZoom: 1 });
+        requestAnimationFrame(() => setAnimateNodes(true));
+    }, [ready, fitView]);
+
+    const resetLayout = useCallback(() => {
+        const cleared = { layout, positions: NO_POSITIONS };
+        setSaved(cleared);
+        saveLayout(cleared);
+        requestAnimationFrame(() => void fitView({ padding: 0.2, maxZoom: 1, duration: 280 }));
+    }, [fitView, layout]);
+
+    // A card joined, left or changed tier: the old hand-placed spots no longer fit, so lay out afresh.
+    useEffect(() => {
+        if (computed.nodes.length === 0 || saved.layout === layout) return;
+        const cleared = { layout, positions: NO_POSITIONS };
+        setSaved(cleared);
+        saveLayout(cleared);
+        if (fitted.current) requestAnimationFrame(() => void fitView({ padding: 0.2, maxZoom: 1, duration: 280 }));
+    }, [computed.nodes.length, layout, saved.layout, fitView]);
 
     useEffect(() => () => clearTimeout(timer.current), []);
 
@@ -633,6 +767,9 @@ function Canvas({
                     managerId: action.managerId,
                     role: action.role,
                     clusterName: action.clusterName,
+                    sourceRole: action.sourceRole,
+                    sourceClusterName: action.sourceClusterName,
+                    dissolvesCluster: action.dissolvesCluster,
                 });
             }
             if (action.kind === 'join') {
@@ -666,8 +803,12 @@ function Canvas({
 
     const onConnect = useCallback((c: Connection) => apply(check(...ends(c))), [apply, check, ends]);
 
+    // A drag that ends on a card also fires a click on it; that must not open the node sheet.
+    const connectEndedAt = useRef(0);
+
     const onConnectEnd: OnConnectEnd = useCallback(
         (_, state) => {
+            connectEndedAt.current = Date.now();
             if (!state.toNode || !state.fromNode || state.isValid) return;
             const result = check(
                 { id: state.fromNode.id, handle: state.fromHandle?.id ?? null },
@@ -678,13 +819,24 @@ function Canvas({
         [check, reject],
     );
 
-    // Cards are fixed in place; a stray drag snaps back to the cluster's real layout.
-    const onNodeDragStop = useCallback(() => setFlowNodes(graph.nodes), [graph.nodes, setFlowNodes]);
+    const onNodeDragStart = useCallback(() => {
+        dragging.current = true;
+    }, []);
+    const onNodeDragStop = useCallback((_: unknown, __: Node, moved: Node[]) => {
+        dragging.current = false;
+        setSaved((current) => {
+            const next = { layout: current.layout, positions: { ...current.positions } };
+            for (const node of moved) next.positions[node.id] = { x: node.position.x, y: node.position.y };
+            saveLayout(next);
+            return next;
+        });
+    }, []);
 
     const actions = useMemo<GraphActions>(
         () => ({
             errorId,
             busy,
+            activity,
             lastManager,
             soleManagers,
             update: onUpdate,
@@ -695,7 +847,20 @@ function Canvas({
             init: onInit,
             join: (server) => onJoin({ server }),
         }),
-        [errorId, busy, lastManager, soleManagers, onUpdate, onAsk, onSelectNode, check, reject, onInit, onJoin],
+        [
+            errorId,
+            busy,
+            activity,
+            lastManager,
+            soleManagers,
+            onUpdate,
+            onAsk,
+            onSelectNode,
+            check,
+            reject,
+            onInit,
+            onJoin,
+        ],
     );
 
     return (
@@ -703,12 +868,17 @@ function Canvas({
             <ReactFlow
                 nodes={flowNodes}
                 onNodesChange={onNodesChange}
-                onNodeClick={(_, node) => node.type === 'member' && onSelectNode((node as Node<MemberData>).data.node)}
+                onNodeClick={(_, node) =>
+                    node.type === 'member' &&
+                    Date.now() - connectEndedAt.current > 300 &&
+                    onSelectNode((node as Node<MemberData>).data.node)
+                }
                 edges={graph.edges}
                 nodeTypes={nodeTypes}
                 connectionMode={ConnectionMode.Loose}
                 isValidConnection={(c) => check(...ends(c)).kind !== 'invalid'}
                 onConnect={onConnect}
+                onNodeDragStart={onNodeDragStart}
                 onNodeDragStop={onNodeDragStop}
                 onConnectEnd={onConnectEnd}
                 connectionLineStyle={{
@@ -717,14 +887,15 @@ function Canvas({
                     strokeDasharray: '5 4',
                 }}
                 nodesConnectable
-                nodesDraggable={false}
+                nodesDraggable
                 elementsSelectable
-                fitView
-                fitViewOptions={{ padding: 0.2, maxZoom: 1 }}
                 minZoom={0.2}
                 maxZoom={2}
                 proOptions={{ hideAttribution: true }}
-                className="bg-background [&_.react-flow__controls]:overflow-hidden [&_.react-flow__controls]:rounded-lg [&_.react-flow__node-member]:cursor-pointer [&_.react-flow__node-standalone]:cursor-pointer"
+                className={cn(
+                    'bg-background [&_.react-flow__controls]:overflow-hidden [&_.react-flow__controls]:rounded-lg [&_.react-flow__node-member]:cursor-pointer [&_.react-flow__node-standalone]:cursor-pointer',
+                    animateNodes && 'swarm-flow-animated',
+                )}
                 style={
                     {
                         '--xy-controls-button-background-color': 'var(--card)',
@@ -738,6 +909,15 @@ function Canvas({
             >
                 <Background variant={BackgroundVariant.Lines} gap={40} lineWidth={0.6} />
                 <Controls position="bottom-left" showInteractive={false} />
+                <Panel position="top-right">
+                    <button
+                        type="button"
+                        onClick={resetLayout}
+                        className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs text-muted-foreground shadow-sm hover:bg-accent hover:text-foreground"
+                    >
+                        <RotateCcw className="size-3.5" /> Reset layout
+                    </button>
+                </Panel>
                 <ConnectionHint />
             </ReactFlow>
         </ActionsContext.Provider>
@@ -773,6 +953,7 @@ interface SwarmArchitectureProps {
     standalone: StandaloneServer[];
     nodeServer: (node: SwarmNode) => StandaloneServer | undefined;
     busy: string | null;
+    activity: Record<string, string>;
     lastManager: boolean;
     onSelectNode: (node: SwarmNode) => void;
     onUpdate: (node: SwarmNode, change: NodeChange) => void;

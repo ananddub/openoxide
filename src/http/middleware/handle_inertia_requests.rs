@@ -1,9 +1,11 @@
 use laravel::config::broadcasting::{Broadcasting, ConnectionConfig};
 use laravel::inertia::{self, Props, props};
 use laravel::prelude::*;
+use serde::Serialize;
 
 use crate::http::handlers::notifications::unread_count;
-use crate::models::User;
+use crate::http::handlers::workspaces::WorkspaceSettings;
+use crate::models::{User, Workspace, WorkspaceRole};
 use crate::services::update::{current_version, release};
 
 pub struct HandleInertiaRequests;
@@ -22,11 +24,18 @@ impl inertia::Middleware for HandleInertiaRequests {
             None => false,
         };
 
+        let workspaces = match &user {
+            Some(user) => Some(Box::pin(workspaces(user)).await?),
+            None => None,
+        };
+
         let current = current_version();
         let latest = release::cached().await.manifest.map(|manifest| manifest.version);
         let available = latest
             .as_deref()
             .is_some_and(|latest| release::is_newer(latest, &current));
+
+        let settings_user = user.clone();
 
         Ok(props! {
             reverbKey => reverb_key(),
@@ -40,13 +49,65 @@ impl inertia::Middleware for HandleInertiaRequests {
             auth => props! {
                 user => user,
                 isPanelAdmin => panel_admin,
+                workspaces => workspaces,
             },
+            workspaceSettings => inertia::optional(async move || match settings_user {
+                Some(user) => WorkspaceSettings::load(&user).await.map(Some),
+                None => Ok(None),
+            }),
             status => request.session().ok().and_then(|session| session.get::<String>("status")),
         })
     }
 
     fn error_page(&self) -> Option<&str> {
         Some("Error")
+    }
+}
+
+#[derive(Serialize)]
+struct WorkspaceSummary {
+    id: u64,
+    name: String,
+    slug: String,
+    role: WorkspaceRole,
+    is_personal: bool,
+    photo_url: Option<String>,
+    starred: bool,
+}
+
+#[derive(Serialize)]
+struct Workspaces {
+    active: WorkspaceSummary,
+    all: Vec<WorkspaceSummary>,
+}
+
+async fn workspaces(user: &User) -> laravel::Result<Workspaces> {
+    let active = Workspace::active(user).await?;
+    let listed = Workspace::for_user(user.id).await?;
+    let starred = listed
+        .iter()
+        .any(|(w, _, starred)| *starred && w.id == active.workspace.id);
+    let all = listed
+        .into_iter()
+        .map(|(workspace, role, starred)| summary(workspace, role, starred))
+        .collect();
+
+    Ok(Workspaces {
+        active: summary(active.workspace, active.role, starred),
+        all,
+    })
+}
+
+fn summary(workspace: Workspace, role: WorkspaceRole, starred: bool) -> WorkspaceSummary {
+    let photo_url = workspace.photo_url();
+    WorkspaceSummary {
+        id: workspace.id,
+        name: workspace.name,
+        slug: workspace.slug,
+        role,
+        is_personal: workspace.is_personal,
+        photo_url,
+        starred,
     }
 }
 

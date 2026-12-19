@@ -1,24 +1,36 @@
-import { router, useHttp } from '@inertiajs/react';
+import { useHttp, usePage } from '@inertiajs/react';
 import { Check, Copy, Crown, Loader2, Pencil, Trash2 } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { copyText } from '../../lib/clipboard';
 import { errorMessage } from '../../lib/errorMessage';
 import { cn } from '../../lib/utils';
+import { echoEnabled } from '../../lib/reverb';
 import { toast } from '../../lib/toast';
+import { ACTION_LABEL, SwarmRealtime, type SwarmOperationEvent } from '../../hooks/useSwarmOperations';
 import { RowMenu } from '../ListKit';
 import { Field } from '../shared/FormKit';
 import { Button } from '../ui/button';
 import { StatusBadge } from '../ui/table';
 import { DropdownMenuItem } from '../ui/dropdown';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../ui/sheet';
-import type { NodeChange, SwarmNode, SwarmOverview } from './swarmTypes';
+import type {
+    ClusterSnapshot,
+    NodeChange,
+    SwarmClusterRef,
+    SwarmNode,
+    SwarmOverview,
+    SwarmServerState,
+    SwarmSnapshotEvent,
+} from './swarmTypes';
+
+export type { SwarmClusterRef } from './swarmTypes';
 
 export type Pending =
     | { kind: 'leave'; server?: { id: number; name: string } }
     | { kind: 'forceLeave'; server?: { id: number; name: string } }
-    | { kind: 'remove'; node: SwarmNode }
-    | { kind: 'demote'; node: SwarmNode }
-    | { kind: 'promote'; node: SwarmNode };
+    | { kind: 'remove'; node: SwarmNode; name?: string }
+    | { kind: 'demote'; node: SwarmNode; name?: string }
+    | { kind: 'promote'; node: SwarmNode; name?: string };
 
 export const PENDING_COPY: Record<
     Pending['kind'],
@@ -40,17 +52,19 @@ export const PENDING_COPY: Record<
         title: 'Remove from cluster',
         label: 'Remove',
         description: (p) =>
-            `Remove "${p.kind === 'remove' ? p.node.hostname : ''}" from the cluster? Its apps move to other nodes.`,
+            `Remove "${p.kind === 'remove' ? p.name || p.node.hostname : ''}" from the cluster? Its apps move to other nodes.`,
     },
     demote: {
         title: 'Demote to Worker',
         label: 'Demote to Worker',
-        description: (p) => `Do you want to switch ${p.kind === 'demote' ? p.node.hostname : 'this node'} to Worker?`,
+        description: (p) =>
+            `Do you want to switch ${p.kind === 'demote' ? p.name || p.node.hostname : 'this node'} to Worker?`,
     },
     promote: {
         title: 'Promote to Manager',
         label: 'Switch to Manager',
-        description: (p) => `Do you want to switch ${p.kind === 'promote' ? p.node.hostname : 'this node'} to Manager?`,
+        description: (p) =>
+            `Do you want to switch ${p.kind === 'promote' ? p.name || p.node.hostname : 'this node'} to Manager?`,
     },
 };
 
@@ -280,12 +294,6 @@ export function labelText(node: SwarmNode): string {
 }
 
 /** Cluster state and node commands for one server, shared by the Servers sheet and the /swarm page. */
-/** One cluster's manager server, as the page lists them under "All". */
-export interface SwarmClusterRef {
-    cluster_id: string | null;
-    server_id: number;
-}
-
 function mergeOverviews(parts: { serverId: number; overview: SwarmOverview }[]): SwarmOverview {
     const active = parts.filter((part) => part.overview.status.active);
     const nodes = active.flatMap(({ serverId, overview }) =>
@@ -330,164 +338,341 @@ function undoChange(node: SwarmNode, change: NodeChange): NodeChange | null {
     return null;
 }
 
-export function useSwarmCluster(serverId: number | undefined, clusters?: SwarmClusterRef[]) {
-    const load = useHttp<Record<string, never>, SwarmOverview>({});
+/** Keeps the newer of two reads of the same cluster. */
+function newest(current: ClusterSnapshot | undefined, incoming: ClusterSnapshot): ClusterSnapshot {
+    return current?.synced_at && incoming.synced_at && current.synced_at > incoming.synced_at ? current : incoming;
+}
+
+function merged(
+    current: Record<number, ClusterSnapshot>,
+    incoming: ClusterSnapshot[] | undefined,
+): Record<number, ClusterSnapshot> {
+    if (!incoming?.length) return current;
+    const next = { ...current };
+    for (const snapshot of incoming) next[snapshot.server_id] = newest(next[snapshot.server_id], snapshot);
+    return next;
+}
+
+const SYNC_TIMEOUT_MS = 60_000;
+const POLL_MS = 4000;
+const SAFETY_POLL_MS = 15_000;
+
+export function useSwarmCluster(
+    serverId: number | undefined,
+    clusters?: SwarmClusterRef[],
+    initial?: ClusterSnapshot[],
+) {
+    const requestSync = useHttp<Record<string, number[]>, { pending: number[] }>({});
     const act = useHttp<Record<string, string>, unknown>({});
-    const [overview, setOverview] = useState<SwarmOverview | null>(null);
-    const [error, setError] = useState<string | null>(null);
-    const [loading, setLoading] = useState(false);
-    const [busy, setBusy] = useState<string | null>(null);
+    // The stored snapshots paint first; sockets and syncs only ever replace them.
+    const [snapshots, setSnapshots] = useState<Record<number, ClusterSnapshot>>(() => merged({}, initial));
+    const [liveClusters, setLiveClusters] = useState(clusters);
+    const [serverStates, setServerStates] = useState<Record<number, SwarmServerState>>({});
+    // Servers being read again, with the `synced_at` they had when the read was asked for.
+    const [syncing, setSyncing] = useState<Record<number, string | null>>({});
+    const snapshotsRef = useRef(snapshots);
+    snapshotsRef.current = snapshots;
+    // Operations that are queued or running, from the broadcasts of every session, this one included.
+    const [operations, setOperations] = useState<Record<string, SwarmOperationEvent>>({});
+    const intents = useRef(new Map<string, Intent>());
+    const settled = useRef(new Set<string>());
+    const earlySettled = useRef(new Map<string, SwarmOperationEvent>());
     const [pending, setPending] = useState<Pending | null>(null);
+    const userId = usePage<{ auth?: { user?: { id: number } | null } }>().props.auth?.user?.id;
 
     const fail = (response: { data: unknown }) => {
         toast.error(errorMessage(response.data) ?? 'The Swarm command failed.');
     };
 
-    const clusterKey = clusters?.map((cluster) => cluster.server_id).join(',');
+    const clusterKey = clusters
+        ?.map((cluster) => cluster.server_id)
+        .sort((a, b) => a - b)
+        .join(',');
+    const allMode = clusters !== undefined;
+    const ids = useMemo(
+        () =>
+            allMode
+                ? (liveClusters ?? []).map((cluster) => cluster.server_id)
+                : serverId === undefined
+                  ? []
+                  : [serverId],
+        [allMode, liveClusters, serverId],
+    );
+    const idsKey = ids.join(',');
 
-    const refreshAll = useCallback(() => {
-        const ids = clusterKey ? clusterKey.split(',').map(Number) : [];
-        setLoading(true);
-        void Promise.all(
+    // A new page visit brings its own clusters and snapshots; they merge into what sockets delivered.
+    useEffect(() => {
+        setLiveClusters(clusters);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [clusterKey]);
+    useEffect(() => {
+        setSnapshots((current) => merged(current, initial));
+    }, [initial]);
+
+    const apply = useCallback((incoming: ClusterSnapshot[]) => {
+        setSnapshots((current) => merged(current, incoming));
+        setSyncing((current) => {
+            const next = { ...current };
+            for (const snapshot of incoming) {
+                if (snapshot.server_id in next && snapshot.synced_at !== next[snapshot.server_id])
+                    delete next[snapshot.server_id];
+            }
+            return Object.keys(next).length === Object.keys(current).length ? current : next;
+        });
+    }, []);
+
+    const handleSnapshot = useEffectEvent((event: SwarmSnapshotEvent) => {
+        apply(event.snapshots);
+        if (allMode) setLiveClusters(event.clusters);
+        setServerStates((current) => {
+            const next = { ...current };
+            for (const state of event.servers) next[state.id] = state;
+            return next;
+        });
+    });
+
+    const awaiting = ids.some((id) => !snapshots[id]);
+    const syncingNow = Object.keys(syncing).length > 0;
+    const syncingRef = useRef(syncingNow);
+    syncingRef.current = syncingNow;
+    const loading = awaiting || syncingNow;
+
+    /** Reads the stored snapshots; it never reaches a host, and a stale one queues the single background sync. */
+    const pull = useCallback(async () => {
+        const reads = await Promise.all(
             ids.map((id) =>
-                fetch(`/servers/${id}/swarm`, {
-                    headers: { Accept: 'application/json' },
-                    credentials: 'same-origin',
-                })
-                    .then(async (response) => {
-                        if (!response.ok) throw new Error(errorMessage(await response.json().catch(() => null)) ?? '');
-                        return {
-                            serverId: id,
-                            overview: (await response.json()) as SwarmOverview,
-                        };
-                    })
+                fetch(`/servers/${id}/swarm`, { headers: { Accept: 'application/json' }, credentials: 'same-origin' })
+                    .then(
+                        async (response) => ((await response.json()) as { snapshot: ClusterSnapshot | null }).snapshot,
+                    )
                     .catch(() => null),
             ),
-        )
-            .then((parts) => {
-                const ok = parts.filter((part) => part !== null);
-                if (ids.length > 0 && ok.length === 0) setError('Could not read the Swarm state.');
-                else {
-                    setOverview(mergeOverviews(ok));
-                    setError(null);
-                }
-            })
-            .finally(() => setLoading(false));
-    }, [clusterKey]);
-
-    const refresh = useCallback(() => {
-        if (clusters) return refreshAll();
-        if (serverId === undefined) return;
-        setLoading(true);
-        load.get(`/servers/${serverId}/swarm`, {
-            onSuccess: (response: unknown) => {
-                setOverview(response as SwarmOverview);
-                setError(null);
-            },
-            onHttpException: (response) => setError(errorMessage(response.data) ?? 'Could not read the Swarm state.'),
-            onFinish: () => setLoading(false),
-        }).catch(() => setLoading(false));
+        );
+        apply(reads.filter((snapshot) => snapshot !== null));
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [serverId, clusters !== undefined, refreshAll]);
+    }, [idsKey, apply]);
+
+    // The sheet has no stored snapshot to start from, so it reads the cache once. After that the socket
+    // delivers; polling the cache is only the safety net for a missed broadcast, or for no socket at all.
+    useEffect(() => {
+        if (ids.some((id) => !snapshotsRef.current[id]) && !initial?.length) void pull();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [idsKey]);
+    useEffect(() => {
+        if (ids.length === 0 || !loading) return;
+        const timer = setInterval(() => void pull(), echoEnabled ? SAFETY_POLL_MS : POLL_MS);
+        return () => clearInterval(timer);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [idsKey, loading, pull]);
+
+    /** Asks for a fresh read; concurrent asks from any session share one sync and one broadcast. */
+    const refresh = useCallback(() => {
+        if (ids.length === 0 || syncingRef.current) return;
+        syncingRef.current = true;
+        setSyncing(Object.fromEntries(ids.map((id) => [id, snapshotsRef.current[id]?.synced_at ?? null])));
+        requestSync.transform(() => ({ server_ids: ids }));
+        requestSync
+            .post('/swarm/syncs', {
+                onSuccess: (response: unknown) => {
+                    const waiting = new Set((response as { pending: number[] }).pending);
+                    setSyncing((current) =>
+                        Object.fromEntries(Object.entries(current).filter(([id]) => waiting.has(Number(id)))),
+                    );
+                },
+                onHttpException: () => setSyncing({}),
+            })
+            .catch(() => setSyncing({}));
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [idsKey]);
 
     useEffect(() => {
-        setOverview(null);
-        setError(null);
-        setPending(null);
-        refresh();
-    }, [refresh]);
+        if (!syncingNow) return;
+        const expire = setTimeout(() => setSyncing({}), SYNC_TIMEOUT_MS);
+        return () => clearTimeout(expire);
+    }, [syncingNow]);
 
-    const settle = () => {
-        refresh();
-        router.reload({ only: ['servers', 'clusters'] });
+    useEffect(() => {
+        setPending(null);
+    }, [serverId, allMode]);
+
+    const { overview, error } = useMemo(() => {
+        const parts = ids.flatMap((id) => {
+            const snapshot = snapshots[id];
+            return snapshot?.overview ? [{ serverId: id, overview: snapshot.overview }] : [];
+        });
+        const failure = ids.map((id) => snapshots[id]?.error).find(Boolean) ?? null;
+        if (allMode) {
+            if (ids.length === 0) return { overview: mergeOverviews([]), error: null };
+            if (parts.length === 0) return { overview: null, error: failure };
+            return { overview: mergeOverviews(parts), error: null };
+        }
+        return { overview: parts[0]?.overview ?? null, error: parts.length === 0 ? failure : null };
+    }, [ids, snapshots, allMode]);
+
+    const finish = (event: SwarmOperationEvent, intent: Intent) => {
+        if (event.phase === 'completed') {
+            if (intent.completed) intent.completed(event);
+            else toast.success([event.message ?? 'Swarm command finished.', ...(event.warnings ?? [])].join(' '));
+        } else if (intent.failed) intent.failed(event);
+        else toast.error(event.message ?? 'The Swarm command failed.');
+    };
+
+    const handleEvent = useEffectEvent((event: SwarmOperationEvent) => {
+        if (settled.current.has(event.operation_id)) return;
+        if (event.phase === 'completed' || event.phase === 'failed') {
+            settled.current.add(event.operation_id);
+            setOperations((current) => {
+                const { [event.operation_id]: _done, ...rest } = current;
+                return rest;
+            });
+            const intent = intents.current.get(event.operation_id);
+            intents.current.delete(event.operation_id);
+            if (intent) {
+                finish(event, intent);
+            } else {
+                // Only the session that queued the operation shows a toast; keep the event briefly in
+                // case the broadcast arrived before the 202 response registered it via `track`.
+                earlySettled.current.set(event.operation_id, event);
+                setTimeout(() => earlySettled.current.delete(event.operation_id), 30_000);
+            }
+            // The snapshot broadcasts normally arrive first; this re-reads the stored ones so a dropped or reordered frame cannot leave a card stale.
+            void pull();
+        } else {
+            setOperations((current) => ({ ...current, [event.operation_id]: event }));
+        }
+    });
+
+    // A missed broadcast must not leave a card loading forever; jobs time out after ten minutes.
+    const running = Object.keys(operations).length;
+    useEffect(() => {
+        if (running === 0) return;
+        const timer = setInterval(() => void pull(), echoEnabled ? SAFETY_POLL_MS : POLL_MS);
+        const expire = setTimeout(
+            () => {
+                setOperations({});
+                void pull();
+            },
+            11 * 60 * 1000,
+        );
+        return () => {
+            clearInterval(timer);
+            clearTimeout(expire);
+        };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [running === 0]);
+
+    const activity = useMemo(() => {
+        const labels: Record<string, string> = {};
+        for (const event of Object.values(operations)) {
+            const label = ACTION_LABEL[event.action];
+            labels[`server:${event.server_id}`] = label;
+            if (event.node_id) labels[event.node_id] = label;
+            else if (event.action === 'init' || event.action === 'leave') {
+                labels[`cluster:${event.server_id}`] = label;
+                labels.swarm = label;
+            }
+        }
+        return labels;
+    }, [operations]);
+
+    const busy = useMemo(() => {
+        const latest = Object.values(operations).at(-1);
+        return latest ? (latest.node_id ?? 'swarm') : null;
+    }, [operations]);
+
+    /** Sends one cluster command. The server answers `202` at once; progress and outcome arrive as broadcasts. */
+    const queue = (
+        method: 'post' | 'patch' | 'delete',
+        url: string,
+        body: Record<string, unknown>,
+        intent: Intent = {},
+    ) => {
+        act.transform(() => body as Record<string, string>);
+        act[method](url, {
+            onSuccess: (response: unknown) => track(response as SwarmOperationEvent, intent),
+            onHttpException: fail,
+        }).catch(() => undefined);
+    };
+
+    /** Registers an operation the server accepted, so the card shows progress before the first broadcast. */
+    const track = (accepted: SwarmOperationEvent, intent: Intent = {}) => {
+        const early = earlySettled.current.get(accepted.operation_id);
+        if (early) {
+            earlySettled.current.delete(accepted.operation_id);
+            finish(early, intent);
+            return;
+        }
+        if (settled.current.has(accepted.operation_id)) return;
+        intents.current.set(accepted.operation_id, intent);
+        setOperations((current) =>
+            accepted.operation_id in current ? current : { ...current, [accepted.operation_id]: accepted },
+        );
     };
 
     const updateNode = (node: SwarmNode, change: NodeChange, name = node.hostname || 'Node', undoing = false) => {
-        setBusy(node.id);
-        act.transform(() => change as unknown as Record<string, string>);
-        act.patch(`/servers/${node.server_id ?? serverId}/swarm/nodes/${node.id}`, {
-            onSuccess: () => {
-                const undo = undoing ? null : undoChange(node, change);
-                if (undo) {
-                    toast.success(`${name}: ${describeChange(change)}`, {
-                        action: {
-                            label: 'Undo',
-                            onClick: () => updateNode(node, undo, name, true),
-                        },
-                        duration: 8000,
-                    });
-                } else toast.success(undoing ? `${name}: change undone.` : `${name} updated.`);
-                settle();
+        const undo = undoing ? null : undoChange(node, change);
+        queue(
+            'patch',
+            `/servers/${node.server_id ?? serverId}/swarm/nodes/${node.id}`,
+            change as Record<string, unknown>,
+            {
+                completed: (event) => {
+                    const warnings = event.warnings ?? [];
+                    if (undo) {
+                        toast.success([`${name}: ${describeChange(change)}`, ...warnings].join(' '), {
+                            action: { label: 'Undo', onClick: () => updateNode(node, undo, name, true) },
+                            duration: 8000,
+                        });
+                    } else toast.success(undoing ? `${name}: change undone.` : `${name} updated.`);
+                },
+                failed: (event) => toast.error(event.message ?? 'The Swarm command failed.'),
             },
-            onHttpException: fail,
-            onFinish: () => setBusy(null),
-        }).catch(() => setBusy(null));
+        );
     };
 
-    const initSwarm = () => {
-        if (serverId === undefined) return;
-        setBusy('swarm');
-        act.transform(() => ({}));
-        act.post(`/servers/${serverId}/swarm`, {
-            onSuccess: () => {
-                toast.success('Swarm initialized.');
-                settle();
-            },
-            onHttpException: fail,
-            onFinish: () => setBusy(null),
-        }).catch(() => setBusy(null));
+    const initSwarm = (target?: { id: number }) => {
+        const id = target?.id ?? serverId;
+        if (id === undefined) return;
+        queue('post', `/servers/${id}/swarm`, {});
     };
 
-    const confirm = () => {
+    const confirm = (resolveName?: (node: SwarmNode) => string) => {
         const current = pending;
         setPending(null);
         if (!current) return;
         const nodeServer = 'node' in current ? current.node.server_id : undefined;
         const leaveServer = current.kind === 'leave' || current.kind === 'forceLeave' ? current.server?.id : undefined;
         if (serverId === undefined && nodeServer === undefined && leaveServer === undefined) return;
-        act.transform(() => ({}));
-        const done = (message: string) => () => {
-            toast.success(message);
-            settle();
-        };
-        const options = (message: string) => ({
-            onSuccess: done(message),
-            onHttpException: fail,
-            onFinish: () => setBusy(null),
-        });
+        const nodeName = (node: SwarmNode, explicit?: string) =>
+            explicit || resolveName?.(node) || node.hostname || 'Node';
 
         switch (current.kind) {
             case 'leave':
-                setBusy('swarm');
-                // The server refuses to dissolve a Swarm that still runs stacks until it is told to force.
-                act.delete(`/servers/${leaveServer ?? serverId}/swarm`, {
-                    onSuccess: done('Left the Swarm.'),
-                    onHttpException: (response) => {
-                        const code = (response.data as { code?: string } | null)?.code;
-                        if (code === 'last_manager') setPending({ kind: 'forceLeave', server: current.server });
-                        else fail(response);
+                // The job refuses to dissolve a Swarm that still runs stacks until it is told to force.
+                queue(
+                    'delete',
+                    `/servers/${leaveServer ?? serverId}/swarm`,
+                    {},
+                    {
+                        failed: (event) => {
+                            if (event.code === 'last_manager')
+                                setPending({ kind: 'forceLeave', server: current.server });
+                            else toast.error(event.message ?? 'The Swarm command failed.');
+                        },
                     },
-                    onFinish: () => setBusy(null),
-                }).catch(() => setBusy(null));
-                break;
-            case 'forceLeave':
-                setBusy('swarm');
-                act.delete(`/servers/${leaveServer ?? serverId}/swarm?force=1`, options('Left the Swarm.')).catch(() =>
-                    setBusy(null),
                 );
                 break;
+            case 'forceLeave':
+                queue('delete', `/servers/${leaveServer ?? serverId}/swarm?force=1`, {});
+                break;
             case 'demote':
-                updateNode(current.node, { role: 'worker' });
+                updateNode(current.node, { role: 'worker' }, nodeName(current.node, current.name));
                 break;
             case 'promote':
-                updateNode(current.node, { role: 'manager' });
+                updateNode(current.node, { role: 'manager' }, nodeName(current.node, current.name));
                 break;
             case 'remove':
-                setBusy(current.node.id);
-                act.delete(
-                    `/servers/${current.node.server_id ?? serverId}/swarm/nodes/${current.node.id}`,
-                    options('Node removed.'),
-                ).catch(() => setBusy(null));
+                queue('delete', `/servers/${current.node.server_id ?? serverId}/swarm/nodes/${current.node.id}`, {});
                 break;
         }
     };
@@ -496,14 +681,31 @@ export function useSwarmCluster(serverId: number | undefined, clusters?: SwarmCl
         overview,
         error,
         loading,
+        syncing: syncingNow,
+        serverStates,
+        clusters: liveClusters,
         busy,
+        activity,
         pending,
         setPending,
         refresh,
         updateNode,
         initSwarm,
         confirm,
+        queue,
+        track,
+        /** Render once per page: it listens for the operation broadcasts. */
+        realtime:
+            echoEnabled && userId !== undefined ? (
+                <SwarmRealtime userId={userId} onEvent={handleEvent} onSnapshot={handleSnapshot} />
+            ) : null,
         working: busy === 'swarm',
         lastManager: Boolean(overview?.status && overview.status.managers <= 1),
     };
+}
+
+/** What the session that queued an operation does with its outcome, instead of the plain toast. */
+interface Intent {
+    completed?: (event: SwarmOperationEvent) => void;
+    failed?: (event: SwarmOperationEvent) => void;
 }

@@ -24,9 +24,11 @@ mod service;
 mod service_analytics;
 mod service_resources;
 mod ssh_key;
+mod swarm_snapshot;
 mod tag;
 mod user;
 mod vault_provider;
+mod workspace;
 
 pub use agent_command::{AgentCommand, AgentCommandStatus};
 pub use agent_module::AgentModule;
@@ -58,6 +60,10 @@ pub use service_resources::{
     ServiceSecurity,
 };
 pub use ssh_key::{SshKey, SshKeyPolicy};
+pub use swarm_snapshot::SwarmSnapshot;
 pub use tag::{Tag, TagPolicy};
 pub use user::{User, UserFactory};
 pub use vault_provider::{VaultProvider, VaultProviderPolicy};
+pub use workspace::{
+    ActiveWorkspace, InvitationStatus, Scope, Workspace, WorkspaceInvitation, WorkspaceMember, WorkspaceRole, can_use,
+};

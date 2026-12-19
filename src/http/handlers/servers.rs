@@ -26,7 +26,7 @@ use crate::http::dto::errors::ApiError;
 use crate::http::dto::servers::{OpenTerminalInput, ServerListing, StoreServer, TestServerInput, UpdateServer};
 use crate::models::{
     Schedule, ScheduleScope, Server, ServerMetric, ServerPolicy, ServerStatus, ServerTransport, Service, SshKey,
-    SshKeyPolicy, User,
+    SshKeyPolicy, User, Workspace,
 };
 use crate::services::agent as agent_service;
 use crate::services::{local_server, public_ip, ssh, terminal};
@@ -35,18 +35,20 @@ use crate::services::{local_server, public_ip, ssh, terminal};
 const SSH_SAMPLE_FRESH_SECONDS: u64 = 300;
 
 pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
+    let workspace = Workspace::active(&user).await?;
+    let scope = workspace.scope();
     local_server::ensure(&user).await?;
     let (servers, ssh_keys, schedules) = tokio::try_join!(
         Server::query()
-            .filter(Server::user_id.eq(user.id))
+            .filter(crate::in_workspace!(Server, scope))
             .order_by(Server::id.desc())
             .get(),
         SshKey::query()
-            .filter(SshKey::user_id.eq(user.id) & SshKey::is_local.is_null())
+            .filter(crate::in_workspace!(SshKey, scope) & SshKey::is_local.is_null())
             .order_by(SshKey::id.desc())
             .get(),
         Schedule::query()
-            .filter(Schedule::user_id.eq(user.id) & Schedule::scope.eq(ScheduleScope::Server))
+            .filter(crate::in_workspace!(Schedule, scope) & Schedule::scope.eq(ScheduleScope::Server))
             .order_by(Schedule::id.desc())
             .get(),
     )?;
@@ -130,6 +132,7 @@ pub async fn store(
     Authenticated(user): Authenticated<User>,
     Valid(form): Valid<StoreServer>,
 ) -> laravel::Result<Redirect> {
+    let workspace = Workspace::active(&user).await?;
     let key = selectable_key(&user, form.ssh_key_id).await?;
 
     let username = form.username.as_deref().unwrap_or("root");
@@ -154,6 +157,7 @@ pub async fn store(
 
     create!(Server {
         user_id: user.id,
+        workspace_id: Some(workspace.id()),
         public_ip: public_ip,
         ssh_key_id: Some(key.id),
         name: &form.name,

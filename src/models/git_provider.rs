@@ -5,12 +5,13 @@ use laravel::crypt::Encrypted;
 use laravel::model::{BelongsTo, model};
 use laravel::time::Timestamp;
 
-use crate::models::User;
+use crate::models::{User, can_use};
 
 #[model]
 pub struct GitProvider {
     pub id: u64,
     pub user_id: u64,
+    pub workspace_id: Option<u64>,
     pub name: String,
     #[default]
     pub provider_type: String,
@@ -33,14 +34,14 @@ pub struct GitProviderPolicy;
 #[policy]
 impl GitProviderPolicy {
     pub fn view(user: &User, provider: &GitProvider) -> bool {
-        user.id == provider.user_id
+        can_use(user, provider.user_id, provider.workspace_id)
     }
 
     pub fn update(user: &User, provider: &GitProvider) -> bool {
-        user.id == provider.user_id
+        can_use(user, provider.user_id, provider.workspace_id)
     }
 
     pub fn delete(user: &User, provider: &GitProvider) -> bool {
-        user.id == provider.user_id
+        can_use(user, provider.user_id, provider.workspace_id)
     }
 }

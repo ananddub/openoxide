@@ -12,14 +12,16 @@ use crate::http::dto::deployments::{
 };
 use crate::http::dto::errors::ApiError;
 use crate::http::dto::pagination::{ResultList, page_size};
-use crate::models::{Deployment, Project, Service, ServicePolicy, User};
+use crate::models::{Deployment, Project, Service, ServicePolicy, User, Workspace};
 use crate::services::log_files;
 
-fn owned_by(user: &User) -> db::Builder<Deployment> {
-    Deployment::query().has_where(
+async fn owned_by(user: &User) -> laravel::Result<db::Builder<Deployment>> {
+    let scope = Workspace::active(user).await?.scope();
+
+    Ok(Deployment::query().has_where(
         Deployment::service,
-        Service::project.exists_where(Project::user_id.eq(user.id)),
-    )
+        Service::project.exists_where(crate::in_workspace!(Project, scope)),
+    ))
 }
 
 /// The deployments as JSON with each log file's text under `logs`.
@@ -35,7 +37,7 @@ pub async fn index(
     Authenticated(user): Authenticated<User>,
     Query(q): Query<DeploymentHistoryQuery>,
 ) -> laravel::Result<Page> {
-    let mut query = owned_by(&user);
+    let mut query = owned_by(&user).await?;
     if let Some(status) = q.status {
         query = query.filter(Deployment::status.eq(status));
     }
@@ -169,6 +171,7 @@ pub async fn destroy_many(
     Valid(form): Valid<DeleteDeployments>,
 ) -> laravel::Result<Redirect> {
     let owned = owned_by(&user)
+        .await?
         .filter(Deployment::id.is_in(&form.ids))
         .with(Deployment::service)
         .get()
@@ -226,6 +229,7 @@ pub async fn api_cancel(
     Params(id): Params<u64>,
 ) -> laravel::Result<Json<DeploymentOperation>> {
     let deployment = owned_by(&user)
+        .await?
         .filter(Deployment::id.eq(id))
         .first()
         .await?
@@ -241,7 +245,7 @@ pub async fn api_list(
     Authenticated(user): Authenticated<User>,
     Query(q): Query<ListDeploymentsQuery>,
 ) -> laravel::Result<Json<ResultList<DeploymentSummary>>> {
-    let mut query = owned_by(&user);
+    let mut query = owned_by(&user).await?;
     if let Some(service_id) = q.service_id {
         query = query.filter(Deployment::service_id.eq(service_id));
     }
@@ -262,6 +266,7 @@ pub async fn api_get(
     Params(id): Params<u64>,
 ) -> laravel::Result<Json<DeploymentOperation>> {
     let deployment = owned_by(&user)
+        .await?
         .filter(Deployment::id.eq(id))
         .first()
         .await?
@@ -275,9 +280,11 @@ pub async fn api_deploy(
     Params(id): Params<u64>,
     Valid(input): Valid<DeployInput>,
 ) -> laravel::Result<(StatusCode, Json<DeploymentOperation>)> {
+    let workspace = Workspace::active(&user).await?;
+    let scope = workspace.scope();
     let service = Service::query()
         .filter(Service::id.eq(id))
-        .filter(Service::project.exists_where(Project::user_id.eq(user.id)))
+        .filter(Service::project.exists_where(crate::in_workspace!(Project, scope)))
         .first()
         .await?
         .ok_or_else(ApiError::not_found)?;

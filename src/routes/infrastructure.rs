@@ -6,7 +6,7 @@ use crate::http::handlers::servers::{
 };
 use crate::http::handlers::{
     certificate_installations, certificate_regenerations, certificates, infra, proxy_modes, schedule_cancellations,
-    schedule_runs, schedules, servers, ssh_keys, swarm_overview, tags,
+    schedule_runs, schedules, servers, ssh_keys, swarm_overview, swarm_syncs, tags,
 };
 use crate::http::middleware::terminal_proxy;
 use crate::routes::{connection_test_limit, setup_limit};
@@ -44,6 +44,7 @@ pub fn routes(route: &mut Router) {
     route.get("/ws/terminal", terminal_proxy);
 
     route.get("/swarm", swarm_overview::index);
+    route.post("/swarm/syncs", swarm_syncs::store);
     route.get("/servers/{server}/swarm", swarm::show);
     route.post("/servers/{server}/swarm", swarm::store);
     route.delete("/servers/{server}/swarm", swarm::destroy);

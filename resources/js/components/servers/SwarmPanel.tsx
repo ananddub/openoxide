@@ -18,6 +18,7 @@ import {
     PENDING_COPY,
     type Pending,
     labelText,
+    nodeTitle,
     useSwarmCluster,
 } from './swarmShared';
 import type { SwarmManagerServer, SwarmNode } from './swarmTypes';
@@ -94,11 +95,13 @@ function JoinTokens({ server, enabled }: { server: number; enabled: boolean }) {
 
 function Nodes({
     nodes,
+    server,
     busy,
     onAsk,
     onManage,
 }: {
     nodes: SwarmNode[];
+    server?: { id: number; name: string } | null;
     busy: string | null;
     onAsk: (pending: Pending) => void;
     onManage: (node: SwarmNode) => void;
@@ -109,42 +112,47 @@ function Nodes({
                 <p className="px-4 py-3 text-xs text-muted-foreground">No nodes reported.</p>
             ) : (
                 <ul className="divide-y divide-border">
-                    {nodes.map((node) => (
-                        <li key={node.id} className="flex items-start justify-between gap-3 px-4 py-3">
-                            <div className="min-w-0 space-y-2">
-                                <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
-                                    <span className="truncate text-sm font-medium text-foreground">
-                                        {node.hostname || node.id}
-                                    </span>
-                                    {node.current && <span className="text-xs text-muted-foreground">this server</span>}
-                                </div>
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                    <NodeRole node={node} />
-                                    <NodeAvailability node={node} />
-                                    <NodeStatus node={node} />
-                                </div>
-                                <p className="font-mono text-[11px] text-muted-foreground">
-                                    {[
-                                        node.addr,
-                                        node.engine_version && `Docker ${node.engine_version}`,
-                                        node.id.slice(0, 12),
-                                    ]
-                                        .filter(Boolean)
-                                        .join(' · ')}
-                                </p>
-                                {Object.keys(node.labels).length > 0 && (
-                                    <p className="font-mono text-[11px] break-all text-muted-foreground">
-                                        {labelText(node)}
+                    {nodes.map((node) => {
+                        const nodeServer = node.current ? server : null;
+                        return (
+                            <li key={node.id} className="flex items-start justify-between gap-3 px-4 py-3">
+                                <div className="min-w-0 space-y-2">
+                                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+                                        <span className="truncate text-sm font-medium text-foreground">
+                                            {nodeTitle(node, nodeServer)}
+                                        </span>
+                                        {node.current && (
+                                            <span className="text-xs text-muted-foreground">this server</span>
+                                        )}
+                                    </div>
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                        <NodeRole node={node} />
+                                        <NodeAvailability node={node} />
+                                        <NodeStatus node={node} />
+                                    </div>
+                                    <p className="font-mono text-[11px] text-muted-foreground">
+                                        {[
+                                            node.addr,
+                                            node.engine_version && `Docker ${node.engine_version}`,
+                                            node.id.slice(0, 12),
+                                        ]
+                                            .filter(Boolean)
+                                            .join(' · ')}
                                     </p>
+                                    {Object.keys(node.labels).length > 0 && (
+                                        <p className="font-mono text-[11px] break-all text-muted-foreground">
+                                            {labelText(node)}
+                                        </p>
+                                    )}
+                                </div>
+                                {busy === node.id ? (
+                                    <Loader2 className="mt-1 size-4 shrink-0 animate-spin text-muted-foreground" />
+                                ) : (
+                                    <NodeMenu node={node} server={nodeServer} onAsk={onAsk} onManage={onManage} />
                                 )}
-                            </div>
-                            {busy === node.id ? (
-                                <Loader2 className="mt-1 size-4 shrink-0 animate-spin text-muted-foreground" />
-                            ) : (
-                                <NodeMenu node={node} onAsk={onAsk} onManage={onManage} />
-                            )}
-                        </li>
-                    ))}
+                            </li>
+                        );
+                    })}
                 </ul>
             )}
         </Section>
@@ -171,6 +179,7 @@ export function SwarmPanel({
 
     return (
         <>
+            {cluster.realtime}
             <Sheet open={server !== null} onOpenChange={(open) => !open && onClose()}>
                 <SheetContent side="right">
                     <SheetHeader>
@@ -199,6 +208,7 @@ export function SwarmPanel({
                                         size="icon-xs"
                                         variant="ghost"
                                         onClick={refresh}
+                                        disabled={cluster.syncing}
                                         aria-label="Refresh Swarm"
                                     >
                                         <RefreshCw className={loading ? 'size-3 animate-spin' : 'size-3'} />
@@ -285,7 +295,13 @@ export function SwarmPanel({
                         {serverId !== undefined && <JoinTokens server={serverId} enabled={Boolean(status?.manager)} />}
 
                         {status?.manager && overview && (
-                            <Nodes nodes={overview.nodes} busy={busy} onAsk={setPending} onManage={setManaging} />
+                            <Nodes
+                                nodes={overview.nodes}
+                                server={server}
+                                busy={busy}
+                                onAsk={setPending}
+                                onManage={setManaging}
+                            />
                         )}
                     </div>
                 </SheetContent>
@@ -293,11 +309,12 @@ export function SwarmPanel({
 
             <NodeSheet
                 node={managing ? (overview?.nodes.find((node) => node.id === managing.id) ?? managing) : null}
+                server={managing?.current ? server : null}
                 lastManager={lastManager}
                 hasWorkers={Boolean(overview?.nodes.some((node) => node.role === 'worker'))}
                 busy={managing !== null && busy === managing.id}
                 onClose={() => setManaging(null)}
-                onUpdate={updateNode}
+                onUpdate={(node, change) => updateNode(node, change, nodeTitle(node, node.current ? server : null))}
             />
             {server && (
                 <JoinSwarmSheet
@@ -306,14 +323,14 @@ export function SwarmPanel({
                     managers={managers}
                     open={joining}
                     onClose={() => setJoining(false)}
-                    onJoined={refresh}
+                    onQueued={cluster.track}
                 />
             )}
 
             <ConfirmDialog
                 open={pending !== null}
                 onClose={() => setPending(null)}
-                onConfirm={cluster.confirm}
+                onConfirm={() => cluster.confirm((node) => nodeTitle(node, node.current ? server : null))}
                 title={pending ? PENDING_COPY[pending.kind].title : ''}
                 description={pending ? PENDING_COPY[pending.kind].description(pending) : ''}
                 confirmLabel={pending ? PENDING_COPY[pending.kind].label : 'Confirm'}

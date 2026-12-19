@@ -7,7 +7,7 @@ use laravel::validation::InvalidInput;
 use crate::console::is_cron;
 use crate::events::AuditRecorded;
 use crate::http::dto::panel_backups::SavePanelBackup;
-use crate::models::{Destination, PanelBackup, User};
+use crate::models::{Destination, PanelBackup, User, Workspace};
 
 /// The panel's data belongs to whoever owns the installation.
 pub async fn owner(user: &User) -> laravel::Result<()> {
@@ -18,9 +18,11 @@ pub async fn owner(user: &User) -> laravel::Result<()> {
 }
 
 pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
+    let workspace = Workspace::active(&user).await?;
+    let scope = workspace.scope();
     owner(&user).await?;
     let destinations = Destination::query()
-        .filter(Destination::user_id.eq(user.id))
+        .filter(crate::in_workspace!(Destination, scope))
         .order_by(Destination::name.asc())
         .get()
         .await?;
@@ -39,9 +41,11 @@ pub async fn update(
     Authenticated(user): Authenticated<User>,
     Valid(form): Valid<SavePanelBackup>,
 ) -> laravel::Result<Redirect> {
+    let workspace = Workspace::active(&user).await?;
+    let scope = workspace.scope();
     owner(&user).await?;
     let destination = Destination::query()
-        .filter(Destination::id.eq(form.destination_id) & Destination::user_id.eq(user.id))
+        .filter(Destination::id.eq(form.destination_id) & crate::in_workspace!(Destination, scope))
         .first()
         .await?;
     let mut errors = InvalidInput::new();

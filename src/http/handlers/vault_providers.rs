@@ -8,7 +8,7 @@ use laravel::validation::invalid;
 use crate::events::AuditRecorded;
 use crate::http::dto::connection_test::ConnectionTest;
 use crate::http::dto::vault::{SaveVaultProvider, TestVaultInput, UpdateVaultProvider};
-use crate::models::{User, VaultProvider, VaultProviderPolicy};
+use crate::models::{User, VaultProvider, VaultProviderPolicy, Workspace};
 use crate::services::vault;
 
 async fn used_by(user: &User, provider: &VaultProvider) -> laravel::Result<Option<String>> {
@@ -17,8 +17,10 @@ async fn used_by(user: &User, provider: &VaultProvider) -> laravel::Result<Optio
 }
 
 pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
+    let workspace = Workspace::active(&user).await?;
+    let scope = workspace.scope();
     let providers = VaultProvider::query()
-        .filter(VaultProvider::user_id.eq(user.id))
+        .filter(crate::in_workspace!(VaultProvider, scope))
         .order_by(VaultProvider::id.desc())
         .get()
         .await?;
@@ -44,6 +46,7 @@ pub async fn store(
     Authenticated(user): Authenticated<User>,
     Valid(form): Valid<SaveVaultProvider>,
 ) -> laravel::Result<Redirect> {
+    let workspace = Workspace::active(&user).await?;
     let name = form.name.as_str();
     let provider_type = form
         .provider_type
@@ -61,6 +64,7 @@ pub async fn store(
 
     create!(VaultProvider {
         user_id: user.id,
+        workspace_id: Some(workspace.id()),
         name: name,
         provider_type: &provider_type,
         api_url: form.api_url.as_deref(),

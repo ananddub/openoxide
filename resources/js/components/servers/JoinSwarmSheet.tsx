@@ -1,9 +1,9 @@
-import { router, useHttp } from '@inertiajs/react';
+import { useHttp } from '@inertiajs/react';
 import { Loader2, XCircle } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { OsLogo } from '../OsLogo';
 import { errorMessage } from '../../lib/errorMessage';
-import { toast } from '../../lib/toast';
+import type { SwarmOperationEvent } from '../../hooks/useSwarmOperations';
 import { Button } from '../ui/button';
 import { Field } from '../shared/FormKit';
 import { dotOption } from '../shared/OptionIcons';
@@ -24,10 +24,6 @@ function serverOption(server: SwarmManagerServer) {
     };
 }
 
-interface JoinResponse {
-    warnings?: string[];
-}
-
 /** Joins a standalone server to a Swarm that another of the user's servers manages. */
 export function JoinSwarmSheet({
     serverId,
@@ -38,7 +34,7 @@ export function JoinSwarmSheet({
     initialRole = 'worker',
     open,
     onClose,
-    onJoined,
+    onQueued,
 }: {
     /** Fixed server to add; leave unset together with `candidates` to let the user pick one. */
     serverId?: number;
@@ -49,9 +45,10 @@ export function JoinSwarmSheet({
     initialRole?: 'worker' | 'manager';
     open: boolean;
     onClose: () => void;
-    onJoined: () => void;
+    /** The server accepted the join; its progress and outcome arrive as broadcasts. */
+    onQueued: (operation: SwarmOperationEvent) => void;
 }) {
-    const http = useHttp<{ manager_server_id: number | null; role: 'worker' | 'manager' }, JoinResponse>({
+    const http = useHttp<{ manager_server_id: number | null; role: 'worker' | 'manager' }, SwarmOperationEvent>({
         manager_server_id: null,
         role: 'worker',
     });
@@ -78,10 +75,7 @@ export function JoinSwarmSheet({
         setError(null);
         http.post(`/servers/${targetId}/swarm/joins`, {
             onSuccess: (response: unknown) => {
-                const warnings = (response as JoinResponse).warnings ?? [];
-                toast.success([`${targetName} joined the Swarm.`, ...warnings].join(' '));
-                onJoined();
-                router.reload({ only: ['servers', 'clusters'] });
+                onQueued(response as SwarmOperationEvent);
                 onClose();
             },
             onHttpException: (response) => setError(errorMessage(response.data) ?? 'Could not join the Swarm.'),

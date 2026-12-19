@@ -34,6 +34,7 @@ import {
     Tags,
     TriangleAlertIcon,
     User,
+    Users,
 } from 'lucide-react';
 import { type ComponentType, Fragment, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Toaster } from 'sonner';
@@ -41,11 +42,11 @@ import { useDashboardPresence } from '../hooks/useDashboardPresence';
 import { DashboardRealtimeConnected, useDashboardRealtime } from '../hooks/useDashboardRealtime';
 import { type SidebarContext, usePageContext } from '../lib/pageContextNav';
 import { dismissToast, toast } from '../lib/toast';
-import { Logo } from './Logo';
 import { NotificationInbox } from './NotificationInbox';
 import { ModeToggle, PaletteMenu, useDarkMode } from './ThemeMenu';
 import { type AppVersion, SidebarVersion } from './update/SidebarVersion';
 import { UpdateSheet } from './update/UpdateSheet';
+import { WorkspaceSwitcher } from './workspace/WorkspaceSwitcher';
 import { useSystemUpdate } from './update/useSystemUpdate';
 import {
     DropdownMenu,
@@ -119,11 +120,18 @@ const GROUPS: NavGroup[] = [
         title: 'Organize & Audit',
         items: [
             { label: 'Tags', href: '/tags', icon: Tags },
+            { label: 'Workspace', href: '/workspace', icon: Users },
             { label: 'Audit Log', href: '/audit-logs', icon: ClipboardList },
         ],
     },
     ...(import.meta.env.DEV
-        ? [{ id: 'dev', title: 'Development', items: [{ label: 'SQLite Studio', href: '/dev/db', icon: Database }] }]
+        ? [
+              {
+                  id: 'dev',
+                  title: 'Development',
+                  items: [{ label: 'SQLite Studio', href: '/dev/db', icon: Database }],
+              },
+          ]
         : []),
 ];
 
@@ -292,21 +300,8 @@ function SidebarPanel({
     });
     return (
         <>
-            <div className={`flex h-12 shrink-0 items-center ${collapsed ? 'justify-center px-2' : 'px-3'}`}>
-                <Link
-                    prefetch
-                    href="/projects"
-                    onClick={onNavigate}
-                    aria-label="OpenOxide home"
-                    className={`group flex min-w-0 items-center rounded-lg p-1 outline-none focus-visible:ring-2 focus-visible:ring-ring/40 ${collapsed ? 'justify-center' : 'flex-1 gap-2.5'}`}
-                >
-                    <Logo className="size-6 shrink-0 text-foreground transition-opacity duration-200 group-hover:opacity-80" />
-                    {!collapsed && (
-                        <span className="brand-shimmer truncate text-[15px] leading-none font-semibold tracking-[-0.03em] text-sidebar-foreground">
-                            Open<span className="text-muted-foreground">Oxide</span>
-                        </span>
-                    )}
-                </Link>
+            <div className={`flex h-12 shrink-0 items-center ${collapsed ? 'px-2' : 'px-3'}`}>
+                <WorkspaceSwitcher collapsed={collapsed} onNavigate={onNavigate} />
             </div>
 
             <div className="relative min-h-0 flex-1 overflow-hidden">

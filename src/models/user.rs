@@ -5,6 +5,7 @@ use laravel::str;
 use laravel::time::Timestamp;
 
 use crate::config::servers::Servers;
+use crate::models::Workspace;
 
 #[model]
 #[derive(Authenticatable)]
@@ -13,6 +14,7 @@ pub struct User {
     pub name: String,
     pub email: String,
     pub avatar: Option<String>,
+    pub active_workspace_id: Option<u64>,
     pub email_verified_at: Option<Timestamp>,
     #[serde(skip)]
     pub password: PasswordHash,
@@ -39,12 +41,13 @@ impl User {
         if User::query().exists().await? {
             return Ok(());
         }
-        create!(User {
+        let user = create!(User {
             name: "Installer",
             email: RESERVED_OWNER_EMAIL,
             password: str::password(40),
         })
         .await?;
+        Workspace::open_personal(&user).await?;
         Ok(())
     }
 
@@ -55,12 +58,14 @@ impl User {
             .first()
             .await?;
         let Some(mut user) = reserved else {
-            return create!(User {
+            let user = create!(User {
                 name: name,
                 email: email,
                 password: password,
             })
-            .await;
+            .await?;
+            Workspace::open_personal(&user).await?;
+            return Ok(user);
         };
         update!(user {
             name: name,
@@ -69,6 +74,7 @@ impl User {
             created_at: laravel::now(),
         })
         .await?;
+        Workspace::take_over_personal(&user).await?;
         Ok(user)
     }
 

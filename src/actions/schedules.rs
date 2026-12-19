@@ -82,6 +82,7 @@ pub async fn create_script(
 ) -> laravel::Result<Schedule> {
     let schedule = create!(Schedule {
         user_id: user.id,
+        workspace_id: user.active_workspace_id,
         scope: scope,
         server_id: Some(server.id),
         name: &form.name,

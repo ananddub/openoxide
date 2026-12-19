@@ -9,7 +9,7 @@ use crate::http::dto::connection_test::ConnectionTest;
 use crate::http::dto::notifications::{
     NotificationChannelView, StoreNotificationChannel, TestNotificationChannelInput, UpdateNotificationChannel,
 };
-use crate::models::{NotificationChannel, NotificationChannelPolicy, User};
+use crate::models::{NotificationChannel, NotificationChannelPolicy, User, Workspace};
 use crate::services::notification_providers;
 use crate::services::notifications::{self, NotificationChannelConfig};
 
@@ -41,8 +41,10 @@ async fn clear_other_defaults(default: &NotificationChannel) -> laravel::Result<
 }
 
 pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
+    let workspace = Workspace::active(&user).await?;
+    let scope = workspace.scope();
     let channels = NotificationChannel::query()
-        .filter(NotificationChannel::user_id.eq(user.id))
+        .filter(crate::in_workspace!(NotificationChannel, scope))
         .order_by(NotificationChannel::id.desc())
         .get()
         .await?;
@@ -59,6 +61,7 @@ pub async fn store(
     Authenticated(user): Authenticated<User>,
     Valid(form): Valid<StoreNotificationChannel>,
 ) -> laravel::Result<Redirect> {
+    let workspace = Workspace::active(&user).await?;
     let name = form.name.as_str();
     let kind = form.kind.as_str();
     let config = prepare_config(kind, form.config, None)?;
@@ -66,6 +69,7 @@ pub async fn store(
 
     let channel = create!(NotificationChannel {
         user_id: user.id,
+        workspace_id: Some(workspace.id()),
         name: name,
         kind: kind,
         summary: &summary,

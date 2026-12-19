@@ -24,6 +24,7 @@ pub mod server_executor;
 pub mod ssh;
 pub mod ssh_agent;
 pub mod swarm;
+pub mod swarm_snapshots;
 pub mod swarm_stacks;
 pub mod templates;
 pub mod terminal;

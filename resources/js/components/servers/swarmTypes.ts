@@ -63,6 +63,9 @@ export interface MoveRequest extends JoinRequest {
     managerId: number;
     role: 'worker' | 'manager';
     clusterName: string;
+    sourceRole?: 'leader' | 'manager' | 'worker';
+    sourceClusterName?: string;
+    dissolvesCluster?: boolean;
 }
 
 export interface SwarmManagerServer {
@@ -93,4 +96,36 @@ export function labelChange(
     const remove_labels = Object.keys(before).filter((key) => !(key in after));
     if (Object.keys(add_labels).length === 0 && remove_labels.length === 0) return null;
     return { add_labels, remove_labels };
+}
+
+/** The last Swarm state read for the server that answers for one cluster. */
+export interface ClusterSnapshot {
+    server_id: number;
+    overview: SwarmOverview | null;
+    /** Why the latest read failed; the overview is then the last good one. */
+    error: string | null;
+    synced_at: string | null;
+}
+
+/** The Swarm columns of a panel server, pushed so open pages restyle without reloading. */
+export interface SwarmServerState {
+    id: number;
+    swarm_role: 'manager' | 'worker' | null;
+    swarm_state: string | null;
+    swarm_node_id?: string | null;
+    swarm_cluster_id: string | null;
+}
+
+/** A cluster and the server that answers for it. */
+export interface SwarmClusterRef {
+    cluster_id: string | null;
+    server_id: number;
+}
+
+/** A `swarm.snapshot` broadcast. */
+export interface SwarmSnapshotEvent {
+    workspace_id?: number | null;
+    snapshots: ClusterSnapshot[];
+    clusters: SwarmClusterRef[];
+    servers: SwarmServerState[];
 }

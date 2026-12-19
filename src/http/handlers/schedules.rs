@@ -8,19 +8,24 @@ use crate::actions;
 use crate::events::AuditRecorded;
 use crate::http::dto::errors::ApiError;
 use crate::http::dto::schedules::{SaveSchedule, ScheduleRun, ScheduleServerOption, SetEnabled, UpdateSchedule};
-use crate::models::{Schedule, SchedulePolicy, ScheduleScope, Server, User};
+use crate::models::{Schedule, SchedulePolicy, ScheduleScope, Server, User, Workspace};
 
 /// Script schedules of the panel host and of the user's servers; service schedules live on their
 /// service.
 pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
+    let workspace = Workspace::active(&user).await?;
+    let scope = workspace.scope();
     let host = actions::schedules::panel_server(&user).await?;
     let servers = Server::query()
-        .filter(Server::user_id.eq(user.id))
+        .filter(crate::in_workspace!(Server, scope))
         .order_by(Server::name.asc())
         .get()
         .await?;
     let schedules = Schedule::query()
-        .filter(Schedule::user_id.eq(user.id) & Schedule::scope.is_in([ScheduleScope::Panel, ScheduleScope::Server]))
+        .filter(
+            crate::in_workspace!(Schedule, scope)
+                & Schedule::scope.is_in([ScheduleScope::Panel, ScheduleScope::Server]),
+        )
         .order_by(Schedule::id.desc())
         .get()
         .await?;
@@ -152,8 +157,9 @@ fn landing(schedule: &Schedule) -> Redirect {
 }
 
 async fn find_owned(user: &User, id: u64) -> laravel::Result<Schedule> {
+    let scope = Workspace::active(user).await?.scope();
     Schedule::query()
-        .filter(Schedule::id.eq(id) & Schedule::user_id.eq(user.id))
+        .filter(Schedule::id.eq(id) & crate::in_workspace!(Schedule, scope))
         .first()
         .await?
         .ok_or_else(ApiError::not_found)

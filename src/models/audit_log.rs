@@ -7,6 +7,7 @@ use crate::models::User;
 pub struct AuditLog {
     pub id: u64,
     pub user_id: Option<u64>,
+    pub workspace_id: Option<u64>,
     pub user_email: String,
     pub action: String,
     #[default]
@@ -33,6 +34,7 @@ impl AuditLog {
     ) {
         let _ = create!(AuditLog {
             user_id: Some(user.id),
+            workspace_id: user.active_workspace_id,
             user_email: &user.email,
             action: action,
             category: category,

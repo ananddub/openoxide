@@ -1,4 +1,4 @@
-import { Head, router, useHttp } from '@inertiajs/react';
+import { Head, router } from '@inertiajs/react';
 import {
     Box,
     Globe,
@@ -12,9 +12,7 @@ import {
     ShieldCheck,
     Users,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
-import { errorMessage } from '../lib/errorMessage';
-import { toast } from '../lib/toast';
+import { useCallback, useMemo, useState } from 'react';
 import {
     ClearFilters,
     ConfirmDialog,
@@ -54,6 +52,7 @@ import {
 } from '../components/servers/swarmShared';
 import { DropdownMenuItem } from '../components/ui/dropdown';
 import type {
+    ClusterSnapshot,
     JoinRequest,
     MoveRequest,
     NodeChange,
@@ -73,6 +72,7 @@ interface ServerItem {
     os_info?: string | null;
     swarm_role?: 'manager' | 'worker' | null;
     swarm_state?: string | null;
+    swarm_node_id?: string | null;
     swarm_cluster_id?: string | null;
 }
 
@@ -107,12 +107,14 @@ export function findNodeServer(servers: ServerItem[], node: SwarmNode, selectedS
     const addr = node.addr.split(':')[0];
     const hostname = node.hostname.toLowerCase();
     const clusterId = servers.find((item) => item.id === (node.server_id ?? selectedServerId))?.swarm_cluster_id;
-    // A `down` entry only claims a server that still belongs to its own cluster; one that moved on (or is unknown) is a ghost.
+    // A node only claims a server that still belongs to its own cluster; one that moved on is a ghost, even while still `ready`.
+    // An unknown cluster still rejects `down` entries.
     const claimable = (item: ServerItem) =>
-        node.status !== 'down' || (!!clusterId && item.swarm_cluster_id === clusterId);
+        clusterId ? !item.swarm_cluster_id || item.swarm_cluster_id === clusterId : node.status !== 'down';
     const candidates = servers.filter(claimable);
     return (
         (node.current ? servers.find((item) => item.id === (node.server_id ?? selectedServerId)) : undefined) ??
+        candidates.find((item) => item.swarm_node_id === node.id) ??
         candidates.find((item) => item.host === addr) ??
         candidates.find((item) => item.public_ip === addr) ??
         candidates.find((item) => item.name.toLowerCase() === hostname)
@@ -120,19 +122,40 @@ export function findNodeServer(servers: ServerItem[], node: SwarmNode, selectedS
 }
 
 export default function Swarm({
-    servers,
+    servers: serverProps,
     selectedServerId,
     allServers = false,
-    clusters = [],
+    clusters: clusterProps = [],
+    initialSnapshots = [],
 }: {
     servers: ServerItem[];
     selectedServerId: number | null;
     allServers?: boolean;
     clusters?: SwarmClusterRef[];
+    initialSnapshots?: ClusterSnapshot[];
 }) {
-    const server = allServers ? null : (servers.find((item) => item.id === selectedServerId) ?? null);
-    const cluster = useSwarmCluster(server?.id, allServers ? clusters : undefined);
-    const { overview, error, loading, busy, pending, setPending, refresh, working, lastManager } = cluster;
+    const selected = allServers ? null : (serverProps.find((item) => item.id === selectedServerId) ?? null);
+    const cluster = useSwarmCluster(selected?.id, allServers ? clusterProps : undefined, initialSnapshots);
+    const { overview, error, loading, busy, activity, pending, setPending, refresh, working, lastManager } = cluster;
+    const clusters = cluster.clusters ?? clusterProps;
+    // Swarm roles follow the pushed snapshots, so a join or leave restyles the cards without a page reload.
+    const servers = useMemo(
+        () =>
+            serverProps.map((item) => {
+                const state = cluster.serverStates[item.id];
+                return state
+                    ? {
+                          ...item,
+                          swarm_role: state.swarm_role,
+                          swarm_state: state.swarm_state,
+                          swarm_node_id: state.swarm_node_id ?? item.swarm_node_id,
+                          swarm_cluster_id: state.swarm_cluster_id,
+                      }
+                    : item;
+            }),
+        [serverProps, cluster.serverStates],
+    );
+    const server = selected ? (servers.find((item) => item.id === selected.id) ?? null) : null;
     const [view, setView] = useViewMode<ArchitectureViewMode>('swarm-nodes', 'grid', ['grid', 'list', 'architecture']);
     const [search, setSearch] = useState('');
     const [role, setRole] = useState('all');
@@ -141,13 +164,7 @@ export default function Swarm({
     const [adding, setAdding] = useState(false);
     const [tokens, setTokens] = useState(false);
     const [joinRequest, setJoinRequest] = useState<JoinRequest | null>(null);
-    const [initing, setIniting] = useState<number | null>(null);
-    const initHttp = useHttp<Record<string, never>, unknown>({});
     const [moving, setMoving] = useState<MoveRequest | null>(null);
-    const moveHttp = useHttp<{ manager_server_id: number | null; role: string }, unknown>({
-        manager_server_id: null,
-        role: 'worker',
-    });
 
     const status = overview?.status;
     const nodes = useMemo(() => overview?.nodes ?? [], [overview]);
@@ -172,7 +189,9 @@ export default function Swarm({
         }
         return servers.filter(
             (item) =>
-                !inCluster.has(item.id) && (!q || `${item.name} ${item.host} standalone`.toLowerCase().includes(q)),
+                !inCluster.has(item.id) &&
+                !item.swarm_role &&
+                (!q || `${item.name} ${item.host} standalone`.toLowerCase().includes(q)),
         );
     }, [allServers, servers, nodes, selectedServerId, search, role, availability]);
     const pagination = usePagination(filtered, 'swarm-nodes');
@@ -191,57 +210,26 @@ export default function Swarm({
         })),
     ];
 
-    const nodeServer = (node: SwarmNode) => findNodeServer(servers, node, selectedServerId);
+    const nodeServer = useCallback(
+        (node: SwarmNode) => findNodeServer(servers, node, selectedServerId),
+        [servers, selectedServerId],
+    );
     const updateNode = (node: SwarmNode, change: NodeChange) =>
         cluster.updateNode(node, change, nodeTitle(node, nodeServer(node)));
-
-    const reloadServers = () => router.reload({ only: ['servers', 'clusters'] });
 
     const confirmMove = () => {
         const request = moving;
         if (!request) return;
         setMoving(null);
-        moveHttp.transform(() => ({
+        cluster.queue('post', `/servers/${request.server.id}/swarm/joins`, {
             manager_server_id: request.managerId,
             role: request.role,
-        }));
-        moveHttp
-            .post(`/servers/${request.server.id}/swarm/joins`, {
-                onSuccess: () => {
-                    toast.success(
-                        `${request.server.name} moved to ${request.clusterName} as ${capitalize(request.role)}.`,
-                    );
-                    reloadServers();
-                    refresh();
-                },
-                onHttpException: (response) => {
-                    toast.error(errorMessage(response.data) ?? `Could not move ${request.server.name}.`);
-                },
-            })
-            .catch(() => undefined);
-    };
-
-    const initSwarm = (target: { id: number; name: string }) => {
-        if (initing !== null) return;
-        setIniting(target.id);
-        initHttp
-            .post(`/servers/${target.id}/swarm`, {
-                onSuccess: () => {
-                    toast.success(`Swarm initialized on ${target.name}.`);
-                    reloadServers();
-                    refresh();
-                },
-                onHttpException: (response) => {
-                    toast.error(errorMessage(response.data) ?? 'The Swarm command failed.');
-                },
-                onFinish: () => setIniting(null),
-            })
-            .catch(() => setIniting(null));
+        });
     };
 
     const standaloneMenu = (item: ServerItem) => (
         <RowMenu label={item.name}>
-            <DropdownMenuItem className="gap-2 text-xs" disabled={initing !== null} onClick={() => initSwarm(item)}>
+            <DropdownMenuItem className="gap-2 text-xs" onClick={() => cluster.initSwarm(item)}>
                 <Layers className="size-3.5" /> Init Swarm
             </DropdownMenuItem>
             <DropdownMenuItem className="gap-2 text-xs" onClick={() => setJoinRequest({ server: item })}>
@@ -262,7 +250,7 @@ export default function Swarm({
           ? `${status.nodes || nodes.length} nodes · ${status.managers} managers${status.node_addr ? ` · ${status.node_addr}` : ''}`
           : 'Cluster nodes, join tokens and availability across your servers.';
 
-    const initBusy = working || initing !== null;
+    const initBusy = working;
     const hasCluster = servers.some((item) => item.swarm_role === 'manager');
     // Idle servers, or a manager alone in its own cluster: a join replaces that empty Swarm.
     const aloneInCluster = (item: ServerItem) =>
@@ -293,7 +281,7 @@ export default function Swarm({
                     type="button"
                     className={hasCluster ? OUTLINE_ACTION : PRIMARY_ACTION}
                     disabled={initBusy}
-                    onClick={() => initSwarm(server)}
+                    onClick={() => cluster.initSwarm(server)}
                 >
                     {initBusy ? <Loader2 className="size-3.5 animate-spin" /> : <Layers className="size-3.5" />}
                     Init Swarm
@@ -316,6 +304,7 @@ export default function Swarm({
     return (
         <>
             <Head title="Swarm" />
+            {cluster.realtime}
             <SectionHeader title="Swarm" description={summary} action={actions} />
 
             {servers.length === 0 ? (
@@ -329,7 +318,12 @@ export default function Swarm({
                     <Toolbar
                         action={
                             <>
-                                <ToolbarButton icon={RefreshCw} label="Refresh" onClick={refresh} disabled={loading} />
+                                <ToolbarButton
+                                    icon={RefreshCw}
+                                    label="Refresh"
+                                    onClick={refresh}
+                                    disabled={cluster.syncing}
+                                />
                                 <ViewToggle view={view} onChange={setView} architecture />
                             </>
                         }
@@ -396,13 +390,14 @@ export default function Swarm({
                                 standalone={standalone}
                                 nodeServer={nodeServer}
                                 busy={busy}
+                                activity={activity}
                                 lastManager={lastManager}
                                 onSelectNode={setManaging}
                                 onUpdate={updateNode}
                                 onAsk={(kind, node) => setPending({ kind, node })}
                                 onJoin={setJoinRequest}
                                 onMove={setMoving}
-                                onInit={initSwarm}
+                                onInit={cluster.initSwarm}
                             />
                         ) : view === 'grid' ? (
                             <ViewGrid>
@@ -423,8 +418,11 @@ export default function Swarm({
                                                 <span className="font-mono">{node.addr || node.id.slice(0, 12)}</span>
                                             }
                                         >
-                                            {busy === node.id ? (
-                                                <Loader2 className="size-4 animate-spin text-muted-foreground" />
+                                            {activity[node.id] ? (
+                                                <Loader2
+                                                    className="size-4 animate-spin text-muted-foreground"
+                                                    aria-label={activity[node.id]}
+                                                />
                                             ) : (
                                                 <NodeMenu
                                                     node={node}
@@ -528,8 +526,11 @@ export default function Swarm({
                                             {labelText(node) || '—'}
                                         </Td>
                                         <Td align="right">
-                                            {busy === node.id ? (
-                                                <Loader2 className="size-4 animate-spin text-muted-foreground" />
+                                            {activity[node.id] ? (
+                                                <Loader2
+                                                    className="size-4 animate-spin text-muted-foreground"
+                                                    aria-label={activity[node.id]}
+                                                />
                                             ) : (
                                                 <NodeMenu
                                                     node={node}
@@ -591,7 +592,7 @@ export default function Swarm({
                     initialRole={joinRequest.role}
                     open
                     onClose={() => setJoinRequest(null)}
-                    onJoined={refresh}
+                    onQueued={cluster.track}
                 />
             )}
             <JoinSwarmSheet
@@ -601,22 +602,44 @@ export default function Swarm({
                     .map(({ id, name, host, os_info }) => ({ id, name, host, os_info }))}
                 open={adding}
                 onClose={() => setAdding(false)}
-                onJoined={refresh}
+                onQueued={cluster.track}
             />
             <ConfirmDialog
                 open={moving !== null}
                 onClose={() => setMoving(null)}
                 onConfirm={confirmMove}
-                title="Move server"
-                description={
-                    moving ? `Move ${moving.server.name} to ${moving.clusterName} as ${capitalize(moving.role)}?` : ''
+                title={
+                    moving?.sourceRole === 'leader'
+                        ? `Move cluster leader "${moving.server.name}"`
+                        : moving?.sourceRole === 'manager'
+                          ? `Move manager "${moving.server.name}"`
+                          : moving
+                            ? `Move "${moving.server.name}"`
+                            : 'Move server'
                 }
-                confirmLabel="Move"
+                description={
+                    !moving
+                        ? ''
+                        : moving.sourceRole === 'leader' && moving.dissolvesCluster
+                          ? `${moving.server.name} is the Leader (and only node) of ${moving.sourceClusterName ?? 'its cluster'}. Moving it to ${moving.clusterName} as ${capitalize(moving.role)} will dissolve the current Swarm, stop all Swarm services on it, and join the new cluster.`
+                          : moving.sourceRole === 'leader'
+                            ? `${moving.server.name} is the Leader of ${moving.sourceClusterName ?? 'its cluster'}. Moving it to ${moving.clusterName} as ${capitalize(moving.role)} will force it out of the current cluster, trigger a leader re-election, and drain its running tasks.`
+                            : moving.sourceRole === 'manager'
+                              ? `${moving.server.name} is a Manager in ${moving.sourceClusterName ?? 'its cluster'}. Moving it to ${moving.clusterName} as ${capitalize(moving.role)} will remove it from the current cluster's Raft quorum and drain its running tasks.`
+                              : `Move ${moving.server.name} from ${moving.sourceClusterName ?? 'its current cluster'} to ${moving.clusterName} as ${capitalize(moving.role)}? It will leave its current cluster and drain its running tasks.`
+                }
+                typeToConfirm={
+                    moving &&
+                    (moving.sourceRole === 'leader' || moving.sourceRole === 'manager' || moving.dissolvesCluster)
+                        ? moving.server.name
+                        : undefined
+                }
+                confirmLabel={moving?.sourceRole === 'leader' ? 'Move leader' : 'Move'}
             />
             <ConfirmDialog
                 open={pending !== null}
                 onClose={() => setPending(null)}
-                onConfirm={cluster.confirm}
+                onConfirm={() => cluster.confirm((node) => nodeTitle(node, nodeServer(node)))}
                 title={pending ? PENDING_COPY[pending.kind].title : ''}
                 description={
                     pending?.kind === 'remove'

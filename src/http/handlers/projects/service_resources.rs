@@ -884,6 +884,7 @@ pub async fn store_schedule(
     let service_name = actions::schedules::container_target(Some(service.id), form.service_name.as_deref())?;
     create!(Schedule {
         user_id: user.id,
+        workspace_id: user.active_workspace_id,
         service_id: Some(service.id),
         name: name,
         cron_expression: &form.cron_expression,

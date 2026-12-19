@@ -7,7 +7,7 @@ use laravel::validation::invalid;
 
 use crate::events::AuditRecorded;
 use crate::http::dto::ssh_keys::{GenerateSshKey, GeneratedKeyPair, SshKeyDetails, StoreSshKey, UpdateSshKey};
-use crate::models::{GitProvider, Server, SshKey, SshKeyPolicy, User};
+use crate::models::{GitProvider, Server, SshKey, SshKeyPolicy, User, Workspace};
 
 // The RSA prime search is CPU-bound and would stall the async workers.
 async fn generate_keypair(key_type: &'static str) -> laravel::Result<(String, String)> {
@@ -35,8 +35,10 @@ pub async fn generate(
 }
 
 pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
+    let workspace = Workspace::active(&user).await?;
+    let scope = workspace.scope();
     let keys = SshKey::query()
-        .filter(SshKey::user_id.eq(user.id) & SshKey::is_local.is_null())
+        .filter(crate::in_workspace!(SshKey, scope) & SshKey::is_local.is_null())
         .order_by(SshKey::id.desc())
         .get()
         .await?;
@@ -48,6 +50,8 @@ pub async fn store(
     Authenticated(user): Authenticated<User>,
     Valid(form): Valid<StoreSshKey>,
 ) -> laravel::Result<Redirect> {
+    let workspace = Workspace::active(&user).await?;
+    let scope = workspace.scope();
     let (private_key, raw_public_key) = match form.private_key.clone() {
         Some(private_key) if !form.generate => (private_key, form.public_key.clone().unwrap_or_default()),
         _ => generate_keypair("rsa2048").await?,
@@ -59,7 +63,7 @@ pub async fn store(
     };
 
     if SshKey::query()
-        .filter(SshKey::user_id.eq(user.id) & SshKey::fingerprint.eq(&fingerprint))
+        .filter(crate::in_workspace!(SshKey, scope) & SshKey::fingerprint.eq(&fingerprint))
         .exists()
         .await?
     {
@@ -68,6 +72,7 @@ pub async fn store(
 
     create!(SshKey {
         user_id: user.id,
+        workspace_id: Some(workspace.id()),
         name: &form.name,
         public_key: &public_key,
         private_key_encrypted: &private_key,
@@ -110,6 +115,8 @@ pub async fn update(
     mut key: SshKey,
     Valid(form): Valid<UpdateSshKey>,
 ) -> laravel::Result<Redirect> {
+    let workspace = Workspace::active(&user).await?;
+    let scope = workspace.scope();
     user.authorize(SshKeyPolicy::update, &key).await?;
 
     let new_private = form.private_key.as_deref().map(str::trim).filter(|k| !k.is_empty());
@@ -135,7 +142,7 @@ pub async fn update(
         }
 
         if SshKey::query()
-            .filter(SshKey::user_id.eq(user.id) & SshKey::fingerprint.eq(&fingerprint) & SshKey::id.ne(key.id))
+            .filter(crate::in_workspace!(SshKey, scope) & SshKey::fingerprint.eq(&fingerprint) & SshKey::id.ne(key.id))
             .exists()
             .await?
         {

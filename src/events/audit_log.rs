@@ -5,6 +5,7 @@ use crate::models::User;
 #[derive(Event)]
 pub struct AuditRecorded {
     pub user_id: u64,
+    pub workspace_id: Option<u64>,
     pub user_email: String,
     pub action: String,
     pub category: String,
@@ -24,6 +25,7 @@ impl AuditRecorded {
     ) {
         let _ = Self {
             user_id: user.id,
+            workspace_id: user.active_workspace_id,
             user_email: user.email.clone(),
             action: action.to_string(),
             category: category.to_string(),

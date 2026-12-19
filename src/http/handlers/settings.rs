@@ -6,11 +6,12 @@ use laravel::prelude::*;
 
 use crate::events::AuditRecorded;
 use crate::http::dto::settings::{UpdatePassword, UpdateProfile};
-use crate::models::{AuditLog, Project, Service, User};
+use crate::models::{AuditLog, Project, Service, User, Workspace};
 
 async fn recent_audit_logs(user: &User) -> laravel::Result<Vec<AuditLog>> {
+    let scope = Workspace::active(user).await?.scope();
     AuditLog::query()
-        .filter(AuditLog::user_id.eq(user.id))
+        .filter(crate::in_workspace!(AuditLog, scope))
         .order_by(AuditLog::id.desc())
         .limit(500)
         .get()
@@ -19,6 +20,7 @@ async fn recent_audit_logs(user: &User) -> laravel::Result<Vec<AuditLog>> {
 
 /// The services named in the audit log, newest first, so their icons can be shown.
 async fn audited_services(user: &User, logs: &[AuditLog]) -> laravel::Result<Vec<Service>> {
+    let scope = Workspace::active(user).await?.scope();
     let names: Vec<String> = logs
         .iter()
         .filter(|log| log.resource_type == "service")
@@ -26,7 +28,7 @@ async fn audited_services(user: &User, logs: &[AuditLog]) -> laravel::Result<Vec
         .collect();
 
     Service::query()
-        .filter(Service::project.exists_where(Project::user_id.eq(user.id)))
+        .filter(Service::project.exists_where(crate::in_workspace!(Project, scope)))
         .filter(Service::name.is_in(names))
         .order_by(Service::id.desc())
         .get()

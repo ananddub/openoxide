@@ -14,7 +14,7 @@ use crate::http::dto::certificates::{
 };
 use crate::http::dto::pagination::{PageQuery, ResultList};
 use crate::jobs::RemoveCertificate;
-use crate::models::{Certificate, CertificatePolicy, CertificateRenewal, Server, User};
+use crate::models::{Certificate, CertificatePolicy, CertificateRenewal, Server, User, Workspace};
 use crate::services::certificates::{Pair, PairError, check_pair, expiry, parse_domains, self_signed};
 use crate::services::local_server;
 
@@ -58,15 +58,17 @@ fn to_view(cert: Certificate) -> CertificateView {
 }
 
 pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
+    let workspace = Workspace::active(&user).await?;
+    let scope = workspace.scope();
     local_server::ensure(&user).await?;
 
     let (certificates, servers) = tokio::try_join!(
         Certificate::query()
-            .filter(Certificate::user_id.eq(user.id))
+            .filter(crate::in_workspace!(Certificate, scope))
             .order_by(Certificate::id.desc())
             .get(),
         Server::query()
-            .filter(Server::user_id.eq(user.id))
+            .filter(crate::in_workspace!(Server, scope))
             .order_by(Server::name.asc())
             .get(),
     )?;
@@ -96,6 +98,8 @@ pub async fn store(
     Authenticated(user): Authenticated<User>,
     Valid(form): Valid<StoreCertificate>,
 ) -> laravel::Result<Redirect> {
+    let workspace = Workspace::active(&user).await?;
+    let scope = workspace.scope();
     let name = form.name.as_str();
     let cert_path = slugify_path(&form.certificate_path);
     if cert_path.is_empty() {
@@ -121,7 +125,7 @@ pub async fn store(
     };
 
     if Certificate::query()
-        .filter(Certificate::user_id.eq(user.id) & Certificate::certificate_path.eq(&cert_path))
+        .filter(crate::in_workspace!(Certificate, scope) & Certificate::certificate_path.eq(&cert_path))
         .exists()
         .await?
     {
@@ -132,6 +136,7 @@ pub async fn store(
 
     let certificate = create!(Certificate {
         user_id: user.id,
+        workspace_id: Some(workspace.id()),
         server_id: form.server_id,
         name: name,
         certificate_path: &cert_path,
@@ -165,6 +170,8 @@ pub async fn update(
     mut certificate: Certificate,
     Valid(form): Valid<UpdateCertificate>,
 ) -> laravel::Result<Redirect> {
+    let workspace = Workspace::active(&user).await?;
+    let scope = workspace.scope();
     user.authorize(CertificatePolicy::update, &certificate).await?;
 
     let name = form.name.present().cloned().unwrap_or_else(|| certificate.name.clone());
@@ -186,7 +193,7 @@ pub async fn update(
             }
             if path != certificate.certificate_path
                 && Certificate::query()
-                    .filter(Certificate::user_id.eq(user.id) & Certificate::certificate_path.eq(&path))
+                    .filter(crate::in_workspace!(Certificate, scope) & Certificate::certificate_path.eq(&path))
                     .exists()
                     .await?
             {

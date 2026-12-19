@@ -4,11 +4,12 @@ use laravel::prelude::*;
 use os::docker::DockerCli;
 use serde_json::{Value, json};
 
-use crate::events::AuditRecorded;
+use crate::events::SwarmPhase;
 use crate::http::dto::errors::ApiError;
 use crate::http::dto::swarm::LeaveSwarmQuery;
+use crate::jobs::{RunSwarmOperation, SwarmOperation};
 use crate::models::{Server, ServerPolicy, User};
-use crate::services::swarm;
+use crate::services::{swarm, swarm_snapshots};
 
 pub(super) fn docker(server: &Server) -> laravel::Result<DockerCli> {
     swarm::docker(server).map_err(|error| ApiError::response(StatusCode::CONFLICT, "host_unavailable", error))
@@ -25,102 +26,68 @@ pub(super) fn remote_failed(error: String) -> laravel::Error {
     ApiError::response(StatusCode::BAD_GATEWAY, "remote_failed", error)
 }
 
-pub async fn show(Authenticated(user): Authenticated<User>, mut server: Server) -> laravel::Result<Json<Value>> {
+/// The stored snapshot, at once; a stale or missing one is synced once in the background and pushed.
+pub async fn show(
+    Authenticated(user): Authenticated<User>,
+    server: Server,
+) -> laravel::Result<(StatusCode, Json<Value>)> {
     user.authorize(ServerPolicy::view, &server).await?;
 
-    overview(&mut server).await
+    let request = swarm_snapshots::request(server.id, false).await?;
+    let snapshot = swarm_snapshots::cached(&[server.id]).await?.into_iter().next();
+    let status = if snapshot.is_none() {
+        StatusCode::ACCEPTED
+    } else {
+        StatusCode::OK
+    };
+
+    Ok((
+        status,
+        Json(json!({ "snapshot": snapshot, "syncing": request.pending() })),
+    ))
 }
 
-pub async fn store(Authenticated(user): Authenticated<User>, mut server: Server) -> laravel::Result<Json<Value>> {
+/// Initializes a Swarm on the server; the progress arrives as `swarm.operation` broadcasts.
+pub async fn store(Authenticated(user): Authenticated<User>, server: Server) -> laravel::Result<Accepted> {
     user.authorize(ServerPolicy::update, &server).await?;
+    docker(&server)?;
 
-    let docker = docker(&server)?;
-    let status = swarm::status(&docker).await.map_err(remote_failed)?;
-    if status.active {
-        return Err(ApiError::response(
-            StatusCode::CONFLICT,
-            "swarm_active",
-            "This server is already part of a Swarm.",
-        ));
-    }
-
-    swarm::init(
-        &docker,
-        swarm::advertise_addr(&server.host, server.public_ip.as_deref()).as_deref(),
-    )
-    .await
-    .map_err(remote_failed)?;
-    swarm::ensure_overlay_networks(&docker).await.map_err(remote_failed)?;
-    audit(&user, &server, "server.swarm_initialized").await;
-
-    overview(&mut server).await
+    accept(&user, &server, SwarmOperation::Init { server_id: server.id }).await
 }
 
 pub async fn destroy(
     Authenticated(user): Authenticated<User>,
-    mut server: Server,
+    server: Server,
     Query(query): Query<LeaveSwarmQuery>,
-) -> laravel::Result<Json<Value>> {
+) -> laravel::Result<Accepted> {
     user.authorize(ServerPolicy::update, &server).await?;
+    docker(&server)?;
 
-    let docker = docker(&server)?;
-    let force = query.force.unwrap_or(false);
-    let status = swarm::status(&docker).await.map_err(remote_failed)?;
-    if !force && swarm::is_last_manager(&status) && swarm::stack_count(&docker).await.map_err(remote_failed)? > 0 {
-        return Err(ApiError::response(
-            StatusCode::CONFLICT,
-            "last_manager",
-            "This is the last manager and Swarm stacks are still running. Remove them first, or leave with force.",
-        ));
-    }
-    let survivor = swarm::surviving_manager(&server).await;
-    if let (Some((_, survivor)), Some(node_id), true) = (&survivor, status.node_id.as_deref(), status.manager) {
-        swarm::demote_leaving(survivor, node_id).await;
-    }
-    // Docker only lets a manager leave when forced; the panel's own guard above is the safety net.
-    swarm::leave(&docker, force || status.manager)
-        .await
-        .map_err(remote_failed)?;
-    if let (Some((_, survivor)), Some(node_id)) = (&survivor, status.node_id.as_deref()) {
-        swarm::forget_left_node(survivor, node_id).await;
-    }
-    audit(&user, &server, "server.swarm_left").await;
-
-    overview(&mut server).await
+    accept(
+        &user,
+        &server,
+        SwarmOperation::Leave {
+            server_id: server.id,
+            force: query.force.unwrap_or(false),
+        },
+    )
+    .await
 }
 
-/// Refreshes the cached columns and returns the server's own status with the nodes its manager lists.
-async fn overview(server: &mut Server) -> laravel::Result<Json<Value>> {
-    // A host the panel cannot reach is a conflict, not a failed Swarm command.
-    docker(server)?;
-    let status = swarm::sync(server).await.map_err(remote_failed)?;
-    let mut nodes_error = None;
-    let nodes = match swarm::control(server).await {
-        Ok((_, docker)) if status.active => {
-            let current = if status.manager { status.node_id.clone() } else { None };
-            match swarm::nodes(&docker, current.as_deref()).await {
-                Ok(nodes) => nodes,
-                Err(error) => {
-                    nodes_error = Some(error);
-                    Vec::new()
-                }
-            }
-        }
-        Err(error) if status.active => {
-            nodes_error = Some(error);
-            Vec::new()
-        }
-        _ => Vec::new(),
-    };
+pub(super) type Accepted = (StatusCode, Json<Value>);
 
-    Ok(Json(json!({
-        "status": status,
-        "nodes": nodes,
-        "nodes_error": nodes_error,
-        "control_server_id": server.swarm_manager_server_id,
-    })))
-}
+/// Queues the operation and answers at once; the outcome is broadcast, not returned.
+pub(super) async fn accept(user: &User, server: &Server, operation: SwarmOperation) -> laravel::Result<Accepted> {
+    let action = operation.action();
+    let operation_id = RunSwarmOperation::enqueue(user.id, server.swarm_cluster_id.clone(), operation).await?;
 
-pub(super) async fn audit(user: &User, server: &Server, action: &str) {
-    AuditRecorded::emit(user, action, "infrastructure", "server", Some(&server.name), None).await;
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(json!({
+            "operation_id": operation_id,
+            "action": action,
+            "phase": SwarmPhase::Queued,
+            "server_id": server.id,
+        })),
+    ))
 }

@@ -8,20 +8,22 @@ use laravel::validation::invalid;
 use crate::events::AuditRecorded;
 use crate::http::dto::connection_test::ConnectionTest;
 use crate::http::dto::registries::{StoreRegistry, TestRegistryInput, UpdateRegistry};
-use crate::models::{Registry, RegistryPolicy, Server, Service, User};
+use crate::models::{Registry, RegistryPolicy, Server, Service, User, Workspace};
 use crate::services::deploy::RegistryLogin;
 use crate::services::{local_server, registry};
 
 pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
+    let workspace = Workspace::active(&user).await?;
+    let scope = workspace.scope();
     local_server::ensure(&user).await?;
 
     let (registries, servers) = tokio::try_join!(
         Registry::query()
-            .filter(Registry::user_id.eq(user.id))
+            .filter(crate::in_workspace!(Registry, scope))
             .order_by(Registry::id.desc())
             .get(),
         Server::query()
-            .filter(Server::user_id.eq(user.id))
+            .filter(crate::in_workspace!(Server, scope))
             .order_by(Server::name.asc())
             .get(),
     )?;
@@ -39,11 +41,13 @@ pub async fn store(
     Authenticated(user): Authenticated<User>,
     Valid(form): Valid<StoreRegistry>,
 ) -> laravel::Result<Redirect> {
+    let workspace = Workspace::active(&user).await?;
     Server::ensure_owned(user.id, form.server_id).await?;
 
     let name = form.name.as_str();
     create!(Registry {
         user_id: user.id,
+        workspace_id: Some(workspace.id()),
         server_id: form.server_id,
         name: name,
         registry_url: &form.registry_url,
@@ -151,12 +155,14 @@ pub async fn test_raw(
     Authenticated(user): Authenticated<User>,
     Valid(form): Valid<TestRegistryInput>,
 ) -> laravel::Result<Json<ConnectionTest>> {
+    let workspace = Workspace::active(&user).await?;
+    let scope = workspace.scope();
     Server::ensure_owned(user.id, form.server_id).await?;
     let password = match form.password.filter(|password| !password.trim().is_empty()) {
         Some(sent) => sent,
         None => match form.id {
             Some(id) => Registry::query()
-                .filter(Registry::id.eq(id) & Registry::user_id.eq(user.id))
+                .filter(Registry::id.eq(id) & crate::in_workspace!(Registry, scope))
                 .first_or_fail()
                 .await?
                 .password

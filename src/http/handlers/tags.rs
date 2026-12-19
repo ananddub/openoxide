@@ -5,11 +5,13 @@ use laravel::prelude::*;
 
 use crate::events::AuditRecorded;
 use crate::http::dto::tags::SaveTag;
-use crate::models::{Tag, TagPolicy, User};
+use crate::models::{Tag, TagPolicy, User, Workspace};
 
 pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
+    let workspace = Workspace::active(&user).await?;
+    let scope = workspace.scope();
     let tags = Tag::query()
-        .filter(Tag::user_id.eq(user.id))
+        .filter(crate::in_workspace!(Tag, scope))
         .order_by(Tag::id.desc())
         .get()
         .await?;
@@ -18,11 +20,13 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
 }
 
 pub async fn store(Authenticated(user): Authenticated<User>, Valid(form): Valid<SaveTag>) -> laravel::Result<Redirect> {
+    let workspace = Workspace::active(&user).await?;
     let name = form.name.as_str();
     let color = form.color.as_deref().unwrap_or("#3b82f6");
 
     create!(Tag {
         user_id: user.id,
+        workspace_id: Some(workspace.id()),
         name: name,
         color: color,
         description: form.description.as_deref(),

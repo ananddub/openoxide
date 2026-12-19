@@ -8,6 +8,7 @@ use crate::models::AuditLog;
 pub async fn record_audit_log(event: Event<AuditRecorded>) {
     let _ = create!(AuditLog {
         user_id: Some(event.user_id),
+        workspace_id: event.workspace_id,
         user_email: &event.user_email,
         action: &event.action,
         category: &event.category,

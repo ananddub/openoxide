@@ -7,13 +7,14 @@ use crate::events::AuditRecorded;
 use crate::http::dto::errors::ApiError;
 use crate::http::dto::services::{BulkServiceAction, DeleteServiceQuery, DeleteServices};
 use crate::http::handlers::projects::services::{ContainerOperation, load_authorized_service, operate_container};
-use crate::models::{Project, Service, ServicePolicy, ServiceStatus, User};
+use crate::models::{Project, Service, ServicePolicy, ServiceStatus, User, Workspace};
 
 /// The requested services the user owns; ids of anyone else's services are ignored.
 async fn owned(user: &User, ids: &[u64]) -> laravel::Result<Vec<Service>> {
+    let scope = Workspace::active(user).await?.scope();
     let services = Service::query()
         .filter(Service::id.is_in(ids))
-        .has_where(Service::project, Project::user_id.eq(user.id))
+        .has_where(Service::project, crate::in_workspace!(Project, scope))
         .with(Service::project)
         .get()
         .await?;

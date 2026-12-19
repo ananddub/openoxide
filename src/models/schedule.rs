@@ -5,7 +5,7 @@ use laravel::time::Timestamp;
 use os::docker::handles::containers::ShellKind;
 use serde::{Deserialize, Serialize};
 
-use crate::models::{Server, Service, User};
+use crate::models::{Server, Service, User, can_use};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
@@ -53,6 +53,7 @@ impl From<ScheduleShell> for ShellKind {
 pub struct Schedule {
     pub id: u64,
     pub user_id: u64,
+    pub workspace_id: Option<u64>,
     pub service_id: Option<u64>,
     #[default]
     pub scope: ScheduleScope,
@@ -98,14 +99,14 @@ pub struct SchedulePolicy;
 #[policy]
 impl SchedulePolicy {
     pub fn view(user: &User, schedule: &Schedule) -> bool {
-        schedule.user_id == user.id
+        can_use(user, schedule.user_id, schedule.workspace_id)
     }
 
     pub fn update(user: &User, schedule: &Schedule) -> bool {
-        schedule.user_id == user.id
+        can_use(user, schedule.user_id, schedule.workspace_id)
     }
 
     pub fn delete(user: &User, schedule: &Schedule) -> bool {
-        schedule.user_id == user.id
+        can_use(user, schedule.user_id, schedule.workspace_id)
     }
 }

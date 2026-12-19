@@ -16,13 +16,15 @@ use crate::http::dto::errors::ApiError;
 use crate::http::dto::infra::{
     ApplyProxyInput, InfraQuery, TraefikFileContentQuery, TraefikFileInput, UpdateProxyConfigInput,
 };
-use crate::models::{Certificate, ProxyStatus, Server, ServerPolicy, Service, User};
+use crate::models::{Certificate, ProxyStatus, Server, ServerPolicy, Service, User, Workspace};
 use crate::services::agent::types::{TRAEFIK_CONTAINER_DIR, TRAEFIK_HOST_DIR, render_traefik_config};
 use crate::services::proxy::{self, ProxyLifecycle};
 
 pub async fn index(Authenticated(user): Authenticated<User>, Query(query): Query<InfraQuery>) -> laravel::Result<Page> {
+    let workspace = Workspace::active(&user).await?;
+    let scope = workspace.scope();
     let servers = Server::query()
-        .filter(Server::user_id.eq(user.id))
+        .filter(crate::in_workspace!(Server, scope))
         .order_by(Server::id.asc())
         .get()
         .await?;

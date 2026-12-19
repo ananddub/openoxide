@@ -11,12 +11,14 @@ use crate::actions;
 use crate::events::AuditRecorded;
 use crate::http::dto::connection_test::ConnectionTest;
 use crate::http::dto::dns::{SaveDnsProvider, TestDnsInput, TestSavedDnsInput, UpdateDnsProvider};
-use crate::models::{DnsProvider, DnsProviderPolicy, DnsZone, User};
+use crate::models::{DnsProvider, DnsProviderPolicy, DnsZone, User, Workspace};
 use crate::services::dns::Dns;
 
 pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
+    let workspace = Workspace::active(&user).await?;
+    let scope = workspace.scope();
     let providers = DnsProvider::query()
-        .filter(DnsProvider::user_id.eq(user.id))
+        .filter(crate::in_workspace!(DnsProvider, scope))
         .with_count(DnsProvider::zones)
         .order_by(DnsProvider::id.desc())
         .get()
@@ -79,6 +81,7 @@ pub async fn store(
     Authenticated(user): Authenticated<User>,
     Valid(form): Valid<SaveDnsProvider>,
 ) -> laravel::Result<Redirect> {
+    let workspace = Workspace::active(&user).await?;
     let Some(kind) = dns::Kind::parse(&form.provider_type) else {
         invalid!(provider_type => "Choose a supported DNS provider.");
     };
@@ -89,6 +92,7 @@ pub async fn store(
 
     create!(DnsProvider {
         user_id: user.id,
+        workspace_id: Some(workspace.id()),
         name: &form.name,
         provider_type: kind.id(),
         config: &serde_json::to_string(&credentials)?,

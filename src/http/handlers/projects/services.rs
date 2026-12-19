@@ -27,7 +27,7 @@ use crate::jobs::deploy_service::{ComposePlan, compose_plan, compose_service_nam
 use crate::models::{
     DeployMode, Deployment, DeploymentStatus, Destination, Environment, GitProvider, Project, ProjectPolicy, Registry,
     Schedule, Server, ServerPolicy, Service, ServiceBackup, ServiceBackupRun, ServiceDomain, ServiceKind, ServiceMount,
-    ServicePolicy, ServicePort, ServiceRedirect, ServiceSecurity, ServiceStatus, SshKey, User,
+    ServicePolicy, ServicePort, ServiceRedirect, ServiceSecurity, ServiceStatus, SshKey, User, Workspace,
 };
 use crate::services::deploy::{
     LOG_DRIVERS, RESTART_POLICIES, compose_error, compose_includes, memory_limit, parse_labels, parse_networks,
@@ -224,6 +224,7 @@ async fn ensure_references_owned(
     ssh_key_id: Option<u64>,
     registry_id: Option<u64>,
 ) -> laravel::Result<()> {
+    let scope = Workspace::active(user).await?.scope();
     if let Some(id) = environment_id
         && !Environment::query()
             .filter(Environment::id.eq(id) & Environment::project_id.eq(project_id))
@@ -234,7 +235,7 @@ async fn ensure_references_owned(
     }
     if let Some(id) = git_provider_id
         && !GitProvider::query()
-            .filter(GitProvider::id.eq(id) & GitProvider::user_id.eq(user.id))
+            .filter(GitProvider::id.eq(id) & crate::in_workspace!(GitProvider, scope))
             .exists()
             .await?
     {
@@ -242,7 +243,7 @@ async fn ensure_references_owned(
     }
     if let Some(id) = ssh_key_id
         && !SshKey::query()
-            .filter(SshKey::id.eq(id) & SshKey::user_id.eq(user.id) & SshKey::is_local.is_null())
+            .filter(SshKey::id.eq(id) & crate::in_workspace!(SshKey, scope) & SshKey::is_local.is_null())
             .exists()
             .await?
     {
@@ -250,7 +251,7 @@ async fn ensure_references_owned(
     }
     if let Some(id) = registry_id
         && !Registry::query()
-            .filter(Registry::id.eq(id) & Registry::user_id.eq(user.id))
+            .filter(Registry::id.eq(id) & crate::in_workspace!(Registry, scope))
             .exists()
             .await?
     {
@@ -261,6 +262,8 @@ async fn ensure_references_owned(
 }
 
 pub async fn show(Authenticated(user): Authenticated<User>, service: Service) -> laravel::Result<Page> {
+    let workspace = Workspace::active(&user).await?;
+    let scope = workspace.scope();
     let service = Service::query()
         .with((Service::project, Service::server))
         .find_or_fail(service.id)
@@ -291,23 +294,23 @@ pub async fn show(Authenticated(user): Authenticated<User>, service: Service) ->
     ) = tokio::try_join!(
         project.environments().order_by(Environment::id.asc()).get(),
         Server::query()
-            .filter(Server::user_id.eq(user.id))
+            .filter(crate::in_workspace!(Server, scope))
             .order_by(Server::id.desc())
             .get(),
         GitProvider::query()
-            .filter(GitProvider::user_id.eq(user.id))
+            .filter(crate::in_workspace!(GitProvider, scope))
             .order_by(GitProvider::name.asc())
             .get(),
         SshKey::query()
-            .filter(SshKey::user_id.eq(user.id) & SshKey::is_local.is_null())
+            .filter(crate::in_workspace!(SshKey, scope) & SshKey::is_local.is_null())
             .order_by(SshKey::name.asc())
             .get(),
         Registry::query()
-            .filter(Registry::user_id.eq(user.id))
+            .filter(crate::in_workspace!(Registry, scope))
             .order_by(Registry::name.asc())
             .get(),
         Destination::query()
-            .filter(Destination::user_id.eq(user.id))
+            .filter(crate::in_workspace!(Destination, scope))
             .order_by(Destination::name.asc())
             .get(),
         ServiceDomain::query()

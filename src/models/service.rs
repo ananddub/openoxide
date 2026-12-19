@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::models::{
     Deployment, Project, Schedule, Server, ServiceBackup, ServiceDomain, ServiceMount, ServicePort, ServiceRedirect,
-    User,
+    User, can_use,
 };
 use crate::services::deploy::swarm::SwarmSettings;
 
@@ -218,20 +218,20 @@ impl ServicePolicy {
         service
             .project
             .try_loaded()
-            .is_some_and(|project| project.user_id == user.id)
+            .is_some_and(|project| can_use(user, project.user_id, project.workspace_id))
     }
 
     pub fn update(user: &User, service: &Service) -> bool {
         service
             .project
             .try_loaded()
-            .is_some_and(|project| project.user_id == user.id)
+            .is_some_and(|project| can_use(user, project.user_id, project.workspace_id))
     }
 
     pub fn delete(user: &User, service: &Service) -> bool {
         service
             .project
             .try_loaded()
-            .is_some_and(|project| project.user_id == user.id)
+            .is_some_and(|project| can_use(user, project.user_id, project.workspace_id))
     }
 }

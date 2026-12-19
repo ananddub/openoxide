@@ -3,7 +3,7 @@ use laravel::crypt::Encrypted;
 use laravel::model::{BelongsTo, HasMany, model};
 use laravel::time::Timestamp;
 
-use crate::models::{Project, Service, User};
+use crate::models::{Project, Service, User, can_use};
 
 #[model]
 pub struct Environment {
@@ -27,14 +27,20 @@ pub struct EnvironmentPolicy;
 #[policy]
 impl EnvironmentPolicy {
     pub fn view(user: &User, env: &Environment) -> bool {
-        env.project.try_loaded().is_some_and(|p| p.user_id == user.id)
+        env.project
+            .try_loaded()
+            .is_some_and(|p| can_use(user, p.user_id, p.workspace_id))
     }
 
     pub fn update(user: &User, env: &Environment) -> bool {
-        env.project.try_loaded().is_some_and(|p| p.user_id == user.id)
+        env.project
+            .try_loaded()
+            .is_some_and(|p| can_use(user, p.user_id, p.workspace_id))
     }
 
     pub fn delete(user: &User, env: &Environment) -> bool {
-        env.project.try_loaded().is_some_and(|p| p.user_id == user.id)
+        env.project
+            .try_loaded()
+            .is_some_and(|p| can_use(user, p.user_id, p.workspace_id))
     }
 }

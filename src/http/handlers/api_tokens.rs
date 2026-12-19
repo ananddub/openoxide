@@ -26,6 +26,7 @@ pub async fn store(
     let token = format!("oxo_{}", laravel::str::random(40));
     let record = create!(ApiToken {
         user_id: user.id,
+        workspace_id: user.active_workspace_id,
         name: form.name.as_str(),
         prefix: &token[..PREFIX_CHARS],
         token_hash: ApiToken::hash(&token),

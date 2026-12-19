@@ -7,12 +7,14 @@ use laravel::prelude::*;
 use crate::events::AuditRecorded;
 use crate::http::dto::connection_test::ConnectionTest;
 use crate::http::dto::mail_providers::{StoreMailProvider, TestMailProviderInput, UpdateMailProvider};
-use crate::models::{MailProvider, MailProviderPolicy, User};
+use crate::models::{MailProvider, MailProviderPolicy, User, Workspace};
 use crate::services::mail::{self, MailProbe};
 
 pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
+    let workspace = Workspace::active(&user).await?;
+    let scope = workspace.scope();
     let providers = MailProvider::query()
-        .filter(MailProvider::user_id.eq(user.id))
+        .filter(crate::in_workspace!(MailProvider, scope))
         .order_by(MailProvider::id.desc())
         .get()
         .await?;
@@ -29,11 +31,13 @@ pub async fn store(
     Authenticated(user): Authenticated<User>,
     Valid(form): Valid<StoreMailProvider>,
 ) -> laravel::Result<Redirect> {
+    let workspace = Workspace::active(&user).await?;
     let name = form.name.as_str();
     let password_encrypted = form.password.as_deref().map(str::trim).filter(|s| !s.is_empty());
 
     create!(MailProvider {
         user_id: user.id,
+        workspace_id: Some(workspace.id()),
         name: name,
         kind: &form.kind,
         smtp_host: form.smtp_host.as_deref(),

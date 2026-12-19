@@ -1,16 +1,18 @@
 export function Logo({ className = 'size-8' }: { className?: string }) {
     return (
         <svg
-            aria-hidden="true"
-            className={`inline-block shrink-0 ${className}`}
-            viewBox="276 256 701 701"
+            xmlns="http://www.w3.org/2000/svg"
+            viewBox="0 0 24 24"
             fill="none"
             stroke="currentColor"
+            strokeWidth="2"
             strokeLinecap="round"
-            xmlns="http://www.w3.org/2000/svg"
+            strokeLinejoin="round"
+            aria-hidden="true"
+            className={`shrink-0 ${className}`}
         >
-            <path d="M449.5 418.9A264.5 264.5 0 1 0 803.5 418.9" strokeWidth="88" />
-            <path d="M627 336V592" strokeWidth="96" />
+            <path d="M12 3v6.5" />
+            <path d="M18.4 6.6a9 9 0 1 1-12.77.04" />
         </svg>
     );
 }

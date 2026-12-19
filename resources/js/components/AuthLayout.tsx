@@ -15,7 +15,7 @@ function Heading({ title, subtitle, className }: { title: string; subtitle: stri
 function Wordmark({ className }: { className?: string }) {
     return (
         <div className={cn('flex items-center gap-2', className)}>
-            <Logo className="size-6 text-foreground" />
+            <Logo className="size-5 text-foreground" />
             <span className="text-[15px] font-semibold tracking-tight">OpenOxide</span>
         </div>
     );

@@ -31,7 +31,7 @@ use crate::http::dto::projects::{ProjectCardView, SaveProject, ServiceSummary};
 use crate::http::dto::services::ServiceView;
 use crate::models::{
     Deployment, DeploymentStatus, Environment, GitProvider, Project, ProjectPolicy, Registry, Server, Service, Tag,
-    User, VaultProvider,
+    User, VaultProvider, Workspace,
 };
 
 fn slugify(input: &str) -> String {
@@ -41,16 +41,18 @@ fn slugify(input: &str) -> String {
 
 #[laravel::auth::page(home)]
 pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
+    let workspace = Workspace::active(&user).await?;
+    let scope = workspace.scope();
     let (projects, tags) = tokio::try_join!(
         Project::query()
-            .filter(Project::user_id.eq(user.id))
+            .filter(crate::in_workspace!(Project, scope))
             .with(Project::tags)
             .with_count(Project::services)
             .with_count(Project::environments)
             .order_by(Project::id.desc())
             .get(),
         Tag::query()
-            .filter(Tag::user_id.eq(user.id))
+            .filter(crate::in_workspace!(Tag, scope))
             .order_by(Tag::name.asc())
             .get(),
     )?;
@@ -84,6 +86,8 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
 }
 
 pub async fn show(Authenticated(user): Authenticated<User>, project: Project) -> laravel::Result<Page> {
+    let workspace = Workspace::active(&user).await?;
+    let scope = workspace.scope();
     user.authorize(ProjectPolicy::view, &project).await?;
 
     let (services, servers, environments, git_providers, registries, vault_providers) = tokio::try_join!(
@@ -93,20 +97,20 @@ pub async fn show(Authenticated(user): Authenticated<User>, project: Project) ->
             .order_by(Service::id.desc())
             .get(),
         Server::query()
-            .filter(Server::user_id.eq(user.id))
+            .filter(crate::in_workspace!(Server, scope))
             .order_by(Server::id.desc())
             .get(),
         project.environments().order_by(Environment::id.asc()).get(),
         GitProvider::query()
-            .filter(GitProvider::user_id.eq(user.id))
+            .filter(crate::in_workspace!(GitProvider, scope))
             .order_by(GitProvider::name.asc())
             .get(),
         Registry::query()
-            .filter(Registry::user_id.eq(user.id))
+            .filter(crate::in_workspace!(Registry, scope))
             .order_by(Registry::name.asc())
             .get(),
         VaultProvider::query()
-            .filter(VaultProvider::user_id.eq(user.id))
+            .filter(crate::in_workspace!(VaultProvider, scope))
             .order_by(VaultProvider::name.asc())
             .get(),
     )?;
@@ -190,9 +194,11 @@ pub async fn store(
     Authenticated(user): Authenticated<User>,
     Valid(form): Valid<SaveProject>,
 ) -> laravel::Result<Redirect> {
+    let workspace = Workspace::active(&user).await?;
+    let scope = workspace.scope();
     let slug = slugify(&form.name);
     if Project::query()
-        .filter(Project::user_id.eq(user.id) & Project::slug.eq(&slug))
+        .filter(crate::in_workspace!(Project, scope) & Project::slug.eq(&slug))
         .exists()
         .await?
     {
@@ -202,6 +208,7 @@ pub async fn store(
     let project = db::transaction(async |_| {
         let project = create!(Project {
             user_id: user.id,
+            workspace_id: Some(workspace.id()),
             name: &form.name,
             slug: &slug,
             description: form.description.as_deref(),
@@ -242,12 +249,14 @@ pub async fn update(
     mut project: Project,
     Valid(form): Valid<SaveProject>,
 ) -> laravel::Result<Redirect> {
+    let workspace = Workspace::active(&user).await?;
+    let scope = workspace.scope();
     user.authorize(ProjectPolicy::update, &project).await?;
 
     let slug = slugify(&form.name);
     if slug != project.slug
         && Project::query()
-            .filter(Project::user_id.eq(user.id) & Project::slug.eq(&slug))
+            .filter(crate::in_workspace!(Project, scope) & Project::slug.eq(&slug))
             .exists()
             .await?
     {

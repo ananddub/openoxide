@@ -1,4 +1,4 @@
-/// Keeps `name` unique among the signed-in user's rows, skipping the row that `$parameter` names.
+/// Keeps `name` unique among the active workspace's rows, skipping the row that `$parameter` names.
 macro_rules! unique_name_per_user {
     ($input:ty, $model:ident, $parameter:literal, $message:literal) => {
         impl laravel::validation::ValidatesRequest for $input {
@@ -13,10 +13,13 @@ macro_rules! unique_name_per_user {
             ) -> laravel::Result<laravel::validation::Rules> {
                 use laravel::validation::{DatabaseRules, Rule};
 
-                let owner = request.user::<crate::models::User>().await?.map(|user| user.id);
+                let scope = match request.user::<crate::models::User>().await? {
+                    Some(user) => crate::models::Workspace::active(&user).await?.scope(),
+                    None => crate::models::Scope::of(0, None),
+                };
                 let current = request.route($parameter).and_then(|id| id.parse::<u64>().ok());
                 let unique = Rule::unique($model::name)
-                    .filter($model::user_id.eq(owner.unwrap_or_default()))
+                    .filter($crate::in_workspace!($model, scope))
                     .ignore(current)
                     .message($message);
 
@@ -52,3 +55,4 @@ pub mod swarm;
 pub mod swarm_settings;
 pub mod tags;
 pub mod vault;
+pub mod workspaces;

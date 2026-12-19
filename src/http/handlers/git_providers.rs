@@ -15,7 +15,7 @@ use crate::http::dto::git_providers::{
     UpdateGitProvider,
 };
 use crate::http::handlers::{git_provider_oauth, servers};
-use crate::models::{GitProvider, GitProviderPolicy, Service, SshKey, User};
+use crate::models::{GitProvider, GitProviderPolicy, Service, SshKey, User, Workspace};
 use crate::services::git::{self, is_github_base_url};
 use crate::services::git_listing::{self, Repository};
 use crate::services::git_oauth;
@@ -90,6 +90,8 @@ async fn audit(user: &User, action: &str, name: &str) {
 const MANIFEST_STATE: &str = "github_manifest_state";
 
 pub async fn index(Authenticated(user): Authenticated<User>, session: Session) -> laravel::Result<Page> {
+    let workspace = Workspace::active(&user).await?;
+    let scope = workspace.scope();
     // Reused across visits so a second tab doesn't invalidate a flow already on GitHub...
     let state = session.get::<String>(MANIFEST_STATE).unwrap_or_else(|| {
         let state = uuid::Uuid::new_v4().simple().to_string();
@@ -98,7 +100,7 @@ pub async fn index(Authenticated(user): Authenticated<User>, session: Session) -
     });
 
     let providers = GitProvider::query()
-        .filter(GitProvider::user_id.eq(user.id))
+        .filter(crate::in_workspace!(GitProvider, scope))
         .order_by(GitProvider::id.desc())
         .get()
         .await?;
@@ -106,7 +108,7 @@ pub async fn index(Authenticated(user): Authenticated<User>, session: Session) -
     let views: Vec<GitProviderView> = providers.into_iter().map(to_view).collect();
 
     let ssh_keys: Vec<SshKeyOption> = SshKey::query()
-        .filter(SshKey::user_id.eq(user.id) & SshKey::is_local.is_null())
+        .filter(crate::in_workspace!(SshKey, scope) & SshKey::is_local.is_null())
         .order_by(SshKey::name.asc())
         .get()
         .await?
@@ -135,6 +137,7 @@ pub async fn store(
     Authenticated(user): Authenticated<User>,
     Valid(form): Valid<SaveGitProvider>,
 ) -> laravel::Result<Redirect> {
+    let workspace = Workspace::active(&user).await?;
     let provider_type = form.provider_type.as_deref().unwrap_or("github").to_ascii_lowercase();
     let mut name = match form.name.as_deref().map(str::trim).filter(|name| !name.is_empty()) {
         Some(name) => name.to_string(),
@@ -154,6 +157,7 @@ pub async fn store(
 
     create!(GitProvider {
         user_id: user.id,
+        workspace_id: Some(workspace.id()),
         name: &name,
         provider_type: &provider_type,
         url: form.url.as_deref(),
@@ -262,6 +266,8 @@ pub async fn github_manifest_callback(
     session: Session,
     Query(query): Query<GithubManifestCallbackQuery>,
 ) -> laravel::Result<Redirect> {
+    let workspace = Workspace::active(&user).await?;
+    let scope = workspace.scope();
     let expected = session.pull::<String>(MANIFEST_STATE);
     if expected.is_none() || expected != query.state {
         return Ok(redirect!(index).with("status", "GitHub setup link expired or is invalid. Start again."));
@@ -294,7 +300,7 @@ pub async fn github_manifest_callback(
         .unwrap_or_else(|| format!("github-app-{}", conv.id));
     // The code is spent, so a taken name must not lose the App's credentials.
     let taken = GitProvider::query()
-        .filter(GitProvider::user_id.eq(user.id) & GitProvider::name.eq(app_name.as_str()))
+        .filter(crate::in_workspace!(GitProvider, scope) & GitProvider::name.eq(app_name.as_str()))
         .exists()
         .await?;
     let mut name = if taken {
@@ -327,6 +333,7 @@ pub async fn github_manifest_callback(
 
     create!(GitProvider {
         user_id: user.id,
+        workspace_id: Some(workspace.id()),
         name: &name,
         provider_type: "github",
         url: Some(gh_base.to_string()),
